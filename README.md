@@ -11,7 +11,15 @@ sudo apt install gcc ffmpeg
 pip install -r requirements.txt
 ```
 
-## Utiliser
+## Le plus simple : le panneau
+
+```bash
+python3 panneau.py           # ouvre les réglages dans le navigateur
+```
+
+Choisis une scène, règle, calcule, visite. La page n'est visible que de ta machine.
+
+## En ligne de commande
 
 ```bash
 python3 nuage.py             # calcule un cumulus -> nuage.npz et nuage.png

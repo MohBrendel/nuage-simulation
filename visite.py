@@ -13,7 +13,7 @@ Besoin de : pip install moderngl glfw numpy scipy pillow
 import ctypes, os, shutil, subprocess, sys, tempfile, threading, time, wave
 from types import SimpleNamespace
 import numpy as np
-from nuage import ICI, charge_c, position_soleil, ptr, recentre
+from nuage import ICI, charge_c, options, position_soleil, ptr, recentre
 
 # ============================ REGLAGES ============================
 SOLEIL_HAUTEUR = 16      # degres. -8 = nuit, 0 = crepuscule, 16 = lumiere doree, 60 = plein jour
@@ -34,6 +34,7 @@ TAILLE_IMAGE   = (1920, 1080)
 PASSES         = 8       # lissage des images et videos. 4 = brouillon, 16 = final
 # ==================================================================
 
+globals().update({k: v for k, v in options().items() if k in globals()})
 G_GOUTTES = .85          # les gouttes devient peu la lumiere : asymetrie de Mie dans le visible
 
 

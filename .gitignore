@@ -2,6 +2,7 @@
 *.so
 __pycache__/
 nuage.npz
+nuage_provisoire.npz
 nuage.png
 vdb/
 rendu/

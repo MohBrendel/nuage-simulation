@@ -10,7 +10,7 @@
 
 Besoin de : gcc, et des modules Python numpy, scipy, matplotlib.
 """
-import ctypes, os, subprocess, sys, time
+import ctypes, json, os, subprocess, sys, time
 from types import SimpleNamespace
 import numpy as np
 
@@ -59,6 +59,11 @@ G, CP, RD, LV, P0, H = 9.81, 1005., 287., 2.5e6, 1e5, 2
 CHARGE_PAR_ECLAIR = 3.5e4      # regle pour qu'un orage isole fasse une dizaine d'eclairs par minute
 ICI = os.path.dirname(os.path.abspath(__file__))
 FP = ctypes.POINTER(ctypes.c_float)
+
+
+def options():
+    """Reglages donnes sur la ligne de commande : --reglages '{"VENT": 5}'. C'est ce qu'utilise panneau.py."""
+    return json.loads(sys.argv[sys.argv.index("--reglages") + 1]) if "--reglages" in sys.argv else {}
 
 
 def charge_c(nom="nuage"):
@@ -427,12 +432,14 @@ def equilibre():
 if __name__ == "__main__":
     if "--equilibre" in sys.argv: sys.exit(equilibre())
     if "--test" in sys.argv: sys.exit(tests())
-    s = simule(**(ORAGE if "orage" in sys.argv else FOEHN if "foehn" in sys.argv else JOURNEE if "journee" in sys.argv else {}))
+    s = simule(**{**(ORAGE if "orage" in sys.argv else FOEHN if "foehn" in sys.argv else JOURNEE if "journee" in sys.argv else {}), **options()})
     print(f"{s.pas} pas, {s.secondes:.0f} s. Base du nuage : {base_simulee(s)} m (theorie : {base_theorique(s.c):.0f} m)")
-    if s.c.CHAINE: print("Vers 300 m : %.1f degC et %.0f %% d'humidite au vent, %.1f degC et %.0f %% sous le vent" % (*s.cotes[0], *s.cotes[1]))
+    if s.c.CHAINE: print("Vers 300 m : %.1f °C et %.0f %% d'humidité au vent, %.1f °C et %.0f %% sous le vent" % (*s.cotes[0], *s.cotes[1]))
     for h, b, sol, air, _ in s.brises[::max(1, round(7200 / s.c.INTERVALLE))]: print(f"{h % 24:4.0f} h : brise de pente {b:+.2f} m/s, sol {sol:4.1f} degC, air de la plaine {air:4.1f} degC")
-    print(f"Eau evaporee par le sol : {s.cumul[-1,0]:.2f} mm, pluie tombee : {s.cumul[-1,1]:.2f} mm en moyenne sur le domaine")
-    np.savez_compressed(os.path.join(ICI, "nuage.npz"), eau_liquide_g_kg=s.ql, minutes=s.temps, taille_cellule_m=s.d,
+    print(f"Eau évaporée par le sol : {s.cumul[-1,0]:.2f} mm, pluie tombée : {s.cumul[-1,1]:.2f} mm en moyenne sur le domaine")
+    provisoire = os.path.join(ICI, "nuage_provisoire.npz")           # un calcul interrompu n'abime pas le nuage precedent
+    np.savez_compressed(provisoire, eau_liquide_g_kg=s.ql, minutes=s.temps, taille_cellule_m=s.d,
                         densite_air=s.rho,
                         pluie_g_kg=s.pluie, glace_g_kg=s.glace, vent_m_s=s.vent, humidite=s.humide, eclairs_par_min=s.eclairs, temperature_K=s.T, cumul_mm=s.cumul, relief_m=s.relief, chaine=s.c.CHAINE, heure=-1 if s.c.HEURE is None else s.c.HEURE, latitude=s.c.LATITUDE, jour=s.c.JOUR, resume=s.resume)
+    os.replace(provisoire, os.path.join(ICI, "nuage.npz"))
     dessin(s, os.path.join(ICI, "nuage.png"))
