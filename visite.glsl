@@ -190,7 +190,7 @@ void main() {
     if (R > 1e-6) {                                       // rideau de pluie : gris, traverse par la lumiere
       float dr = q.r > 1e-4 ? min(ds, .6/q.r) : max(ds, 45.), op = 1. - exp(-R*dr);
       vec4 l = texture(champ, uv(p));
-      vec3 J = c_soleil*(exp(-l.g*(1.-g)*2.)*hg(cosinus, .5)*.5 + l.b/(4.*PI)) + mix(c_sol, c_ciel, l.a)*.8
+      vec3 J = c_soleil*(exp(-l.g*(1.-g)*2.)*hg(cosinus, .5)*.5 + l.b/(4.*PI)) + mix(c_sol, c_ciel, max(l.a, .85))      // un voile mince recoit aussi le ciel de cote
              + flash(p, vec3(0))/(4.*PI) + c_eclair*texture(lueur, uv(p)).r/(4.*PI);
       L += T*op*J; T *= 1. - op;
       if (q.r <= 1e-4) { t += dr; continue; }
