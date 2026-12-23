@@ -11,6 +11,7 @@ Touches (disposition AZERTY) : Z Q S D avancer, souris regarder, Espace monter, 
 Besoin de : pip install moderngl glfw numpy scipy pillow
 """
 import ctypes, os, subprocess, sys, threading, time
+from types import SimpleNamespace
 import numpy as np
 from nuage import ICI, charge_c, ptr, recentre
 
@@ -32,15 +33,6 @@ PASSES         = 8       # lissage des images et videos. 4 = brouillon, 16 = fin
 # ==================================================================
 
 G_GOUTTES = .85          # les gouttes devient peu la lumiere : asymetrie de Mie dans le visible
-
-
-def extinction(ql_g_kg, rho, T):
-    """Opacite reelle (1/m) : la meme eau en gouttes plus nombreuses et plus petites arrete plus de lumiere.
-    En altitude, le nuage est fait de cristaux plus gros (35 microns) : l'enclume est plus translucide."""
-    liquide = np.clip((T - 238.15) / 30, 0, 1)[:, None, None]                    # meme partage que dans nuage.c
-    total = ql_g_kg * 1e-3 * rho[:, None, None]; eau = total * liquide           # kg d'eau par m3 d'air
-    rayon = 1.1 * np.cbrt(3 * eau / (4 * np.pi * 1000 * GOUTTES * 1e6))         # rayon efficace, m
-    return np.where(ql_g_kg > .01, 1.5 * eau / (1000 * np.maximum(rayon, 2e-6)) + 1.5 * (total - eau) / (917 * 35e-6), 0).astype(np.float32)
 
 
 def atmosphere(h):
@@ -153,9 +145,9 @@ class Rendu:
         import moderngl
         self.ctx, self.gl = ctx, moderngl
         d = np.load(os.path.join(ICI, "nuage.npz"))
-        if "glace_g_kg" not in d: sys.exit("nuage.npz vient d'une ancienne version : relance nuage.py.")
+        if "vent_m_s" not in d: sys.exit("nuage.npz vient d'une ancienne version : relance nuage.py.")
         self.ql, self.rho, self.dx = d["eau_liquide_g_kg"], d["densite_air"], float(d["taille_cellule_m"])
-        self.qr, self.qg, self.taux, self.T = d["pluie_g_kg"], d["glace_g_kg"], d["eclairs_par_min"], d["temperature_K"]
+        self.qr, self.qg, self.vent, self.taux, self.T = d["pluie_g_kg"], d["glace_g_kg"], d["vent_m_s"], d["eclairs_par_min"], d["temperature_K"]
         if not self.ql.max(): sys.exit("Aucun nuage dans nuage.npz : augmente l'humidite ou la chaleur du sol.")
         self.meilleur, self.cadre = recentre(self.ql)
         self.debut = int(np.argmax([q.max() > .05 for q in self.ql]))
@@ -179,10 +171,16 @@ class Rendu:
         self.trait["champ"] = 0
         self.vbo = ctx.buffer(reserve=28 * 6000); self.v3 = ctx.vertex_array(self.trait, [(self.vbo, "3f 3f 1f/i", "a", "b", "force")])
         self.eclair, self.t_eclair = None, 0.
-        for t in (self.champ, self.dist, self.pluie, self.lueur): t.repeat_x = t.repeat_y = t.repeat_z = False
+        self.duree = float(d["minutes"][1] - d["minutes"][0]) * 60 if len(d["minutes"]) > 1 else 1e9        # s entre deux images
+        self.verrou = threading.Lock(); self.air = {}; quart = tuple(x // 4 for x in taille)
+        self.glisse = [ctx.texture3d(quart, 4, dtype="f2") for _ in range(2)]
+        self.melange = ctx.program(vertex_shader=quad, fragment_shader=FUSION); self.v4 = ctx.vertex_array(self.melange, [])
+        self.melange["image"], self.melange["profondeur"], self.melange["ancien"] = 7, 9, 10
+        for t in (*self.glisse, self.champ, self.dist, self.pluie, self.lueur): t.repeat_x = t.repeat_y = t.repeat_z = False
         b = bruit3d(); self.bruit = ctx.texture3d((96,) * 3, 4, b.tobytes())
         self.lut = ctx.texture((48, 64), 3, dtype="f4"); self.lut.repeat_x = self.lut.repeat_y = False
-        for i, (nom, t) in enumerate((("champ", self.champ), ("distance_", self.dist), ("bruit", self.bruit), ("ciel_lut", self.lut), ("pluie", self.pluie), ("lueur", self.lueur))):
+        for i, (nom, t) in enumerate((("champ", self.champ), ("distance_", self.dist), ("bruit", self.bruit), ("ciel_lut", self.lut), ("pluie", self.pluie), ("lueur", self.lueur), (None, None), ("glisse_a", self.glisse[0]), ("glisse_b", self.glisse[1]))):
+            if not nom: continue                             # l'unite 6 reste libre
             t.filter = (moderngl.LINEAR, moderngl.LINEAR); t.use(i); self.prog[nom] = i
         self.trait["pluie"] = 4
         self.montre["image"] = 7
@@ -191,35 +189,64 @@ class Rendu:
         self.trait["boite"] = tuple(self.boite)
         self.prog["g"], self.prog["detail"] = G_GOUTTES, DETAIL
         self.phi, self.part = (np.zeros((self.nz, self.n, self.n), np.float32) for _ in range(2))
-        self.fbo = None; self.epaissir = 1.; self.passes = 0
+        self.fbo = self.vieux = None; self.epaissir = 1.; self.passes = 0
         self.image(self.meilleur, lumiere=False)
         z = (self.b.sum((1, 2)) * np.arange(self.nz)).sum() / self.b.sum()
         self.cible = np.array([0, 0, (z + .5) * self.dx])
         self.haut, self.cote = SOLEIL_HAUTEUR, SOLEIL_COTE
         self.soleil()
 
-    def image(self, i, lumiere=True):
-        """Charge l'instant i de la simulation."""
-        from scipy.ndimage import distance_transform_edt
-        self.i = i
-        self.b = np.ascontiguousarray(extinction(self.cadre(self.ql[i]), self.rho, self.T))
+    def glissement(self, i):
+        """Chemin parcouru par l'air a l'instant i, pour que le bruit fin suive le nuage. Deux jeux decales : l'un
+        s'efface quand il devient trop etire, pendant que l'autre prend le relais."""
+        n, nz, pas = self.n // 4, self.nz // 4, max(2, round(240 / self.duree)); f = self.duree / (4 * self.dx); sortie = []
+        for a in range(2):
+            age = (i + a * (pas // 2)) % pas if self.duree < 120 else 0
+            avant, D = self.air.get(a, (None, None))
+            debut = i if avant == i - 1 and age else max(i - age + 1, 1)
+            if debut != i or not age: D = np.zeros((3, nz, n, n), np.float32)
+            for k in range(debut, i + 1) if age else ():
+                S = np.empty_like(D); self.lib.derive(n, nz, *ptr(np.ascontiguousarray(self.cadre(self.vent[k], False)) * np.float32(f), D, S)); D = S
+            self.air[a] = i, D; sortie.append(D * 4 * self.dx)
+            if not a: poids = 1 - abs(2 * age / pas - 1) if self.duree < 120 else 1.
+        v = self.cadre(self.vent[i], False) / (4 * self.dx)
+        trouble = np.sqrt(sum(g * g for a in v for g in np.gradient(a)))                    # dechirement de l'air, 1/s
+        w = np.clip(.75 + 45 * trouble, .75, 1.5)
+        return [np.stack([*D, w], -1).astype("f2") for D in sortie], poids
+
+    def calcule(self, i, lumiere=True):
+        """Prepare l'instant i sans toucher a la carte graphique : peut tourner en arriere-plan."""
+        x = SimpleNamespace(i=i); ci, cf = ctypes.c_int, ctypes.c_float; f32 = lambda a: np.ascontiguousarray(a, np.float32)
+        demi = lambda a: a.ctypes.data_as(ctypes.POINTER(ctypes.c_ushort)); x.b, x.R2, x.G2 = (np.empty(self.ql.shape[1:], np.float32) for _ in range(3))
+        liquide = f32(np.clip((self.T - 238.15) / 30, 0, 1))                                # meme partage que dans nuage.c
+        goutte = 1.5 / 1000 / (1.1 * np.cbrt(3 / (4 * np.pi * 1000 * GOUTTES * 1e6)))
+        self.lib.opacite(ci(self.n), ci(self.nz), demi(self.ql[i]), *map(ci, self.cadre.decale), *ptr(self.cadre.fondu, f32(self.rho), liquide), cf(goutte), *ptr(x.b))
         # Pluie : peu de grosses gouttes (1 mm), donc bien moins opaque que le nuage a masse d'eau egale
         # La neige et le gresil, plus legers a taille egale, sont environ deux a trois fois plus opaques
         rho = self.rho.reshape(-1, 2).mean(1)[:, None, None] * 1e-3
         qr, qg = self.cadre(self.qr[i]) * rho, self.cadre(self.qg[i]) * rho
-        self.R = np.where(qr + qg > 2e-5, 1.5 * qr / (1000 * 7e-4) + 1.5 * qg / (400 * 7e-4), 0).astype(np.float32)
-        self.G2 = qg.repeat(2, 0).repeat(2, 1).repeat(2, 2); self.pluie.write(self.R.astype("f2").tobytes())
-        self.R2 = self.R.repeat(2, 0).repeat(2, 1).repeat(2, 2)
-        nuages = plein = (self.b > 0) | (self.R2 > 0)
-        self.k = np.flatnonzero(nuages.any((1, 2)))[[0, -1]] if nuages.any() else np.array([0, 0])
-        ecart = distance_transform_edt(~plein) if plein.any() else np.full(plein.shape, 9.)
-        self.dist.write((np.maximum(ecart - 2.8, 0) * self.dx).astype("f2").tobytes())
-        if lumiere: self.lumiere()
+        x.R = np.where(qr + qg > 2e-5, 1.5 * qr / (1000 * 7e-4) + 1.5 * qg / (400 * 7e-4), 0).astype(np.float32)
+        for a, s in ((x.R, x.R2), (qg, x.G2)): self.lib.double_taille(ci(self.n), ci(self.nz), *ptr(f32(a), s))
+        x.dist = np.empty(x.b.shape, np.uint16)
+        self.lib.ecarts(ci(self.n), ci(self.nz), ci(24), *ptr(x.b, x.R2), cf(2.8), cf(self.dx), demi(x.dist))
+        x.glisse, x.poids = self.glissement(i)
+        if lumiere: x.champ = self.eclaire(x.b, x.R2)
+        return x
 
-    def diffuse(self, phi, part, tau, eclair=None, pts=None):
+    def pose(self, x):
+        """Envoie un instant calcule a la carte graphique."""
+        self.i, self.b, self.R, self.R2, self.G2 = x.i, x.b, x.R, x.R2, x.G2
+        self.pluie.write(x.R.astype("f2").tobytes()); self.dist.write(x.dist); self.prog["poids_a"] = x.poids
+        for t, D in zip(self.glisse, x.glisse): t.write(D.tobytes())
+        if hasattr(x, "champ"): self.champ.write(x.champ)
+        self.passes = 0
+
+    def image(self, i, lumiere=True): self.pose(self.calcule(i, lumiere))
+
+    def diffuse(self, phi, part, tau, eclair=None, pts=None, b=None):
         """Diffusion de la lumiere du soleil et du ciel, ou de celle d'un eclair. Renvoie l'ecart du bilan."""
         ci, cf, nul = ctypes.c_int, ctypes.c_float, ctypes.POINTER(ctypes.c_float)()
-        b = self.b * self.epaissir + self.R2
+        b = self.b * self.epaissir + self.R2 if b is None else b
         return 1e-6 * self.lib.diffusion(ci(self.n), ci(self.nz), cf(self.dx), cf(G_GOUTTES), *ptr(b), *(ptr(tau) if tau is not None else [nul]),
                                          *(ptr(eclair, pts) if eclair is not None else [nul, nul]), ci(8 if eclair is not None else 0),
                                          ci(160 if eclair is None else 250), *ptr(phi, part))
@@ -245,17 +272,23 @@ class Rendu:
         self.expo = 7.5 * EXPOSITION / max(sol @ [.21, .72, .07] + 3 * moyen @ [.21, .72, .07], 2.2)   # la nuit reste sombre
         self.lumiere()
 
+    def eclaire(self, b, R2):
+        """Ombre et diffusion du soleil et du ciel, rangees en couleurs pour la carte graphique."""
+        ci, total = ctypes.c_int, b * np.float32(self.epaissir) + R2; tau = np.empty_like(b); champ = np.empty((*b.shape, 4), np.uint16)
+        self.lib.ombre(ci(self.n), ci(self.nz), ctypes.c_float(self.dx), *ptr(total, self.s, tau))
+        tau_vrai = tau; tau = tau / np.float32(self.epaissir)
+        with self.verrou:                                   # phi et part servent de depart au calcul suivant
+            self.ecart = self.diffuse(self.phi, self.part, tau_vrai, b=total)
+            self.lib.couleurs(ctypes.c_long(b.size), *ptr(b, tau, self.phi, self.part), champ.ctypes.data_as(ctypes.POINTER(ctypes.c_ushort)))
+        return champ
+
     def lumiere(self):
-        ci, cf = ctypes.c_int, ctypes.c_float
-        b = self.b * self.epaissir + self.R2; tau = np.empty_like(b)
-        self.lib.ombre(ci(self.n), ci(self.nz), cf(self.dx), *ptr(b, self.s), ci(int(self.k[0])), ci(int(self.k[1])), *ptr(tau))
-        self.ecart = self.diffuse(self.phi, self.part, tau)
-        self.champ.write(np.stack([self.b, tau / self.epaissir, self.phi, self.part], -1).astype("f2").tobytes())
-        self.prog["epaissir"] = self.epaissir; self.passes = 0
+        self.champ.write(self.eclaire(self.b, self.R2)); self.prog["epaissir"] = self.epaissir; self.passes = 0
 
     def camera(self, oeil, lacet, tangage):
         cl, sl, ct, st = np.cos(lacet), np.sin(lacet), np.cos(tangage), np.sin(tangage)
         self.avant, self.droite = np.array([cl * ct, sl * ct, st]), np.array([sl, -cl, 0])
+        self.oeil = tuple(map(float, oeil))
         m = np.stack([self.droite, np.cross(self.droite, self.avant), self.avant])
         for p in (self.prog, self.trait): p["oeil"], p["vue"] = tuple(map(float, oeil)), tuple(map(float, m.ravel()))
 
@@ -264,16 +297,32 @@ class Rendu:
         oeil = np.array([np.cos(a) * DISTANCE, np.sin(a) * DISTANCE, ALTITUDE * 1000 / self.boite[0]]) * self.boite[0]; d = self.cible - oeil
         return oeil, np.arctan2(d[1], d[0]), np.arctan2(d[2], np.hypot(d[0], d[1]))
 
-    def passe(self, taille):
+    def mouvement(self, taille, ecran):
+        """En mouvement : une passe allegee, completee par les images precedentes remises a leur place."""
+        self.suite = getattr(self, "suite", 0) + 1; self.passes = 0; self.passe(taille, self.suite); self.passes = 0
+        if self.vieux is None or self.vieux[0].size != ecran:
+            for f in self.vieux or (): f.color_attachments[0].release(); f.release()
+            textures = [self.ctx.texture(ecran, 4, dtype="f2") for _ in range(2)]; self.vieux = [self.ctx.framebuffer([t]) for t in textures]
+            for t in textures: t.filter = (self.gl.LINEAR,) * 2; t.repeat_x = t.repeat_y = False
+            self.avant_cam = None
+        ici = self.oeil, self.prog["vue"].value; avant = self.avant_cam or ici
+        for nom, v in (("oeil", ici[0]), ("vue", ici[1]), ("oeil0", avant[0]), ("vue0", avant[1]), ("ecran", ecran), ("focale", 1.15),
+                       ("decal", self.prog["decal"].value), ("part", 1. if self.avant_cam is None else .4 if self.eclair else .1)): self.melange[nom] = v
+        self.tex.use(7); self.prof.use(9); self.vieux[0].color_attachments[0].use(10); self.vieux[1].use()
+        self.v4.render(self.gl.TRIANGLES, vertices=3); self.vieux.reverse(); self.avant_cam = ici
+
+    def passe(self, taille, k=None):
         """Ajoute une image legerement decalee : elles se moyennent tant que rien ne bouge."""
         if self.fbo is None or self.fbo.size != taille:
-            if self.fbo: self.tex.release(); self.fbo.release()
-            self.tex = self.ctx.texture(taille, 4, dtype="f4"); self.tex.filter = (self.gl.LINEAR,) * 2
-            self.fbo = self.ctx.framebuffer([self.tex]); self.passes = 0
+            if self.fbo: self.tex.release(); self.prof.release(); self.fbo.release()
+            self.tex, self.prof = self.ctx.texture(taille, 4, dtype="f4"), self.ctx.texture(taille, 1, dtype="f4")
+            self.tex.filter = (self.gl.LINEAR,) * 2; self.prof.filter = (self.gl.NEAREST,) * 2
+            for t in (self.tex, self.prof): t.repeat_x = t.repeat_y = False
+            self.fbo = self.ctx.framebuffer([self.tex, self.prof]); self.passes = 0
         self.fbo.use()
         if not self.passes: self.fbo.clear()
-        k = self.passes + 1
-        self.prog["decal"] = ((k * .7549) % 1 - .5, (k * .5698) % 1 - .5) if self.passes else (0., 0.)
+        k = k or self.passes + 1
+        self.prog["decal"] = ((k * .7549) % 1 - .5, (k * .5698) % 1 - .5) if k > 1 else (0., 0.)
         self.prog["graine"], self.prog["ecran"], self.prog["focale"] = float(k % 1024), taille, 1.15
         self.ctx.enable(self.gl.BLEND); self.ctx.blend_func = self.gl.ONE, self.gl.ONE
         eclat = self.eclair.eclat(self.t_eclair) if self.eclair else 0.
@@ -288,7 +337,9 @@ class Rendu:
 
     def affiche(self, fbo, taille):
         fbo.use(); self.ctx.viewport = (0, 0, *taille)
-        self.tex.use(7); self.montre["ecran"], self.montre["expo"] = taille, float(self.expo)
+        # A l'arret, on garde l'image du mouvement le temps que la nouvelle soit assez nette pour la remplacer
+        (self.vieux[0].color_attachments[0] if self.vieux and self.passes < 6 and self.vieux[0].size == taille else self.tex).use(7)
+        self.montre["ecran"], self.montre["expo"] = taille, float(self.expo)
         self.v2.render(self.gl.TRIANGLES, vertices=3)
 
     def pixels(self, taille, passes=PASSES):
@@ -298,6 +349,30 @@ class Rendu:
         brut = np.frombuffer(f.read(components=3, alignment=1), "u1").reshape(taille[1], taille[0], 3)[::-1]
         f.release(); return brut
 
+
+# Replace l'image precedente selon la profondeur du nuage, ecarte ce qui ne colle plus, et y mele la nouvelle passe
+FUSION = """#version 330
+uniform sampler2D image, profondeur, ancien; uniform vec3 oeil, oeil0; uniform mat3 vue, vue0;
+uniform vec2 ecran, decal; uniform float focale, part; out vec4 s;
+vec3 serre(vec3 c) { return c/(1.+max(c.r,max(c.g,c.b))); }
+vec3 ouvre(vec3 c) { return c/max(1.-max(c.r,max(c.g,c.b)), 1e-3); }
+vec3 net(vec2 u) {                                        // Catmull-Rom : ne se floute pas image apres image
+  vec2 n = ecran, p = u*n, c = floor(p-.5)+.5, f = p-c, w0 = f*(-.5+f*(1.-.5*f)), w3 = f*f*(-.5+.5*f), w1 = 1.+f*f*(-2.5+1.5*f), w12 = 1.-w0-w3;
+  vec2 a = (c-1.)/n, b = (c+(w12-w1)/w12)/n, d = (c+2.)/n;
+  vec4 s = vec4(texture(ancien, b).rgb, 1.)*w12.x*w12.y + vec4(texture(ancien, vec2(a.x,b.y)).rgb, 1.)*w0.x*w12.y + vec4(texture(ancien, vec2(d.x,b.y)).rgb, 1.)*w3.x*w12.y
+         + vec4(texture(ancien, vec2(b.x,a.y)).rgb, 1.)*w12.x*w0.y + vec4(texture(ancien, vec2(b.x,d.y)).rgb, 1.)*w12.x*w3.y;
+  return max(s.rgb/s.a, 0.);
+}
+void main() {
+  vec2 t = vec2(textureSize(image, 0)), u = gl_FragCoord.xy/ecran, v = u - decal/t;
+  vec3 c = serre(texture(image, v).rgb), m = vec3(0), m2 = vec3(0);
+  for (int i = 0; i < 9; i++) { vec3 x = serre(texture(image, v + vec2(i%3-1, i/3-1)/t).rgb); m += x/9.; m2 += x*x/9.; }
+  vec3 e = 1.4*sqrt(max(m2 - m*m, 0.)) + .002;
+  vec3 d = normalize(vue*vec3((u-.5)*ecran/ecran.y, focale)), p = oeil + d*texture(profondeur, v).r, q = transpose(vue0)*(p - oeil0);
+  vec2 w = q.xy/q.z*focale*ecran.y/ecran + .5;
+  bool hors = q.z <= 0. || any(lessThan(w, vec2(0))) || any(greaterThan(w, vec2(1)));
+  s = vec4(ouvre(mix(clamp(serre(net(w)), m - e, m + e), c, hors ? 1. : part)), 1.);
+}"""
 
 # Canal de l'eclair : chaque segment devient un trait lumineux et son halo, attenues par le nuage qui les cache
 TRAIT_V = """#version 330
@@ -318,8 +393,8 @@ void main() {
   lum = eclat*force*exp(-t)*(halo ? .22 : 40.); bord = vec3(c.y, halo ? 1. : 0., 0);
 }"""
 TRAIT_F = """#version 330
-in vec3 bord; in float lum; out vec4 s;
-void main() { float x = bord.x*bord.x; s = vec4(vec3(.72,.82,1.)*lum*(bord.y > .5 ? exp(-x*5.)*(1.-x) : exp(-x*4.)), 0.); }"""
+in vec3 bord; in float lum; layout(location=0) out vec4 s; layout(location=1) out float rien;
+void main() { float x = bord.x*bord.x; rien = 0.; s = vec4(vec3(.72,.82,1.)*lum*(bord.y > .5 ? exp(-x*5.)*(1.-x) : exp(-x*4.)), 0.); }"""
 
 
 class Orage:
@@ -389,6 +464,7 @@ def visite():
     glfw.set_input_mode(w, glfw.CURSOR, glfw.CURSOR_DISABLED)
     r = Rendu(moderngl.create_context()); oeil, lacet, tangage = r.vise(0)
     orage, veut_eclair = Orage(r, direct=True), False; orage.prepare()
+    suivant, t_image = None, 0.
     joue, veut_photo, echelle, souris, t0, titre = False, False, .6, glfw.get_cursor_pos(w), time.time(), 0
 
     def touche(_, k, *reste):
@@ -415,22 +491,27 @@ def visite():
         if s.any(): r.cote += s[0] * dt * 40; r.haut = float(np.clip(r.haut + s[1] * dt * 15, -12, 89)); r.soleil()
         op = (bas(glfw.KEY_EQUAL) or bas(glfw.KEY_KP_ADD)) - (bas(glfw.KEY_6) or bas(glfw.KEY_MINUS) or bas(glfw.KEY_KP_SUBTRACT))
         if op: r.epaissir = float(np.clip(r.epaissir * 3.**(op * dt), .01, 4)); r.lumiere()
-        if joue: r.image(r.i + 1 if r.i + 1 < len(r.ql) else r.debut)
+        # Lecture a 24 instants par seconde au plus : le suivant se calcule en arriere-plan pendant qu'on affiche
+        if suivant and not suivant[0].is_alive() and t - t_image > 1 / 24: r.pose(suivant[1][0]); suivant, t_image, pose = None, t, True
+        else: pose = False
+        if joue and not suivant:
+            i, boite = r.i + 1 if r.i + 1 < len(r.ql) else r.debut, []
+            suivant = threading.Thread(target=lambda i=i, b=boite: b.append(r.calcule(i)), daemon=True), boite; suivant[0].start()
         foudre = orage.avance(dt, veut_eclair); veut_eclair = veut_eclair and not foudre
         ecran = glfw.get_framebuffer_size(w)
         if not all(ecran): continue
         if bouge or foudre: r.passes = 0
-        actif = bouge or joue or s.any() or op or foudre
+        actif = bouge or joue or pose or s.any() or op or foudre
         ech = echelle if actif else 1.                      # moins de pixels en mouvement, image pleine a l'arret
         taille = tuple(max(16, int(c * ech)) for c in ecran)
         if veut_photo: photo(r, TAILLE_IMAGE, time.strftime("photo_%Hh%Mm%S.png")); veut_photo = False
         if r.passes < 64:
-            d = time.time(); r.passe(taille); r.ctx.finish(); d = time.time() - d
-            if actif: echelle = float(np.clip(echelle * np.clip((.022 / max(d, 1e-4))**.25, .9, 1.05), .2, 1))
+            d = time.time(); r.mouvement(taille, ecran) if actif else r.passe(taille); r.ctx.finish(); d = time.time() - d
+            if actif: echelle = float(np.clip(echelle * np.clip((.013 / max(d, 1e-4))**.25, .9, 1.05), .3, .8))
         r.affiche(r.ctx.screen, ecran); glfw.swap_buffers(w)
         if t - titre > .5:
             titre = t
-            glfw.set_window_title(w, f"Nuage | {1/max(dt,1e-3):.0f} images/s | soleil {r.haut:.0f} deg | opacite x{r.epaissir:.2f}")
+            glfw.set_window_title(w, f"Nuage à {r.i * r.duree / 60:.0f} min, soleil à {r.haut:.0f}°, opacité {100 * r.epaissir:.0f} %, {1 / max(dt, 1e-3):.0f} images/s")
     glfw.terminate()
 
 
@@ -441,7 +522,7 @@ def tests():
     for epais in (5, 20, 80):
         b = np.zeros((nz, n, n), np.float32); b[8:12] = epais / (4 * dx)
         tau, phi, part = np.zeros_like(b), np.zeros_like(b), np.zeros_like(b)
-        lib.ombre(ci(n), ci(nz), cf(dx), *ptr(b, s), ci(8), ci(11), *ptr(tau))
+        lib.ombre(ci(n), ci(nz), cf(dx), *ptr(b, s, tau))
         nul = ctypes.POINTER(cf)()
         ecart = lib.diffusion(ci(n), ci(nz), cf(dx), cf(G_GOUTTES), *ptr(b, tau), nul, nul, ci(0), ci(160), *ptr(phi, part)) * 1e-6
         haut, reste = phi[11, 48, 48] / 2, phi[8, 48, 48] / 2 + np.exp(-epais * (1 - G_GOUTTES))

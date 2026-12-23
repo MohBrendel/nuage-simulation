@@ -7,12 +7,16 @@ uniform sampler3D pluie;      // extinction de la pluie (1/m)
 uniform sampler3D lueur;      // lumiere de l'eclair diffusee dans le nuage
 uniform vec4 points[8];       // eclair a l'air libre : position, puissance
 uniform vec3 c_eclair;
+uniform sampler3D glisse_a, glisse_b;  // xyz : chemin parcouru par l'air (m), w : turbulence
+uniform float poids_a;
 uniform sampler2D ciel_lut;
 uniform vec3 oeil, soleil, c_soleil, c_ciel, c_sol, boite;
 uniform mat3 vue;
 uniform vec2 ecran, decal;
 uniform float focale, cellule, detail, epaissir, g, graine;
-out vec4 sortie;
+layout(location=0) out vec4 sortie;
+layout(location=1) out float profondeur;
+bool phase_a;                 // le bruit suit l'air pendant 4 minutes puis repart : deux jeux decales se relaient
 const float PI = 3.14159265;
 
 float hg(float c, float g) { return (1.-g*g) / (4.*PI*pow(1.+g*g-2.*g*c, 1.5)); }
@@ -26,12 +30,14 @@ vec3 ciel(vec3 d) {
 
 // Extinction au point p. Le bruit ne fait que deplacer et ronger les bords : la quantite d'eau vient de la simulation.
 vec4 nuage(vec3 p, bool fin) {
-  vec3 o = p*67./cellule;                                  // bruit a l'echelle de la grille
+  vec4 G = phase_a ? texture(glisse_a, uv(p)) : texture(glisse_b, uv(p));
+  vec3 o = (p - G.xyz)*67./cellule;                        // bruit emporte par le vent, a l'echelle de la grille
+  float ampleur = detail*G.w;                              // plus fort la ou l'air se dechire
   vec4 a = texture(bruit, o/1100.), b = texture(bruit, o/290.+.37), c = fin ? texture(bruit, o/83.+.71) : vec4(.5);
-  p += cellule*detail*((a.rgb-.5)*2.8 + (b.rgb-.5)*.95 + (c.rgb-.5)*.22);
+  p += cellule*ampleur*((a.rgb-.5)*2.8 + (b.rgb-.5)*.95 + (c.rgb-.5)*.22);
   vec4 q = texture(champ, uv(p));
   float glace = smoothstep(6000., 8500., p.z);              // les cristaux donnent un voile lisse, pas des bourgeons
-  float ronge = detail*(.55*b.a + .45*c.a)*(1. - .85*glace);
+  float ronge = ampleur*(.55*b.a + .45*c.a)*(1. - .85*glace);
   q.r *= smoothstep(ronge*.045, ronge*.045 + mix(.02, .004, glace), q.r) * epaissir;
   return q;
 }
@@ -85,6 +91,7 @@ void main() {
   float T = 1., cosinus = dot(d, soleil), tm = 0., pm = 0.; vec3 L = vec3(0);
   float h = alea(gl_FragCoord.xy), pixel = 1./(ecran.y*focale);
   bool frais = true;
+  phase_a = alea(gl_FragCoord.yx*1.37 + 11.) < poids_a;
   for (int i = 0; i < 700 && t < fin && T > .004; i++) {
     vec3 p = oeil + d*t;
     float vide = texture(distance_, uv(p)).r;
@@ -115,4 +122,5 @@ void main() {
     L = L*brume + (1.-brume)*(1.-T)*ciel(normalize(vec3(d.xy, max(d.z,.03))));
   }
   sortie = vec4(L + T*loin, 1.);
+  profondeur = pm > .15 ? tm/pm : min(dist, 1e5);
 }

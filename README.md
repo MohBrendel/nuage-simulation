@@ -22,7 +22,7 @@ python3 visite.py --video    # rendu/video.mp4
 
 Les réglages sont en haut de `nuage.py` (humidité, chaleur, stabilité, pluie, résolution)
 et de `visite.py` (soleil, gouttes, éclairs, caméra, vidéo). Aucun vent n'est imposé par défaut :
-il naît des écarts de température et d'humidité.
+il naît des écarts de température et d'humidité. `RESOLUTION` doit être un multiple de 16.
 
 | Touche | Action |
 |---|---|
@@ -44,6 +44,7 @@ python3 visite.py --test     # lumière renvoyée par une couche nuageuse
 ## Fichiers
 
 - `nuage.py`, `nuage.c` : simulation de l'air, de l'eau, de la pluie et de la glace
+- `simd.h` : calcul vectoriel AVX2 ou AVX-512 (processeur de 2015 ou plus récent)
 - `lumiere.c` : ombre et diffusion de la lumière (soleil, ciel, éclairs) dans le nuage
 - `visite.py`, `visite.glsl` : rendu sur la carte graphique
 - `vdb.py` : export VDB facultatif pour Unreal, Blender ou Houdini
