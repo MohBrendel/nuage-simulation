@@ -83,9 +83,10 @@ static inline V vit_z(int m,const float*w,long X,long Y,long Z,const float*rf){
 
 // Une etape de Runge-Kutta en un seul passage : transport des 7 champs, flottabilite, apports du sol, amortissement.
 // Champs : 0 u, 1 v, 2 w, 3 th, 4 q, 5 qr, 6 qg. eponge peut etre NULL.
+// sol : nombre de cellules de roche sous l'air, ksol : le plus grand. chaleur (W/m2) et vapeur (kg/m2/s) entrent juste au-dessus.
 void etape(int nx,int ny,int nz,float dx,float dt,float a0,const float**s,const float**avant,float**out,
            const float*ql,const float*dth,const float*r,const float*rf,const float*tv0,float t00,
-           const float*sol_th,const float*sol_q,const float*eponge){
+           const float*ex,const int*sol,int ksol,const float*chaleur,const float*vapeur,const float*eponge){
   TAILLES; float a1=(1-a0)*dt; const float*u=s[0],*v=s[1],*w=s[2]; long L=nx+2*W;
   #pragma omp parallel
   {
@@ -118,10 +119,96 @@ void etape(int nx,int ny,int nz,float dx,float dt,float a0,const float**s,const 
                                -lit(ql+(o))-lit(s[5]+(o))-lit(s[6]+(o)))*tous(1/tv0[k])-tous(1))
           V F=tous(.5f*G*a1), S=tous(eponge?1-dt*eponge[k]:1);
           for(int i=0;i<nx;i+=W) ecrit(out[2]+o+i,S*(lit(out[2]+o+i)+F*(FLOTTE(o+i,k)+FLOTTE(o+i-Z,k-1))));
-        } else for(int i=0;i<nx;i++){ out[3][o+i]+=a1*sol_th[j*nx+i]; out[4][o+i]+=a1*sol_q[j*nx+i]; }
+        }
+        if(k<=ksol){ float e=a1/(r[k]*dx); for(int i=0;i<nx;i++) if(sol[j*nx+i]==k){
+          out[3][o+i]+=e*chaleur[j*nx+i]/(CP*ex[k]); out[4][o+i]+=e*vapeur[j*nx+i]; } }
       }
     }
     _mm_free(t);
+  }
+}
+
+// Bilan d'energie du sol : soleil (deja incline sur la pente, W/m2) attenue par les nuages, rayonnement perdu, chaleur et vapeur
+// cedees a l'air, chaleur gardee par la terre. Ts : temperature du sol (K). mouille : 0 roche seche, 1 eau. Remplit chaleur et vapeur.
+void surface(int nx,int ny,int nz,float dx,float dt,const int*sol,const float*u,const float*v,const float*th,const float*dth,
+             const float*q,const float*ql,const float*ex,const float*p,const float*r,float t00,const float*soleil,float diffus,const float*profond,
+             const float*mouille,const float*capacite,float*Ts,float*chaleur,float*vapeur){
+  TAILLES;
+  #pragma omp parallel for
+  for(int j=0;j<ny;j++) for(int i=0;i<nx;i++){
+    long m=(long)j*nx+i; int k=sol[m]; long o=I(k,j,i); float eau=0; for(int a=k;a<nz;a++) eau+=ql[I(a,j,i)]*r[a];
+    float tau=150*eau*dx, passe=1/(1+.11f*tau), couvert=1-expf(-.5f*tau);                    // gouttes de 10 microns
+    float Ta=(th[o]+dth[o]+t00)*ex[k]+G/CP*.5f*dx, qa=q[o]-ql[o], T=Ts[m], a=.5f*(u[o]+u[o+X]), b=.5f*(v[o]+v[o+Y]);
+    float V=sqrtf(a*a+b*b+(T>Ta?2.2f:.6f)), C=T>Ta?.006f:.003f, qs=qsat(T,p[k]);           // l'air stable de la nuit se melange mal
+    float H_=1.2f*CP*C*V*(T-Ta), E=1.2f*C*V*(qs-qa); if(E>0) E*=mouille[m]; else E=fmaxf(E,-.02f*qa*r[k]*dx/dt);   // E < 0 : rosee
+    float net=(soleil[m]+diffus)*.8f*passe-80+65*couvert-4.5f*(T-Ta);
+    Ts[m]=T+dt/capacite[m]*(net-H_-LV*E-6*(T-profond[m])); chaleur[m]=H_+4.5f*(T-Ta); vapeur[m]=E;                 // l'air du bas echange aussi de la chaleur par rayonnement avec le sol
+  }
+}
+
+// Frottement : le sol freine l'air qui le touche, la foret bien plus que l'eau
+void frottement(int nx,int ny,float dx,float dt,const int*sol,const float*mouille,float*u,float*v){
+  TAILLES;
+  #pragma omp parallel for
+  for(int j=0;j<ny;j++) for(int i=0;i<nx;i++){
+    long m=(long)j*nx+i, o=I(sol[m],j,i); float V=sqrtf(u[o]*u[o]+v[o]*v[o])+.3f, f=1/(1+dt*(mouille[m]==1?.0015f:.02f)*V/dx); u[o]*=f; v[o]*=f;
+  }
+}
+
+// Relief : aucun vent ne traverse une face qui touche la roche.
+void masque(int nx,int ny,const int*sol,int ksol,float*u,float*v,float*w){
+  TAILLES;
+  #pragma omp parallel for
+  for(int k=0;k<=ksol;k++) for(int j=0;j<ny;j++){
+    const int*s=sol+j*nx,*a=sol+(j+ny-1)%ny*nx; long o=I(k,j,0);
+    for(int i=0;i<nx;i++){ int h=s[i], g=s[i?i-1:nx-1];
+      if(k<h||k<g) u[o+i]=0; if(k<h||k<a[i]) v[o+i]=0; if(k<=h) w[o+i]=0; }
+  }
+}
+
+// Vitesse la plus forte qui traverse encore la roche apres la pression : mesure la qualite du relief
+float fuite(int nx,int ny,const int*sol,int ksol,const float*w){
+  TAILLES; float m=0;
+  for(int k=0;k<=ksol;k++) for(int j=0;j<ny;j++) for(int i=0;i<nx;i++) if(k<=sol[j*nx+i]) m=fmaxf(m,fabsf(w[I(k,j,i)]));
+  return m;
+}
+
+// Avec un vent venu d'ailleurs, l'air des bords gauche et droit est ramene peu a peu a son etat d'origine : c'est de l'air
+// neuf qui arrive, pas celui qui vient de franchir la montagne. Renvoie l'eau apportee, en kg par maille au sol.
+double renouvelle(int nx,int ny,int nz,float dx,float dt,float**s,const float*r,const float*u0,const float*th0,const float*q0){
+  TAILLES; int bande=nx/12; double eau=0;
+  #pragma omp parallel for reduction(+:eau)
+  for(int k=0;k<nz;k++) for(int j=0;j<ny;j++) for(int b=-bande;b<bande;b++){
+    long o=I(k,j,(b+nx)%nx); float x=fabsf(b+.5f)/bande, a=dt/90*(1-x*x); if(a>1) a=1;
+    float cible[7]={u0[k],0,0,th0[k],q0[k],0,0}, avant=s[4][o]+s[5][o]+s[6][o];
+    for(int f=0;f<7;f++) s[f][o]+=a*(cible[f]-s[f][o]);
+    eau+=(s[4][o]+s[5][o]+s[6][o]-avant)*r[k]*dx;
+  }
+  return eau;
+}
+
+// Erosion : des gouttes devalent les pentes, creusent quand elles accelerent, deposent quand elles ralentissent.
+// h : altitudes en unites de maille, carte n x n qui se repete.
+void erosion(int n,float*h,int gouttes,unsigned graine){
+  unsigned x=graine*2654435761u+1; const int M=n-1;                                       // n : puissance de 2
+  #define ALEA ((x^=x<<13,x^=x>>17,x^=x<<5)*2.3283064e-10f)
+  #define HH(j,i) h[(long)((j)&M)*n+((i)&M)]
+  for(int g=0;g<gouttes;g++){
+    float px=ALEA*n,py=ALEA*n,dx=0,dy=0,v=1,eau=1,terre=0;
+    for(int t=0;t<70;t++){
+      int X=floorf(px),Y=floorf(py); float a=px-X,b=py-Y;
+      float A=HH(Y,X),B=HH(Y,X+1),C=HH(Y+1,X),D=HH(Y+1,X+1);
+      float gx=(B-A)*(1-b)+(D-C)*b, gy=(C-A)*(1-a)+(D-B)*a, z=A*(1-a)*(1-b)+B*a*(1-b)+C*(1-a)*b+D*a*b;
+      dx=dx*.25f-gx*.75f; dy=dy*.25f-gy*.75f; float l=sqrtf(dx*dx+dy*dy); if(l<1e-5f||z<=0) break; dx/=l; dy/=l;
+      px+=dx; py+=dy; int X2=floorf(px),Y2=floorf(py); float a2=px-X2,b2=py-Y2;
+      float z2=HH(Y2,X2)*(1-a2)*(1-b2)+HH(Y2,X2+1)*a2*(1-b2)+HH(Y2+1,X2)*(1-a2)*b2+HH(Y2+1,X2+1)*a2*b2, dz=z2-z;
+      float porte=fmaxf(-dz,.01f)*v*eau*3, q;
+      if(terre>porte||dz>0){ q=dz>0?fminf(dz,terre):(terre-porte)*.3f; terre-=q;
+        HH(Y,X)+=q*(1-a)*(1-b); HH(Y,X+1)+=q*a*(1-b); HH(Y+1,X)+=q*(1-a)*b; HH(Y+1,X+1)+=q*a*b; }
+      else { q=fminf((porte-terre)*.25f,-dz); terre+=q;                                   // creuse sur un petit disque, pour des vallons doux
+        for(int e=-1;e<3;e++) for(int f=-1;f<3;f++) HH(Y+e,X+f)-=q*((e==0||e==1)&&(f==0||f==1)?.16f:.03f); }
+      v=sqrtf(fmaxf(v*v-dz*4,.01f)); eau*=.985f;
+    }
   }
 }
 
@@ -177,14 +264,15 @@ float vitesse(int nx,int ny,int nz,const float*u,const float*v,const float*w){
 }
 
 // Chute d'un type de precipitation pendant dt. Renvoie ce qui touche le sol. c, e : vitesse = c*(masse par m3)^e
-static double chute(int nx,int ny,int nz,float dx,float dt,float*restrict a,const float*r,float c,float e){
+static double chute(int nx,int ny,int nz,float dx,float dt,float*restrict a,const float*r,const int*relief,float c,float e){
   TAILLES; double sol=0; int sous=(int)(12*dt/dx)+1; float h=dt/(sous*dx);
   #pragma omp parallel for reduction(+:sol)
   for(int j=0;j<ny;j++) for(int s=0;s<sous;s++){
     float bas[nx]; memset(bas,0,sizeof bas);
     for(int k=0;k<nz;k++) for(int i=0;i<nx;i++){
       long o=I(k,j,i); float haut=0;
-      if(k==0){ float m=r[0]*a[o]; bas[i]=m>0?m*fminf(c*powf(m,e),12):0; sol+=bas[i]*dt/sous; }
+      if(k<relief[j*nx+i]) continue;
+      if(k==relief[j*nx+i]){ float m=r[k]*a[o]; bas[i]=m>0?m*fminf(c*powf(m,e)*sqrtf(r[0]/r[k]),12):0; sol+=bas[i]*dt/sous; }
       if(k<nz-1){ float m=r[k+1]*a[o+Z]; if(m>1e-9f) haut=m*fminf(c*powf(m,e)*sqrtf(r[0]/r[k+1]),12); }
       a[o]+=h*(haut-bas[i])/r[k]; bas[i]=haut;
     }
@@ -196,7 +284,7 @@ static double chute(int nx,int ny,int nz,float dx,float dt,float*restrict a,cons
 // Chaque echange garde l'energie CP*T + LV*vapeur - LF*glace : d'ou la regle unique appliquee a th a la fin.
 // charge : electricite separee par les chocs gresil-cristaux en presence d'eau surfondue (unites arbitraires, par m2).
 double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*restrict q,const float*restrict ql,const float*restrict dth,
-             float*restrict qr,float*restrict qg,const float*ex,const float*p,const float*r,float t00,float force,float seuil,const float*froid,double*charge){
+             float*restrict qr,float*restrict qg,const float*ex,const float*p,const float*r,float t00,float force,float seuil,const float*froid,const int*relief,double*charge){
   TAILLES; double Q=0;
   #pragma omp parallel for reduction(+:Q)
   for(int k=0;k<nz;k++) for(int j=0;j<ny;j++) for(int i=0;i<nx;i++){
@@ -225,7 +313,13 @@ double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*rest
     qr[o]=R; q[o]+=dq; th[o]+=(-LV*dq+LF*(g-qg[o]))/(CP*ex[k])-dt*froid[k]; qg[o]=g;
   }
   *charge+=Q*dx*dx;
-  return chute(nx,ny,nz,dx,dt,qr,r,14.16f,.1364f)+chute(nx,ny,nz,dx,dt,qg,r,10.f,.125f);
+  return chute(nx,ny,nz,dx,dt,qr,r,relief,14.16f,.1364f)+chute(nx,ny,nz,dx,dt,qg,r,relief,10.f,.125f);
+}
+
+// Humidite relative (0 a 1) de l'air : c'est elle qui fait gonfler les poussieres et epaissit la brume
+void humidite(int nx,int ny,int nz,const float*th,const float*q,const float*ql,const float*dth,const float*p,const float*ex,float t00,float*restrict s){
+  TAILLES;
+  KJ(0,nz) SIMD for(int i=0;i<nx;i++){ long o=I(k,j,i); s[o]=fminf((q[o]-ql[o])/qsat((th[o]+dth[o]+t00)*ex[k],p[k]),1); }
 }
 
 // Garde un champ pour la visite : moyenne par blocs de m cellules, multipliee par f, en flottants de 16 bits.

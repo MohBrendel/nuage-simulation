@@ -37,7 +37,7 @@ def main():
     d = np.load(os.path.join(ICI, "nuage.npz"))
     ql, taille = d["eau_liquide_g_kg"], float(d["taille_cellule_m"])
     if not ql.max(): raise SystemExit("Aucun nuage dans nuage.npz.")
-    m, cadre = recentre(ql)
+    m, cadre = recentre(ql, bouge=not ("relief_m" in d and d["relief_m"].any()))
     n, maxi = ql.shape[-1], float(ql.max())   # Unreal range la densite entre 0 et 1
 
     def prepare(q):

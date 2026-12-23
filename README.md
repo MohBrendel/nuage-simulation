@@ -2,6 +2,7 @@
 
 Simulation de nuages (air humide, condensation, chaleur latente, pluie, glace, orage) et visite en temps réel,
 avec une lumière calculée d'après la densité d'eau du nuage et des éclairs qui l'illuminent de l'intérieur.
+Le tout au-dessus d'un paysage de montagnes et de lacs qui agit sur l'air : les nuages naissent sur les crêtes.
 
 ## Installer
 
@@ -15,12 +16,14 @@ pip install -r requirements.txt
 ```bash
 python3 nuage.py             # calcule un cumulus -> nuage.npz et nuage.png
 python3 nuage.py orage       # ou un orage, avec enclume de glace, pluie et éclairs
+python3 nuage.py foehn       # ou un vent humide qui franchit une chaîne
+python3 nuage.py journee     # ou 24 heures : soleil qui tourne, brises de pente, nuages d'après-midi, nuit
 python3 visite.py            # se promener dedans
 python3 visite.py --image    # rendu/image.png
 python3 visite.py --video    # rendu/video.mp4
 ```
 
-Les réglages sont en haut de `nuage.py` (humidité, chaleur, stabilité, pluie, résolution)
+Les réglages sont en haut de `nuage.py` (humidité, chaleur, stabilité, pluie, relief, résolution)
 et de `visite.py` (soleil, gouttes, éclairs, caméra, vidéo). Aucun vent n'est imposé par défaut :
 il naît des écarts de température et d'humidité. `RESOLUTION` doit être un multiple de 16.
 
@@ -31,7 +34,11 @@ il naît des écarts de température et d'humidité. `RESOLUTION` doit être un 
 | Flèches | déplacer le soleil |
 | `+` / `-` | nuage plus ou moins opaque |
 | E | déclencher un éclair |
+| J | remettre le soleil à l'heure simulée (journée) |
 | P / F / Échap | lecture / photo / quitter |
+
+Le tonnerre est calculé d'après la forme de l'éclair et ta distance. Il est joué par `pw-play`, `paplay` ou `aplay`,
+présents sur la plupart des Linux. `SON = 0` le coupe, `BRUME` règle les rayons de soleil.
 
 ## Vérifier
 

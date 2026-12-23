@@ -3,6 +3,8 @@
 
   python3 nuage.py          un cumulus -> nuage.png et nuage.npz
   python3 nuage.py orage    un orage : grand nuage, glace, forte pluie, eclairs
+  python3 nuage.py foehn    un vent humide franchit une chaine : mur de nuages et pluie d'un cote, air sec et chaud de l'autre
+  python3 nuage.py journee  une journee entiere : soleil qui tourne, brises de pente, nuages d'apres-midi, nuit
   python3 nuage.py --test   verifie la physique
   python3 nuage.py --equilibre   verifie que pluie et evaporation s'equilibrent (plus long)
 
@@ -21,11 +23,17 @@ REGLAGES = dict(
     EVAPORATION_SOL   = 200,   # W/m2  humidite apportee par le sol
     RAYON_CHAUD       = 1000,  # m     taille de la zone chaude
     STABILITE         = 4.5,   # K/km  petit (3.5) = tour, augmente alors HAUTEUR ; grand (6) = nuage ecrase
-    VENT              = 0,     # m/s   vent venu d'ailleurs, facultatif. A 0, tout le vent nait de la convection
+    RELIEF            = 700,   # m     hauteur de la montagne au centre. 0 = plaine
+    CHAINE            = 0,     # 1 : chaine de montagnes en travers du vent, au lieu d'un massif isole
+    VENT              = 0,     # m/s   vent venu d'ailleurs (de gauche a droite) au-dessus de 1000 m. A 0, tout le vent nait de la convection
     PLUIE             = 1,     # force de la pluie. 0 = aucune, 1 = normale, 3 = le nuage se vide vite
     SEUIL_PLUIE       = .7,    # g/kg  eau du nuage a partir de laquelle il pleut. Petit = pluie precoce
+    COUCHE_BRASSEE    = 1000,  # m     epaisseur d'air melange par le soleil au-dessus du sol. Petit = nuit, hiver
     INVERSION         = 0,     # degC  couche chaude vers 1500 m qui retient l'air du sol : seules les plus fortes bulles percent
     TROPOPAUSE        = 9500,  # m     couvercle d'air tres stable : etale les orages en enclume
+    HEURE             = None,  # heure solaire de depart (6.5 = 6 h 30). None : soleil fixe, chauffage constant ci-dessus
+    LATITUDE          = 45,    # degres
+    JOUR              = 172,   # jour de l'annee. 172 = 21 juin, 355 = 21 decembre
     DUREE             = 60,    # minutes simulees
     INTERVALLE        = 10,    # s     entre deux images gardees : une par image de video
     RESOLUTION        = 96,    # cellules par cote. multiple de 16 : 64 = brouillon, 96 = normal, 192 = fin
@@ -35,7 +43,15 @@ REGLAGES = dict(
 )
 ORAGE = dict(                  # remplace les valeurs ci-dessus avec : python3 nuage.py orage
     HUMIDITE_SOL=65, HUMIDITE_ALTITUDE=60, TEMPERATURE_SOL=28, STABILITE=3.5, RAYON_CHAUD=3000,
-    INVERSION=1.5, SEUIL_PLUIE=1, DUREE=80, RESOLUTION=128, LARGEUR=16000, HAUTEUR=12500,
+    INVERSION=1.5, RELIEF=1500, SEUIL_PLUIE=1, DUREE=80, RESOLUTION=128, LARGEUR=16000, HAUTEUR=12500,
+)
+FOEHN = dict(                  # python3 nuage.py foehn
+    HUMIDITE_SOL=85, HUMIDITE_ALTITUDE=70, TEMPERATURE_SOL=14, CHALEUR_SOL=40, EVAPORATION_SOL=40, RAYON_CHAUD=1e7, STABILITE=4, COUCHE_BRASSEE=200,
+    RELIEF=2000, CHAINE=1, VENT=22, SEUIL_PLUIE=.3, DUREE=90, INTERVALLE=15, RESOLUTION=128, LARGEUR=24000, HAUTEUR=10000,
+)
+JOURNEE = dict(                # python3 nuage.py journee. CHALEUR_SOL et EVAPORATION_SOL sont alors calcules, pas imposes
+    HEURE=5, DUREE=24 * 60, INTERVALLE=120, HUMIDITE_SOL=75, HUMIDITE_ALTITUDE=50, TEMPERATURE_SOL=16, STABILITE=4, COUCHE_BRASSEE=200, SEUIL_PLUIE=.5,
+    RELIEF=1500, RESOLUTION=96, LARGEUR=16000, HAUTEUR=10000,
 )
 # ==================================================================
 
@@ -62,6 +78,36 @@ def qsat(T, p):
     return .622 * e / (p - .378 * e)
 
 
+def montagnes(c, n=1024):
+    """Carte des altitudes sur 4 fois la largeur du domaine : un massif au centre, une plaine et des lacs autour (le domaine
+    se repete, ses bords doivent se raccorder), puis des chaines au loin. Sculptee par l'erosion."""
+    if not c.RELIEF: return np.zeros((n, n), np.float32)
+    alea = np.random.default_rng(c.GRAINE + 100); k = np.fft.fftfreq(n) * n; r = np.hypot(k[:, None], k[:n//2 + 1])
+    def champ(bas, pente):
+        a = np.fft.irfft2(np.fft.rfft2(alea.standard_normal((n, n))) * np.where(r >= bas, np.maximum(r, 1)**-pente, 0), (n, n)); return a / a.std()
+    x = (np.arange(n) + .5) / n * 4 - 2; loin = np.hypot(x, x[:, None])                      # en largeurs de domaine
+    doux = lambda a, b, v: (lambda t: t * t * (3 - 2 * t))(np.clip((v - a) / (b - a), 0, 1))
+    massif = 1 - doux(.05, .42, loin + .05 * champ(3, 2.2)); chaines = .8 * doux(1.35, 1.75, loin + .08 * champ(2, 2.2))
+    crete = lambda bas: (1 - np.minimum(abs(champ(bas, 3.3)) * .55, 1))**1.4                  # lignes de crete, de plus en plus fines
+    g, m, f = crete(5), crete(13), crete(30)
+    motif = .12 + g * (.5 + .28 * m + .22 * m * f)
+    if c.CHAINE:                                                                            # crete continue, lisse aux bords du domaine pour se raccorder
+        lx, ly = x[None, :], abs(x[:, None]); massif = np.maximum(1 - doux(.02, .22, abs(lx)), 0) * (1 - doux(1.0, 1.5, ly))
+        motif = .62 + .75 * (motif - .4) * doux(.0, .12, abs(ly - .5))                      # cols hauts : l'air doit passer par-dessus
+    h = (massif + chaines) * motif + .035 * (champ(3, 2.4) + .35) * (1 - massif)
+    maille = 4 * c.LARGEUR / n; h = np.ascontiguousarray(h * c.RELIEF / maille, np.float32)
+    charge_c().erosion(n, *ptr(h), 400000, ctypes.c_uint(c.GRAINE))
+    h *= maille; coeur = h[loin < .45]; h *= np.where(h > 0, 1 + (c.RELIEF / coeur.max() - 1) * np.minimum(massif * 2, 1), 1)
+    return h.astype(np.float32)
+
+
+def position_soleil(heure, latitude, jour):
+    """Hauteur (degres), azimut (degres depuis le nord, vers l'est) et direction du soleil. x : est, y : nord."""
+    d = np.radians(23.44) * np.sin(2 * np.pi * (284 + jour) / 365); l = np.radians(latitude); a = np.radians(15 * (heure - 12))
+    est, nord, haut = -np.cos(d) * np.sin(a), np.sin(d) * np.cos(l) - np.cos(d) * np.sin(l) * np.cos(a), np.sin(l) * np.sin(d) + np.cos(l) * np.cos(d) * np.cos(a)
+    return np.degrees(np.arcsin(haut)), np.degrees(np.arctan2(est, nord)) % 360, np.array([est, nord, haut])
+
+
 def simule(bavard=True, **modifs):
     from scipy import fft
     c = SimpleNamespace(**{**REGLAGES, **modifs})
@@ -75,21 +121,23 @@ def simule(bavard=True, **modifs):
 
     # Atmosphere de depart : couche melangee de 1 km, puis air stable et plus sec
     t00 = c.TEMPERATURE_SOL + 273.15
-    th0 = t00 + c.STABILITE * 1e-3 * np.maximum(z - 1000, 0) + .015 * np.maximum(z - c.TROPOPAUSE, 0)
+    th0 = t00 + c.STABILITE * 1e-3 * np.maximum(z - c.COUCHE_BRASSEE, 0) + .015 * np.maximum(z - c.TROPOPAUSE, 0)
     th0 += c.INVERSION * np.clip((z - 1000) / 500, 0, 1)
     ex = 1 - np.cumsum(G * d / (CP * th0)) + .5 * G * d / (CP * th0)
     p, T = P0 * ex**(CP / RD), th0 * ex
     q_sol = c.HUMIDITE_SOL / 100 * qsat(t00, P0)
-    f = np.clip((z - 1000) / 500, 0, 1)
+    f = np.clip((z - c.COUCHE_BRASSEE) / 500, 0, 1)
+    liq = np.clip((T - 238.15) / 30, 0, 1); eg = 611.21 * np.exp(22.587 * (T - 273.15) / (T + .7))     # sature plus tot sur la glace
+    q_max = liq * qsat(T, p) + (1 - liq) * np.minimum(.622 * eg / (p - .378 * eg), qsat(T, p))
     q0 = np.minimum((1 - f) * q_sol + f * np.minimum(q_sol, c.HUMIDITE_ALTITUDE / 100 * qsat(T, p)),
-                    .95 * qsat(T, p))
+                    np.where(T < 268, .8, .95) * q_max)
     rho = p / (RD * T)
     rhof = np.concatenate([[rho[0]], .5 * (rho[1:] + rho[:-1]), [rho[-1]]])
     exf, pf, rf, rff, tv0 = map(f32, (ex, p, rho, rhof, th0 * (1 + .61 * q0)))
 
     u, v, w, th, q, qr, qg, ql, dth = (np.zeros((nz + 2*H, n + 2*H, n + 2*H), np.float32) for _ in range(9))
     alea = np.random.default_rng(c.GRAINE)
-    u[dedans] = (c.VENT * z / c.HAUTEUR)[:, None, None]
+    u0 = f32(c.VENT * np.clip(z / 1000, .2, 1)); u[dedans] = u0[:, None, None]
     th[dedans] = (th0 - t00)[:, None, None]
     q[dedans] = q0[:, None, None]
     if c.CHALEUR_SOL:
@@ -98,8 +146,20 @@ def simule(bavard=True, **modifs):
     # Sol : zone chaude au centre, 30 % de cette chaleur ailleurs
     x = (np.arange(n) + .5) * d - c.LARGEUR / 2
     tache = .3 + .7 * np.exp(-(x**2 + x[:, None]**2) / c.RAYON_CHAUD**2)
-    dth_sol = f32(c.CHALEUR_SOL * tache / (rho[0] * CP * ex[0] * d))
-    dq_sol = f32(c.EVAPORATION_SOL * tache / (rho[0] * LV * d))
+    chaleur, vapeur = f32(c.CHALEUR_SOL * tache), f32(c.EVAPORATION_SOL * tache / LV)
+    # Relief vu par l'air : en escalier, une marche par cellule
+    relief = montagnes(c); m = len(relief); i = (m * 3 // 8 + (np.arange(n) + .5) * m / 4 / n).astype(int); w4 = max(1, m // 4 // n)
+    lisse = sum(np.roll(relief, (a, b), (0, 1)) for a in range(-(w4 // 2), w4 - w4 // 2) for b in range(-(w4 // 2), w4 - w4 // 2)) / w4**2
+    sol = np.ascontiguousarray(np.clip(np.round(lisse[np.ix_(i, i)] / d), 0, nz - 8), np.int32); ksol = int(sol.max())
+    # Journee : le sol a sa propre temperature, et les pentes recoivent le soleil selon leur orientation
+    jour = c.HEURE is not None
+    if jour:
+        pente = [np.gradient(lisse, 4 * c.LARGEUR / m)[a][np.ix_(i, i)] for a in (1, 0)]; norme = np.sqrt(1 + pente[0]**2 + pente[1]**2)
+        eau_libre = relief[np.ix_(i, i)] < 0; mouille = f32(np.where(eau_libre, 1, np.clip(.45 - .9 * (norme - 1) * 4, .12, .45)))
+        capacite = f32(np.where(eau_libre, 1e9, 1.3e5)); Ts = f32(np.full((n, n), t00 - .5) + np.where(eau_libre, 2.5, 0) - .0065 * np.maximum(sol * d, 0) * ~eau_libre)
+        profond = Ts.copy(); montee_x, montee_y = (f32(a / np.maximum(np.hypot(*pente), 1e-6)) for a in pente); versant = np.hypot(*pente) > .12
+        petit = np.ascontiguousarray(relief[::m // 256, ::m // 256], np.float32); lum = charge_c("lumiere"); ombre = np.empty_like(petit); brises, quand = [], -1e9; vers_petit = i * 256 // m
+    psol = sol.ctypes.data_as(ctypes.POINTER(ctypes.c_int)); lib.fuite.restype = ctypes.c_float
 
     dims = [ctypes.c_int(m) for m in (n, n, nz)]
     cf = ctypes.c_float
@@ -111,7 +171,7 @@ def simule(bavard=True, **modifs):
 
     # L'air perd par rayonnement ce que le sol lui apporte (chaleur + evaporation) : sans cela, pas d'equilibre
     # possible. Refroidissement reparti sur toute la masse d'air, quelques degres par jour.
-    bilan = tache.mean() * (c.CHALEUR_SOL + c.EVAPORATION_SOL) / (rho.sum() * d * CP)          # K/s
+    bilan = 1.7 / 86400 if jour else tache.mean() * (c.CHALEUR_SOL + c.EVAPORATION_SOL) / (rho.sum() * d * CP)          # K/s
     froid = f32(bilan / ex)
 
     # Pression : Fourier a l'horizontale, systeme tridiagonal a la verticale
@@ -134,6 +194,7 @@ def simule(bavard=True, **modifs):
 
     def projette(etat):
         """Retire la partie du vent qui comprimerait l'air."""
+        if ksol: lib.masque(*dims[:2], psol, ksol, *ptr(*etat[:3]))
         for m in range(3): lib.bords(*dims, *ptr(etat[m]), m == 2)
         s = fft.rfft2(divergence(etat), workers=-1, overwrite_x=True)
         lib.tridiag(2 * (n // 2 + 1), n, nz, *ptr(s, den, cp, bas))
@@ -146,64 +207,85 @@ def simule(bavard=True, **modifs):
 
     projette(etat)
     eau = lambda: float((rho[:, None, None] * sum(a[dedans].astype(np.float64) for a in etat[4:])).sum() * d**3)
-    eau0, apport, tombe = eau(), 0., 0.
+    eau0, apport, tombe, neuf = eau(), 0., 0., 0.; lib.renouvelle.restype = ctypes.c_double
     charge, charge_avant = ctypes.c_double(0), 0.
     # Champs gardes pour la visite : nuage, pluie et glace (moitie de resolution), vent (quart)
     nb = int(c.DUREE * 60 / c.INTERVALLE + 1e-6) + 1
     images = np.zeros((nb, nz, n, n), np.float16)
     pluies, glaces = (np.zeros((nb, nz // 2, n // 2, n // 2), np.float16) for _ in range(2))
-    vent = np.zeros((nb, 3, nz // 4, n // 4, n // 4), np.float16)
+    vent = np.zeros((nb, 3, nz // 4, n // 4, n // 4), np.float16); humide = np.zeros((nb, nz // 4, n // 4, n // 4), np.float16)
     garde = lambda a, m, f, s: lib.garde(*dims, m, cf(f), *ptr(a), s.ctypes.data_as(ctypes.POINTER(ctypes.c_ushort)))
-    eclairs, cumul, vents = [], [], []
+    eclairs, cumul, vents, resume = [], [], [], []
     t, pas, debut, temps, wmax, annonce = 0., 0, time.time(), [], 0., 0
     fin = c.DUREE * 60
     while True:
         if t >= len(temps) * c.INTERVALLE - 1e-6:
             condense(etat); u, v, w, th, q, qr, qg = etat
             m = len(temps); temps.append(t / 60)
+            resume.append((float(ql[dedans].sum(dtype=np.float32)) * 1000, float(ql.max()) * 1000))         # masse et maximum du nuage
             garde(ql, 1, 1000, images[m]); garde(qr, 2, 1000, pluies[m]); garde(qg, 2, 1000, glaces[m])
             for a in range(3): garde(etat[a], 4, 1, vent[m, a])
+            lib.humidite(*dims, *ptr(th, q, ql, dth, pf, exf), cf(t00), *ptr(B[0])); garde(B[0], 4, 1, humide[m])     # B : tampon libre entre deux pas
             y = int(images[m].sum((0, 2), dtype=np.float32).argmax()); vents.append((y, u[dedans][:, y].copy(), w[dedans][:, y].copy()))
             cumul.append((apport / c.LARGEUR**2, tombe / c.LARGEUR**2))
             # Les chocs entre gresil et cristaux separent les charges : un eclair a chaque fois qu'il s'en accumule assez
             f = (charge.value - charge_avant) / CHARGE_PAR_ECLAIR * 60 / max(c.INTERVALLE, 1); charge_avant = charge.value
             eclairs.append(f)
+            if jour:                                                                    # vent le long de la pente, au ras du sol : positif quand il monte
+                x, y = np.meshgrid(np.arange(n), np.arange(n)); a = .5 * ((etat[0][sol + H, y + H, x + H] + etat[0][sol + H, y + H, x + H + 1]) * montee_x + (etat[1][sol + H, y + H, x + H] + etat[1][sol + H, y + H + 1, x + H]) * montee_y)[versant]
+                ecart = float((Ts - ((etat[3] + dth)[sol + H, y + H, x + H] + t00) * ex[sol])[versant].mean()); brises.append((c.HEURE + t / 3600, float(a.mean()), float(Ts[~eau_libre].mean() - 273.15), float((etat[3] + dth)[sol + H, y + H, x + H][~versant].mean() + t00) * ex[0] - 273.15, ecart))
             if bavard and t >= annonce - 1e-6:
                 annonce += 300
                 print(f"{t/60:4.0f} min | montee max {w.max():5.1f} m/s | eau liquide max "
                       f"{ql.max()*1000:4.2f} g/kg | glace {qg.max()*1000:4.1f} g/kg | pluie {tombe/c.LARGEUR**2:5.2f} mm | {f:4.1f} eclairs/min | {time.time()-debut:4.0f} s", flush=True)
         if t >= fin - 1e-6: break
         vit = lib.vitesse(*dims, *ptr(*etat[:3]))
+        if jour:
+            if t - quand >= 300:                                                        # soleil et ombres des montagnes, toutes les 5 minutes
+                quand = t; haut, _, s = position_soleil(c.HEURE + t / 3600, c.LATITUDE, c.JOUR); direct = np.zeros((n, n), np.float32); diffus = 0.
+                if haut > 0:
+                    lum.ombre_relief(ctypes.c_int(256), cf(4 * c.LARGEUR / 256), *ptr(petit, f32(s), ombre))
+                    masse_air = 1 / (s[2] + .15 * (haut + 3.885)**-1.253); fort = 1361 * .7**(masse_air**.678)
+                    direct = f32(fort * np.maximum(s[2] - s[0] * pente[0] - s[1] * pente[1], 0) * ombre[np.ix_(vers_petit, vers_petit)]); diffus = .12 * 1361 * s[2] + 5
+            condense(etat)
         dt = min(1. * d / max(vit, 1e-6), 20., len(temps) * c.INTERVALLE - t, fin - t)
+        if jour: lib.surface(*dims, cf(d), cf(dt), psol, *ptr(etat[0], etat[1], etat[3], dth, etat[4], ql, exf, pf, rf), cf(t00), *ptr(direct), cf(diffus),
+                             *ptr(profond, mouille, capacite, Ts, chaleur, vapeur))
+        if jour: lib.frottement(*dims[:2], cf(d), cf(dt), psol, *ptr(mouille, etat[0], etat[1])); [lib.bords(*dims, *ptr(etat[a]), 0) for a in (0, 1)]
         for depart, sortie, a0 in ((etat, A, 0), (A, B, .75), (B, A, 1/3)):               # Runge-Kutta d'ordre 3
             condense(depart)
             lib.etape(*dims, cf(d), cf(dt), cf(a0), liste(depart), liste(etat), liste(sortie), *ptr(ql, dth, rf, rff, tv0), cf(t00),
-                      *ptr(dth_sol, dq_sol), *(ptr(eponge) if a0 == 1/3 else [None]))
+                      *ptr(exf), psol, ksol, *ptr(chaleur, vapeur), *(ptr(eponge) if a0 == 1/3 else [None]))
             projette(sortie)
+            if ksol and a0 == 1/3: projette(sortie)              # la pression repousse un peu d'air dans la roche : second passage
         etat, A = A, etat
         condense(etat)
         tombe += lib.pluie(*dims, cf(d), cf(dt), *ptr(etat[3], etat[4], ql, dth, etat[5], etat[6], exf, pf, rf), cf(t00), cf(c.PLUIE),
-                           cf(c.SEUIL_PLUIE * 1e-3), *ptr(froid), ctypes.byref(charge)) * d**2
-        for m in range(3, 7): lib.bords(*dims, *ptr(etat[m]), 0)
-        apport += dt * float(dq_sol.sum(dtype=np.float64)) * rho[0] * d**3
+                           cf(c.SEUIL_PLUIE * 1e-3), *ptr(froid), psol, ctypes.byref(charge)) * d**2
+        if c.VENT: neuf += lib.renouvelle(*dims, cf(d), cf(dt), liste(etat), *ptr(rf, u0, f32(th0 - t00), f32(q0))) * d**2; projette(etat)
+        else:
+            for m in range(3, 7): lib.bords(*dims, *ptr(etat[m]), 0)
+        apport += dt * float(vapeur.sum(dtype=np.float64)) * d**2
         wmax = max(wmax, float(etat[2].max()))
         if not np.isfinite(vit): sys.exit("Calcul instable : essaie des reglages moins extremes.")
         t += dt; pas += 1
     return SimpleNamespace(ql=images, temps=np.array(temps), z=z, d=d, rho=rho, c=c, wmax=wmax,
+                           relief=relief, sol=sol, Ts=Ts.copy() if jour else None, pente=pente if jour else None, resume=np.array(resume), brises=np.array(brises) if jour else np.zeros((0, 5)), fuite=lib.fuite(*dims[:2], psol, ksol, *ptr(etat[2])),
                            w=etat[2][dedans].copy(), pas=pas, secondes=time.time() - debut,
-                           T=T, vents=vents, pluie=pluies, glace=glaces, vent=vent, eclairs=np.array(eclairs), cumul=np.array(cumul),
-                           erreur_eau=abs(eau() - eau0 - apport + tombe) / max(apport, 1e-3 * eau0),
+                           T=T, cotes=cotes(etat, ql, dth, ex, p, t00, sol, z), vents=vents, pluie=pluies, glace=glaces, vent=vent, humide=humide, eclairs=np.array(eclairs), cumul=np.array(cumul),
+                           erreur_eau=abs(eau() - eau0 - apport - neuf + tombe) / max(apport, 1e-3 * eau0),
                            div=float(abs(divergence(etat)).max() * d / max(wmax, 1e-6)))
 
 
-def recentre(ql, fondu=.08):
+def recentre(ql, fondu=.08, bouge=True, masse=None):
     """Le domaine est periodique : renvoie une fonction qui met le plus gros nuage au milieu
     et efface les petits pres des bords, pour qu'ils ne soient pas coupes net."""
     n = ql.shape[-1]
-    m = int(np.argmax([q.sum(dtype=np.float64) for q in ql]))
+    m = int(np.argmax([q.sum(dtype=np.float32) for q in ql] if masse is None else masse))
     angle = np.exp(2j * np.pi * np.arange(n) / n)
     colonne = ql[m].sum(0, dtype=np.float64)
     decale = [4 * round((n / 2 - np.angle((colonne.sum(a) * angle).sum()) / (2 * np.pi) * n) / 4) for a in (1, 0)]
+    if not bouge: decale = [0, 0]
     f = np.clip(np.minimum(np.arange(n) + .5, n - np.arange(n) - .5) / (fondu * n), 0, 1)
     f = (f * f * (3 - 2 * f)).astype(np.float32)
 
@@ -213,6 +295,16 @@ def recentre(ql, fondu=.08):
         return q * f[s//2::s] * f[s//2::s, None] if efface else q
     cadre.decale, cadre.fondu = decale, f
     return m, cadre
+
+
+def cotes(etat, ql, dth, ex, p, t00, sol, z):
+    """Temperature (degC) et humidite (%) de l'air vers 300 m d'altitude, au vent puis sous le vent de la chaine."""
+    n = sol.shape[1]; k = int(np.argmin(abs(z - 300))); s = []
+    for a, b in ((.12, .22), (.72, .82)):
+        zone = (k + H, slice(H, -H), slice(H + int(a * n), H + int(b * n))); libre = sol[:, int(a * n):int(b * n)] <= k
+        T = (etat[3][zone] + dth[zone] + t00)[libre] * ex[k]; q = (etat[4][zone] - ql[zone])[libre]
+        s.append((float(T.mean() - 273.15), float(100 * (q / qsat(T, p[k])).mean())))
+    return s
 
 
 def base_theorique(c):
@@ -226,7 +318,7 @@ def base_theorique(c):
 def dessin(s, fichier):
     import matplotlib; matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    masse = np.array([q.sum(dtype=np.float32) for q in s.ql])
+    masse = s.resume[:, 0]
     if not masse.max(): return print("Aucun nuage : augmente l'humidite ou la chaleur du sol.")
     m = int(masse.argmax()); debut = int(np.argmax(masse > 0))
     choix = sorted({debut + (m - debut) // 3, debut + 2 * (m - debut) // 3, m})
@@ -259,7 +351,9 @@ def dessin(s, fichier):
         N = np.repeat(np.repeat(s.glace[i][:, y // 2].astype(np.float32), 2, 0), 2, 1)
         if N.max() > .1: a[1].contour(np.linspace(0, km[1], N.shape[1]), np.linspace(0, km[3], N.shape[0]), N, [.1, 1], colors=glace, linewidths=.8)
         x = (np.arange(U.shape[1]) + .5) * s.d / 1000
-        a[1].quiver(x[e//2::e], s.z[e//2::e] / 1000, U[e//2::e, e//2::e], W[e//2::e, e//2::e], color=".35", scale=180, width=.003)
+        a[1].quiver(x[e//2::e], s.z[e//2::e] / 1000, U[e//2::e, e//2::e], W[e//2::e, e//2::e], color=".35", scale=max(180, 14 * float(abs(U).max())), width=.003)
+        x = np.arange(U.shape[1] + 1) * s.d / 1000
+        a[1].stairs(s.sol[y] * s.d / 1000, x, fill=True, color="#6b6257", zorder=3)          # la montagne
         a[1].axhline(base_theorique(s.c) / 1000, color=base, ls="--", lw=1)
         a[1].set_xlabel("km")
     ax[0, 0].set_ylabel("Altitude (km)"); ax[1, 0].set_ylabel("Altitude (km)")
@@ -278,19 +372,24 @@ def base_simulee(s):
 
 
 def tests():
-    calme = simule(False, RESOLUTION=32, DUREE=20, CHALEUR_SOL=0, EVAPORATION_SOL=0, VENT=0)
-    print(f"Air stable sans chauffage : vent max {calme.wmax:.1e} m/s"); assert calme.wmax < .01
+    calme = simule(False, RESOLUTION=32, DUREE=20, CHALEUR_SOL=0, EVAPORATION_SOL=0, VENT=0, RELIEF=700)
+    print(f"Air stable sans chauffage, autour d'une montagne : vent max {calme.wmax:.1e} m/s"); assert calme.wmax < .01
     assert calme.ql.max() == 0
     energie()
     bases = []
     for hum in (50, 60, 70):
-        s = simule(False, RESOLUTION=64, HUMIDITE_SOL=hum); b, th = base_simulee(s), base_theorique(s.c)
+        s = simule(False, RESOLUTION=64, HUMIDITE_SOL=hum, RELIEF=0); b, th = base_simulee(s), base_theorique(s.c)
         print(f"Humidite {hum} % : base {b} m, theorie {th:.0f} m | eau perdue {s.erreur_eau:.1e} "
               f"| divergence {s.div:.1e} | {s.secondes:.0f} s", flush=True)
         assert s.erreur_eau < .01 and s.div < 1e-3
         assert b is not None and abs(b - th) < 300
         bases.append(b)
     assert bases[0] > bases[1] > bases[2]
+    s = simule(False, **{**FOEHN, "RESOLUTION": 64, "DUREE": 60}); (ta, ha), (tb, hb) = s.cotes
+    print(f"Foehn : {ta:.1f} degC et {ha:.0f} % au vent, {tb:.1f} degC et {hb:.0f} % sous le vent | eau perdue {s.erreur_eau:.1e}")
+    assert tb > ta + .5 and hb < ha - 10 and s.erreur_eau < .01
+    brise = [simule(False, **{**JOURNEE, "RESOLUTION": 64, "HEURE": h, "DUREE": 240, "INTERVALLE": 1200}).brises[-1, 1] for h in (7, 21)]
+    print(f"Brise de pente : {brise[0]:+.2f} m/s a 11 h, {brise[1]:+.2f} m/s a 1 h du matin"); assert brise[0] > .2 and brise[1] < -.03
     print("Tout est bon.")
 
 
@@ -308,7 +407,7 @@ def energie():
     u = (slice(H, -H),) * 3; e0, m0 = (b[u] for b in bilan())
     for _ in range(50):
         lib.condense(*dims, *ptr(th, q, ql, dth, p, ex), cf(290))
-        lib.pluie(*dims, cf(1e12), cf(5), *ptr(th, q, ql, dth, qr, qg, ex, p, rho), cf(290), cf(1), cf(7e-4), *ptr(np.zeros(n, np.float32)), ctypes.byref(Q))   # cellules immenses : rien ne tombe
+        lib.pluie(*dims, cf(1e12), cf(5), *ptr(th, q, ql, dth, qr, qg, ex, p, rho), cf(290), cf(1), cf(7e-4), *ptr(np.zeros(n, np.float32)), np.zeros((n, n), np.int32).ctypes.data_as(ctypes.POINTER(ctypes.c_int)), ctypes.byref(Q))   # cellules immenses : rien ne tombe
     e1, m1 = (b[u] for b in bilan())
     print(f"Changements d'etat : energie a {abs(e1-e0).max()/CP:.1e} degre pres, eau a {abs(m1-m0).max()*1000:.1e} g/kg pres")
     assert abs(e1 - e0).max() / CP < .02 and abs(m1 - m0).max() < 1e-6
@@ -316,7 +415,7 @@ def energie():
 
 def equilibre():
     """Quatre jours simules : a la longue, il doit pleuvoir autant que le sol evapore."""
-    s = simule(False, RESOLUTION=32, DUREE=96 * 60, INTERVALLE=3600, SEUIL_PLUIE=.5)
+    s = simule(False, RESOLUTION=32, DUREE=96 * 60, INTERVALLE=3600, SEUIL_PLUIE=.5, RELIEF=0)
     for j in range(4):
         entre, sort = s.cumul[24 * j + 24] - s.cumul[24 * j]
         print(f"Jour {j+1} : evapore {entre:.2f} mm, pluie {sort:.2f} mm")
@@ -328,10 +427,12 @@ def equilibre():
 if __name__ == "__main__":
     if "--equilibre" in sys.argv: sys.exit(equilibre())
     if "--test" in sys.argv: sys.exit(tests())
-    s = simule(**(ORAGE if "orage" in sys.argv else {}))
+    s = simule(**(ORAGE if "orage" in sys.argv else FOEHN if "foehn" in sys.argv else JOURNEE if "journee" in sys.argv else {}))
     print(f"{s.pas} pas, {s.secondes:.0f} s. Base du nuage : {base_simulee(s)} m (theorie : {base_theorique(s.c):.0f} m)")
+    if s.c.CHAINE: print("Vers 300 m : %.1f degC et %.0f %% d'humidite au vent, %.1f degC et %.0f %% sous le vent" % (*s.cotes[0], *s.cotes[1]))
+    for h, b, sol, air, _ in s.brises[::max(1, round(7200 / s.c.INTERVALLE))]: print(f"{h % 24:4.0f} h : brise de pente {b:+.2f} m/s, sol {sol:4.1f} degC, air de la plaine {air:4.1f} degC")
     print(f"Eau evaporee par le sol : {s.cumul[-1,0]:.2f} mm, pluie tombee : {s.cumul[-1,1]:.2f} mm en moyenne sur le domaine")
     np.savez_compressed(os.path.join(ICI, "nuage.npz"), eau_liquide_g_kg=s.ql, minutes=s.temps, taille_cellule_m=s.d,
                         densite_air=s.rho,
-                        pluie_g_kg=s.pluie, glace_g_kg=s.glace, vent_m_s=s.vent, eclairs_par_min=s.eclairs, temperature_K=s.T, cumul_mm=s.cumul)
+                        pluie_g_kg=s.pluie, glace_g_kg=s.glace, vent_m_s=s.vent, humidite=s.humide, eclairs_par_min=s.eclairs, temperature_K=s.T, cumul_mm=s.cumul, relief_m=s.relief, chaine=s.c.CHAINE, heure=-1 if s.c.HEURE is None else s.c.HEURE, latitude=s.c.LATITUDE, jour=s.c.JOUR, resume=s.resume)
     dessin(s, os.path.join(ICI, "nuage.png"))
