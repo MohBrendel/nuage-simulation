@@ -66,17 +66,18 @@ void condense(int nx,int ny,int nz,const float*th,const float*q,float*ql,const f
   }
 
 void tend(int nx,int ny,int nz,float dx,const float*restrict u,const float*restrict v,const float*restrict w,
-          const float*restrict th,const float*restrict q,const float*restrict ql,const float*ex,const float*r,
+          const float*restrict th,const float*restrict q,const float*restrict qr,const float*restrict ql,const float*ex,const float*r,
           const float*rf,const float*tv0,float t00,
-          float*restrict du,float*restrict dv,float*restrict dw,float*restrict dt,float*restrict dq){
+          float*restrict du,float*restrict dv,float*restrict dw,float*restrict dt,float*restrict dq,float*restrict dqr){
   TAILLES; float h=1/dx;
   TRANSPORT(th,dt,0,u[o],v[o],rf[k]*w[o],r[k])
   TRANSPORT(q ,dq,0,u[o],v[o],rf[k]*w[o],r[k])
+  TRANSPORT(qr,dqr,0,u[o],v[o],rf[k]*w[o],r[k])
   TRANSPORT(u ,du,0,.5f*(u[o]+u[o-X]),.5f*(v[o]+v[o-X]),.5f*rf[k]*(w[o]+w[o-X]),r[k])
   TRANSPORT(v ,dv,0,.5f*(u[o]+u[o-Y]),.5f*(v[o]+v[o-Y]),.5f*rf[k]*(w[o]+w[o-Y]),r[k])
   TRANSPORT(w ,dw,1,.5f*(r[k]*u[o]+r[k-1]*u[o-Z])/rf[k],.5f*(r[k]*v[o]+r[k-1]*v[o-Z])/rf[k],
             .5f*(rf[k-1]*w[o-Z]+rf[k]*w[o]),rf[k])
-  #define BUOY(o,k) (G*(((th[o]+t00)+LV/(CP*ex[k])*ql[o])*(1+.61f*(q[o]-ql[o])-ql[o])/tv0[k]-1))
+  #define BUOY(o,k) (G*(((th[o]+t00)+LV/(CP*ex[k])*ql[o])*(1+.61f*(q[o]-ql[o])-ql[o]-qr[o])/tv0[k]-1))
   KJ(1,nz) SIMD for(int i=0;i<nx;i++){ long o=I(k,j,i); dw[o]+=.5f*(BUOY(o,k)+BUOY(o-Z,k-1)); }
 }
 
@@ -135,4 +136,35 @@ float vitesse(int nx,int ny,int nz,const float*u,const float*v,const float*w){
     _Pragma("omp simd reduction(max:m)") for(int i=0;i<nx;i++){ long o=I(k,j,i);
       m=fmaxf(m,fmaxf(fabsf(u[o]),fabsf(u[o+X]))+fmaxf(fabsf(v[o]),fabsf(v[o+Y]))+fmaxf(fabsf(w[o]),fabsf(w[o+Z]))); }
   return m;
+}
+
+// Pluie (schema de Kessler) : les gouttelettes s'agglomerent, sont balayees par les gouttes qui tombent,
+// et celles-ci s'evaporent en partie dans l'air sec. Renvoie l'eau arrivee au sol, en kg par m2 cumules sur les colonnes.
+// q : vapeur + nuage, qr : pluie. Changer nuage en pluie ne change pas la temperature, evaporer la pluie refroidit.
+double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*restrict q,const float*restrict ql,
+             float*restrict qr,const float*ex,const float*p,const float*r,float t00,float force,float seuil){
+  TAILLES; double sol=0;
+  KJ(0,nz) for(int i=0;i<nx;i++){
+    long o=I(k,j,i); float R=fmaxf(qr[o],0), P=0, l=ql[o];
+    if(l>0){
+      P=force*(1e-3f*fmaxf(l-seuil,0)+2.2f*l*powf(R,.875f))*dt; P=fminf(P,l);
+    } else if(R>1e-8f){
+      float qs=qsat((th[o]+t00)*ex[k],p[k]), m=1e-3f*r[k]*R, sec=fmaxf(1-q[o]/qs,0);   // m en g/cm3
+      float e=sec*(1.6f+124.9f*powf(m,.2046f))*powf(m,.525f)/((5.4e5f+2.55e8f/(p[k]*qs))*1e-3f*r[k])*dt;
+      P=-fminf(fminf(e,R),.3f*sec*qs);
+    }
+    qr[o]=R+P; q[o]-=P; th[o]+=LV/(CP*ex[k])*P;
+  }
+  int sous=(int)(12*dt/dx)+1; float h=dt/(sous*dx);              // chute, gouttes les plus rapides : ~10 m/s
+  #pragma omp parallel for reduction(+:sol)
+  for(int j=0;j<ny;j++) for(int s=0;s<sous;s++){
+    float bas[nx]; memset(bas,0,sizeof bas);
+    for(int k=0;k<nz;k++) for(int i=0;i<nx;i++){
+      long o=I(k,j,i); float haut=0;
+      if(k==0){ float m=r[0]*qr[o]; bas[i]=m>0?m*fminf(36.34f*powf(1e-3f*m,.1364f),12):0; sol+=bas[i]*dt/sous; }
+      if(k<nz-1){ float m=r[k+1]*qr[o+Z]; if(m>1e-9f) haut=m*fminf(36.34f*powf(1e-3f*m,.1364f)*sqrtf(r[0]/r[k+1]),12); }
+      qr[o]+=h*(haut-bas[i])/r[k]; bas[i]=haut;
+    }
+  }
+  return sol;
 }
