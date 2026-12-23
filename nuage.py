@@ -28,7 +28,7 @@ REGLAGES = dict(
     TROPOPAUSE        = 9500,  # m     couvercle d'air tres stable : etale les orages en enclume
     DUREE             = 60,    # minutes simulees
     INTERVALLE        = 10,    # s     entre deux images gardees : une par image de video
-    RESOLUTION        = 96,    # cellules par cote. 64 = brouillon, 96 = normal, 192 = fin
+    RESOLUTION        = 96,    # cellules par cote. multiple de 16 : 64 = brouillon, 96 = normal, 192 = fin
     LARGEUR           = 6400,  # m
     HAUTEUR           = 6000,  # m
     GRAINE            = 1,     # change la forme du nuage, pas la meteo
@@ -47,7 +47,7 @@ FP = ctypes.POINTER(ctypes.c_float)
 
 def charge_c(nom="nuage"):
     src, so = os.path.join(ICI, nom + ".c"), os.path.join(ICI, f"lib{nom}.so")
-    if not os.path.exists(so) or os.path.getmtime(so) < os.path.getmtime(src):
+    if not os.path.exists(so) or os.path.getmtime(so) < max(os.path.getmtime(f) for f in (src, os.path.join(ICI, "simd.h"))):
         subprocess.run(["gcc", "-O3", "-march=native", "-ffast-math", "-fopenmp", "-shared", "-fPIC",
                         src, "-o", so, "-lm"], check=True)
     return ctypes.CDLL(so)
@@ -67,8 +67,8 @@ def simule(bavard=True, **modifs):
     c = SimpleNamespace(**{**REGLAGES, **modifs})
     lib = charge_c()
     n, d = c.RESOLUTION, c.LARGEUR / c.RESOLUTION
-    if n % 2: sys.exit("RESOLUTION doit etre paire.")
-    nz = 2 * round(c.HAUTEUR / d / 2)
+    if n % 16: sys.exit("RESOLUTION doit etre un multiple de 16.")
+    nz = 4 * round(c.HAUTEUR / d / 4)
     f32 = lambda a: np.ascontiguousarray(a, np.float32)
     dedans = (slice(H, -H),) * 3
     z = (np.arange(nz) + .5) * d
@@ -103,14 +103,16 @@ def simule(bavard=True, **modifs):
 
     dims = [ctypes.c_int(m) for m in (n, n, nz)]
     cf = ctypes.c_float
-    etat = (u, v, w, th, q, qr, qg)
+    etat = [u, v, w, th, q, qr, qg]
+    A, B = ([np.zeros_like(u) for _ in etat] for _ in range(2))       # etapes intermediaires : on echange les roles, on ne copie jamais
+    liste = lambda t: (FP * 7)(*ptr(*t))
     lib.pluie.restype = ctypes.c_double
     lib.vitesse.restype = cf
 
     # L'air perd par rayonnement ce que le sol lui apporte (chaleur + evaporation) : sans cela, pas d'equilibre
     # possible. Refroidissement reparti sur toute la masse d'air, quelques degres par jour.
     bilan = tache.mean() * (c.CHALEUR_SOL + c.EVAPORATION_SOL) / (rho.sum() * d * CP)          # K/s
-    froid = f32(np.pad(bilan / ex, H))[:, None, None]
+    froid = f32(bilan / ex)
 
     # Pression : Fourier a l'horizontale, systeme tridiagonal a la verticale
     lam = lambda k: (2 * np.cos(2 * np.pi * k) - 2) / d**2
@@ -126,40 +128,43 @@ def simule(bavard=True, **modifs):
     cp, den, bas = map(f32, (cp, den, bas))
     div = np.zeros((nz, n, n), np.float32)
 
-    def divergence():
-        lib.divergence(*dims, cf(d), *ptr(u, v, w, rf, rff, div))
+    def divergence(etat):
+        lib.divergence(*dims, cf(d), *ptr(*etat[:3], rf, rff, div))
         return div
 
-    def projette():
+    def projette(etat):
         """Retire la partie du vent qui comprimerait l'air."""
-        for a in (u, v, w): lib.bords(*dims, *ptr(a), a is w)
-        s = fft.rfft2(divergence(), workers=-1, overwrite_x=True)
+        for m in range(3): lib.bords(*dims, *ptr(etat[m]), m == 2)
+        s = fft.rfft2(divergence(etat), workers=-1, overwrite_x=True)
         lib.tridiag(2 * (n // 2 + 1), n, nz, *ptr(s, den, cp, bas))
         phi = fft.irfft2(s, (n, n), workers=-1, overwrite_x=True)
-        lib.corrige(*dims, cf(d), *ptr(phi, u, v, w))
-        for a in etat: lib.bords(*dims, *ptr(a), a is w)
+        lib.corrige(*dims, cf(d), *ptr(phi, *etat[:3]))
+        for m, a in enumerate(etat): lib.bords(*dims, *ptr(a), m == 2)
 
-    der = [np.zeros_like(u) for _ in etat]
-    avant = [np.zeros_like(u) for _ in etat]
-    condense = lambda: lib.condense(*dims, *ptr(th, q, ql, dth, pf, exf), cf(t00))
-    eponge = np.clip(((np.arange(nz + 2*H) - H) * d / c.HAUTEUR - .8) / .2, 0, 1)[:, None, None].astype(np.float32) / 60
-    haut_ep = slice(int(np.argmax(eponge > 0)), None)
+    condense = lambda e: lib.condense(*dims, *ptr(e[3], e[4], ql, dth, pf, exf), cf(t00))
+    eponge = f32(np.clip((np.arange(nz) * d / c.HAUTEUR - .8) / .2, 0, 1) / 60)      # amortit les ondes sous le plafond
 
-    projette()
-    eau = lambda: float((rho[:, None, None] * (q[dedans] + qr[dedans] + qg[dedans])).sum(dtype=np.float64) * d**3)
+    projette(etat)
+    eau = lambda: float((rho[:, None, None] * sum(a[dedans].astype(np.float64) for a in etat[4:])).sum() * d**3)
     eau0, apport, tombe = eau(), 0., 0.
     charge, charge_avant = ctypes.c_double(0), 0.
-    glaces = []
-    pluies, eclairs, cumul, vents = [], [], [], []
-    t, pas, debut, images, temps, wmax, annonce = 0., 0, time.time(), [], [], 0., 0
+    # Champs gardes pour la visite : nuage, pluie et glace (moitie de resolution), vent (quart)
+    nb = int(c.DUREE * 60 / c.INTERVALLE + 1e-6) + 1
+    images = np.zeros((nb, nz, n, n), np.float16)
+    pluies, glaces = (np.zeros((nb, nz // 2, n // 2, n // 2), np.float16) for _ in range(2))
+    vent = np.zeros((nb, 3, nz // 4, n // 4, n // 4), np.float16)
+    garde = lambda a, m, f, s: lib.garde(*dims, m, cf(f), *ptr(a), s.ctypes.data_as(ctypes.POINTER(ctypes.c_ushort)))
+    eclairs, cumul, vents = [], [], []
+    t, pas, debut, temps, wmax, annonce = 0., 0, time.time(), [], 0., 0
     fin = c.DUREE * 60
     while True:
-        if t >= len(images) * c.INTERVALLE - 1e-6:
-            condense()
-            images.append((ql[dedans] * 1000).astype(np.float16)); temps.append(t / 60)
-            demi = lambda a: (a[dedans].reshape(nz // 2, 2, n // 2, 2, n // 2, 2).mean((1, 3, 5)) * 1000).astype(np.float16)
-            y = int(ql[dedans].sum((0, 2)).argmax()); vents.append((y, u[dedans][:, y].copy(), w[dedans][:, y].copy()))
-            pluies.append(demi(qr)); glaces.append(demi(qg)); cumul.append((apport / c.LARGEUR**2, tombe / c.LARGEUR**2))
+        if t >= len(temps) * c.INTERVALLE - 1e-6:
+            condense(etat); u, v, w, th, q, qr, qg = etat
+            m = len(temps); temps.append(t / 60)
+            garde(ql, 1, 1000, images[m]); garde(qr, 2, 1000, pluies[m]); garde(qg, 2, 1000, glaces[m])
+            for a in range(3): garde(etat[a], 4, 1, vent[m, a])
+            y = int(images[m].sum((0, 2), dtype=np.float32).argmax()); vents.append((y, u[dedans][:, y].copy(), w[dedans][:, y].copy()))
+            cumul.append((apport / c.LARGEUR**2, tombe / c.LARGEUR**2))
             # Les chocs entre gresil et cristaux separent les charges : un eclair a chaque fois qu'il s'en accumule assez
             f = (charge.value - charge_avant) / CHARGE_PAR_ECLAIR * 60 / max(c.INTERVALLE, 1); charge_avant = charge.value
             eclairs.append(f)
@@ -168,31 +173,27 @@ def simule(bavard=True, **modifs):
                 print(f"{t/60:4.0f} min | montee max {w.max():5.1f} m/s | eau liquide max "
                       f"{ql.max()*1000:4.2f} g/kg | glace {qg.max()*1000:4.1f} g/kg | pluie {tombe/c.LARGEUR**2:5.2f} mm | {f:4.1f} eclairs/min | {time.time()-debut:4.0f} s", flush=True)
         if t >= fin - 1e-6: break
-        vit = lib.vitesse(*dims, *ptr(u, v, w))
-        dt = min(1. * d / max(vit, 1e-6), 20., len(images) * c.INTERVALLE - t, fin - t)
-        for a, b in zip(avant, etat): a[:] = b
-        for a0, a1 in ((0, 1), (.75, .25), (1/3, 2/3)):   # Runge-Kutta d'ordre 3
-            condense(); lib.bords(*dims, *ptr(ql), 0); lib.bords(*dims, *ptr(dth), 0)
-            lib.tend(*dims, cf(d), *ptr(*etat, ql, dth, rf, rff, tv0), cf(t00), *ptr(*der))
-            der[3][H, H:-H, H:-H] += dth_sol
-            der[4][H, H:-H, H:-H] += dq_sol
-            for a, b, e in zip(etat, avant, der):
-                lib.melange(*dims, *ptr(a, b, e), cf(a0), cf(a1 * dt))
-            if a0 == 1/3: w[haut_ep] *= 1 - np.float32(dt) * eponge[haut_ep]   # amortit les ondes sous le plafond
-            projette()
-        condense()
-        tombe += lib.pluie(*dims, cf(d), cf(dt), *ptr(th, q, ql, dth, qr, qg, exf, pf, rf), cf(t00), cf(c.PLUIE), cf(c.SEUIL_PLUIE * 1e-3), ctypes.byref(charge)) * d**2
-        th -= dt * froid
-        for a in (th, q, qr, qg): lib.bords(*dims, *ptr(a), 0)
+        vit = lib.vitesse(*dims, *ptr(*etat[:3]))
+        dt = min(1. * d / max(vit, 1e-6), 20., len(temps) * c.INTERVALLE - t, fin - t)
+        for depart, sortie, a0 in ((etat, A, 0), (A, B, .75), (B, A, 1/3)):               # Runge-Kutta d'ordre 3
+            condense(depart)
+            lib.etape(*dims, cf(d), cf(dt), cf(a0), liste(depart), liste(etat), liste(sortie), *ptr(ql, dth, rf, rff, tv0), cf(t00),
+                      *ptr(dth_sol, dq_sol), *(ptr(eponge) if a0 == 1/3 else [None]))
+            projette(sortie)
+        etat, A = A, etat
+        condense(etat)
+        tombe += lib.pluie(*dims, cf(d), cf(dt), *ptr(etat[3], etat[4], ql, dth, etat[5], etat[6], exf, pf, rf), cf(t00), cf(c.PLUIE),
+                           cf(c.SEUIL_PLUIE * 1e-3), *ptr(froid), ctypes.byref(charge)) * d**2
+        for m in range(3, 7): lib.bords(*dims, *ptr(etat[m]), 0)
         apport += dt * float(dq_sol.sum(dtype=np.float64)) * rho[0] * d**3
-        wmax = max(wmax, float(w.max()))
+        wmax = max(wmax, float(etat[2].max()))
         if not np.isfinite(vit): sys.exit("Calcul instable : essaie des reglages moins extremes.")
         t += dt; pas += 1
-    return SimpleNamespace(ql=np.array(images), temps=np.array(temps), z=z, d=d, rho=rho, c=c, wmax=wmax,
-                           w=w[dedans].copy(), pas=pas, secondes=time.time() - debut,
-                           T=T, vents=vents, pluie=np.array(pluies), glace=np.array(glaces), eclairs=np.array(eclairs), cumul=np.array(cumul),
+    return SimpleNamespace(ql=images, temps=np.array(temps), z=z, d=d, rho=rho, c=c, wmax=wmax,
+                           w=etat[2][dedans].copy(), pas=pas, secondes=time.time() - debut,
+                           T=T, vents=vents, pluie=pluies, glace=glaces, vent=vent, eclairs=np.array(eclairs), cumul=np.array(cumul),
                            erreur_eau=abs(eau() - eau0 - apport + tombe) / max(apport, 1e-3 * eau0),
-                           div=float(abs(divergence()).max() * d / max(wmax, 1e-6)))
+                           div=float(abs(divergence(etat)).max() * d / max(wmax, 1e-6)))
 
 
 def recentre(ql, fondu=.08):
@@ -202,13 +203,15 @@ def recentre(ql, fondu=.08):
     m = int(np.argmax([q.sum(dtype=np.float64) for q in ql]))
     angle = np.exp(2j * np.pi * np.arange(n) / n)
     colonne = ql[m].sum(0, dtype=np.float64)
-    decale = [2 * round((n / 2 - np.angle((colonne.sum(a) * angle).sum()) / (2 * np.pi) * n) / 2) for a in (1, 0)]
+    decale = [4 * round((n / 2 - np.angle((colonne.sum(a) * angle).sum()) / (2 * np.pi) * n) / 4) for a in (1, 0)]
     f = np.clip(np.minimum(np.arange(n) + .5, n - np.arange(n) - .5) / (fondu * n), 0, 1)
     f = (f * f * (3 - 2 * f)).astype(np.float32)
 
-    def cadre(q):
-        s = n // q.shape[-1]         # 2 pour la pluie, gardee en demi-resolution
-        return np.roll(q.astype(np.float32), [x // s for x in decale], (1, 2)) * f[s//2::s] * f[s//2::s, None]
+    def cadre(q, efface=True):
+        s = n // q.shape[-1]         # 1 pour le nuage, 2 pour la pluie, 4 pour le vent
+        q = np.roll(q.astype(np.float32), [x // s for x in decale], (-2, -1))
+        return q * f[s//2::s] * f[s//2::s, None] if efface else q
+    cadre.decale, cadre.fondu = decale, f
     return m, cadre
 
 
@@ -223,12 +226,16 @@ def base_theorique(c):
 def dessin(s, fichier):
     import matplotlib; matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    masse = s.ql.astype(np.float32).sum((1, 2, 3))
+    masse = np.array([q.sum(dtype=np.float32) for q in s.ql])
     if not masse.max(): return print("Aucun nuage : augmente l'humidite ou la chaleur du sol.")
     m = int(masse.argmax()); debut = int(np.argmax(masse > 0))
     choix = sorted({debut + (m - debut) // 3, debut + 2 * (m - debut) // 3, m})
     km = [0, s.c.LARGEUR / 1000, 0, s.c.HAUTEUR / 1000]
-    fig, ax = plt.subplots(2, len(choix), figsize=(5 * len(choix), 9.4), squeeze=False, layout="constrained")
+    plt.rcParams.update({"font.size": 10, "axes.edgecolor": "#8a9099", "axes.labelcolor": "#4a5058", "xtick.color": "#4a5058", "ytick.color": "#4a5058"})
+    l = 4.4                                                    # largeur d'une vignette, en pouces : la hauteur suit le domaine
+    fig, ax = plt.subplots(2, len(choix), figsize=(l * len(choix) + 1.4, 2 * l * km[3] / km[1] + 1.5), squeeze=False,
+                           sharex=True, sharey=True, layout="constrained")
+    pluie, glace, base = "#5b4bb0", "#12859a", "#b4532a"
     ciel = np.linspace(0, 1, len(s.z))[:, None, None]
     ciel = (1 - ciel) * np.array([.72, .83, .93]) + ciel * np.array([.20, .42, .72])
     for a, i in zip(ax.T, choix):
@@ -243,21 +250,24 @@ def dessin(s, fichier):
         L = (vu * lum).sum(1)[..., None]; A = 1 - reste[:, -1][..., None]
         img = ciel * (1 - A) + L * np.array([.95, .88, .78]) + A * np.array([.20, .25, .33])
         a[0].imshow(np.clip(img, 0, 1), origin="lower", extent=km, interpolation="bicubic")
-        a[0].set_title(f"{s.temps[i]:.0f} min")
+        a[0].set_title(f"{s.temps[i]:.0f} min", loc="left")
         y, U, W = s.vents[i]; e = max(1, len(s.z) // 18)
         im = a[1].imshow(ql[:, y], origin="lower", extent=km, cmap="Blues", vmin=0,
                          vmax=float(s.ql.max()))
         P = np.repeat(np.repeat(s.pluie[i][:, y // 2].astype(np.float32), 2, 0), 2, 1)
-        if P.max() > .1: a[1].contour(np.linspace(0, km[1], P.shape[1]), np.linspace(0, km[3], P.shape[0]), P, [.1, 1], colors="tab:purple", linewidths=.8)
+        if P.max() > .1: a[1].contour(np.linspace(0, km[1], P.shape[1]), np.linspace(0, km[3], P.shape[0]), P, [.1, 1], colors=pluie, linewidths=.8)
         N = np.repeat(np.repeat(s.glace[i][:, y // 2].astype(np.float32), 2, 0), 2, 1)
-        if N.max() > .1: a[1].contour(np.linspace(0, km[1], N.shape[1]), np.linspace(0, km[3], N.shape[0]), N, [.1, 1], colors="tab:cyan", linewidths=.8)
+        if N.max() > .1: a[1].contour(np.linspace(0, km[1], N.shape[1]), np.linspace(0, km[3], N.shape[0]), N, [.1, 1], colors=glace, linewidths=.8)
         x = (np.arange(U.shape[1]) + .5) * s.d / 1000
         a[1].quiver(x[e//2::e], s.z[e//2::e] / 1000, U[e//2::e, e//2::e], W[e//2::e, e//2::e], color=".35", scale=180, width=.003)
-        a[1].axhline(base_theorique(s.c) / 1000, color="tab:red", ls="--", lw=1, label="base théorique")
+        a[1].axhline(base_theorique(s.c) / 1000, color=base, ls="--", lw=1)
         a[1].set_xlabel("km")
-    ax[0, 0].set_ylabel("Aperçu, altitude (km)"); ax[1, 0].set_ylabel("Coupe : vent (flèches), pluie (violet), glace (cyan)")
-    ax[1, 0].legend(loc="upper left")
-    fig.colorbar(im, ax=ax[1], label="nuage : gouttelettes et cristaux (g/kg)", shrink=.8)
+    ax[0, 0].set_ylabel("Altitude (km)"); ax[1, 0].set_ylabel("Altitude (km)")
+    trait = lambda couleur, nom, **k: plt.Line2D([], [], color=couleur, label=nom, **k)
+    fig.legend(handles=[trait(".35", "Vent dans la coupe", marker=r"$\rightarrow$", ls="", ms=12), trait(pluie, "Pluie, 0,1 et 1 g/kg"),
+                        trait(glace, "Neige et grésil, 0,1 et 1 g/kg"), trait(base, "Base théorique du nuage", ls="--")],
+               loc="outside lower center", ncols=4, frameon=False)
+    fig.colorbar(im, ax=ax[1], label="Gouttelettes et cristaux (g/kg)", shrink=.9)
     fig.savefig(fichier, dpi=110)
 
 
@@ -298,7 +308,7 @@ def energie():
     u = (slice(H, -H),) * 3; e0, m0 = (b[u] for b in bilan())
     for _ in range(50):
         lib.condense(*dims, *ptr(th, q, ql, dth, p, ex), cf(290))
-        lib.pluie(*dims, cf(1e12), cf(5), *ptr(th, q, ql, dth, qr, qg, ex, p, rho), cf(290), cf(1), cf(7e-4), ctypes.byref(Q))   # cellules immenses : rien ne tombe
+        lib.pluie(*dims, cf(1e12), cf(5), *ptr(th, q, ql, dth, qr, qg, ex, p, rho), cf(290), cf(1), cf(7e-4), *ptr(np.zeros(n, np.float32)), ctypes.byref(Q))   # cellules immenses : rien ne tombe
     e1, m1 = (b[u] for b in bilan())
     print(f"Changements d'etat : energie a {abs(e1-e0).max()/CP:.1e} degre pres, eau a {abs(m1-m0).max()*1000:.1e} g/kg pres")
     assert abs(e1 - e0).max() / CP < .02 and abs(m1 - m0).max() < 1e-6
@@ -323,5 +333,5 @@ if __name__ == "__main__":
     print(f"Eau evaporee par le sol : {s.cumul[-1,0]:.2f} mm, pluie tombee : {s.cumul[-1,1]:.2f} mm en moyenne sur le domaine")
     np.savez_compressed(os.path.join(ICI, "nuage.npz"), eau_liquide_g_kg=s.ql, minutes=s.temps, taille_cellule_m=s.d,
                         densite_air=s.rho,
-                        pluie_g_kg=s.pluie, glace_g_kg=s.glace, eclairs_par_min=s.eclairs, temperature_K=s.T, cumul_mm=s.cumul)
+                        pluie_g_kg=s.pluie, glace_g_kg=s.glace, vent_m_s=s.vent, eclairs_par_min=s.eclairs, temperature_K=s.T, cumul_mm=s.cumul)
     dessin(s, os.path.join(ICI, "nuage.png"))

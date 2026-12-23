@@ -2,6 +2,7 @@
 // Grille decalee : u, v, w sur les faces ; temperature et eau au centre. 2 cellules de bord.
 #include <math.h>
 #include <string.h>
+#include "simd.h"
 #define H 2
 #define I(k,j,i) (((long)(k)+H)*sy*sx + ((j)+H)*sx + (i)+H)
 #define TAILLES long sx=nx+2*H, sy=ny+2*H, X=1, Y=sx, Z=sx*sy; (void)X; (void)Y; (void)Z
@@ -9,14 +10,14 @@
 #define SIMD _Pragma("omp simd")
 static const float G=9.81f, CP=1005.f, LV=2.5e6f, LF=3.34e5f;   // chaleurs de condensation et de gel
 
-// Flux a travers la face entre b et c, decentre amont, limiteur de Koren (ordre 3, sans oscillation)
-static inline float lim(float d,float e){
-  float a=fabsf(d), b=fabsf(e), m=fminf(fminf(2*a,2*b),(a+2*b)/3);
-  return d*e>0 ? (d>0?.5f*m:-.5f*m) : 0.f;
+// Flux a travers la face entre c[-s] et c[0], decentre amont, limiteur de Koren (ordre 3, sans oscillation)
+static inline V lim(V d,V e){
+  V a=vabs(d), b=vabs(e), m=vmin(vmin(a+a,b+b),(a+b+b)*tous(1/3.f))*tous(.5f);
+  return pos(d*e,signe(m,d),tous(0));
 }
-static inline float flux(float vel,const float*c,long s){
-  float l=c[-s]+lim(c[-s]-c[-2*s],c[0]-c[-s]), r=c[0]-lim(c[s]-c[0],c[0]-c[-s]);
-  return vel*(vel>0?l:r);
+static inline V flux(V vel,const float*c,long s){
+  V a=lit(c-2*s), b=lit(c-s), m=lit(c), p=lit(c+s), g=m-b;
+  return vel*pos(vel,b+lim(b-a,g),m-lim(p-m,g));
 }
 // Part liquide du nuage : tout liquide au-dessus de -5 degres, tout en cristaux sous -35, melange entre les deux
 static inline float liquide(float T){ return fminf(fmaxf((T-238.15f)/30,0),1); }
@@ -34,68 +35,94 @@ static inline float qsat_glace(float T,float p){
 // et dth, le rechauffement qui l'accompagne.
 void condense(int nx,int ny,int nz,const float*th,const float*q,float*ql,float*dth,const float*p,const float*ex,float t00){
   TAILLES;
-  KJ(0,nz){
-    long o=I(k,j,0); const float*t=th+o,*a=q+o; float*l=ql+o,*D=dth+o, P=p[k], E=ex[k], exces=0;
-    _Pragma("omp simd reduction(max:exces)")
-    for(int i=0;i<nx;i++){ float T=(t[i]+t00)*E, f=liquide(T), e=a[i]-(f*qsat(T,P)+(1-f)*qsat_glace(T,P));
-      l[i]=e; D[i]=0; exces=fmaxf(exces,e); }
-    if(exces<=0){ memset(l,0,nx*sizeof(float)); continue; }   // rangee sans nuage : fini
-    for(int i=0;i<nx;i++){
-      if(l[i]<=0){ l[i]=0; continue; }
-      float T0=(t[i]+t00)*E, x=0, L=LV;
-      for(int n=0;n<6;n++){
-        float T=T0+L/CP*x, f=liquide(T), w=qsat(T,P), g=qsat_glace(T,P);
-        float qs=f*w+(1-f)*g, dq=f*w*4283.7f/((T-30.11f)*(T-30.11f))+(1-f)*g*6185.3f/((T+.7f)*(T+.7f));
-        L=LV+(1-f)*LF; x+=(a[i]-qs-x)/(1+L/CP*dq); x=fmaxf(x,0);
+  #pragma omp parallel for schedule(dynamic,2)
+  for(int k=0;k<nz;k++){
+    V P=tous(p[k]), E=tous(ex[k]), t0=tous(t00), un=tous(1);
+    for(int j=0;j<ny;j++){
+      long o=I(k,j,0); V froid_=tous(-1e9), humide=tous(0);
+      for(int i=0;i<nx;i+=W){ froid_=vmax(froid_,tous(0)-lit(th+o+i)); humide=vmax(humide,lit(q+o+i)); }
+      float T=(t00-vmaxi(froid_))*ex[k], f=liquide(T);               // le point le plus froid avec l'air le plus humide :
+      if(vmaxi(humide)<=f*qsat(T,p[k])+(1-f)*qsat_glace(T,p[k])){   // s'il n'est pas sature, toute la rangee est claire
+        memset(ql+o,0,nx*sizeof(float)); memset(dth+o,0,nx*sizeof(float)); continue; }
+      for(int i=0;i<nx;i+=W){
+        V a=lit(q+o+i), T0=(lit(th+o+i)+t0)*E, x=tous(0), L=tous(LV);
+        for(int n=0;n<6;n++){
+          V T=T0+L*x*tous(1/CP), f=vmin(vmax((T-tous(238.15f))*tous(1/30.f),tous(0)),un), d=T-tous(30.11f), e=T+tous(.7f), D=T-tous(273.15f);
+          V ew=tous(610.94f)*vexp(tous(17.625f)*D/d), eg=tous(611.21f)*vexp(tous(22.587f)*D/e);
+          V w=tous(.622f)*ew/(P-tous(.378f)*ew)*f, g=tous(.622f)*eg/(P-tous(.378f)*eg)*(un-f), exces=a-w-g-x;
+          if(!n&&rien(exces)) break;
+          L=tous(LV)+(un-f)*tous(LF);
+          x=vmax(x+exces/(un+L*tous(1/CP)*(w*tous(4283.7f)/(d*d)+g*tous(6185.3f)/(e*e))),tous(0));
+        }
+        ecrit(ql+o+i,x); ecrit(dth+o+i,L*x/(tous(CP)*E));
       }
-      l[i]=x; D[i]=L/(CP*E)*x;
     }
   }
 }
 
-// Variation par seconde de c due au transport. Chaque flux n'est calcule qu'une fois.
-// VX, VY : vitesse sur la face basse de la cellule o. VZ : debit de masse. R : masse volumique.
-#define TRANSPORT(c,dc,k0,VX,VY,VZ,R) \
-  _Pragma("omp parallel") { \
-    float fx[nx+1], fy[2][nx], fz[ny*nx]; int kprec=-9; \
-    _Pragma("omp for schedule(static)") \
-    for(int k=k0;k<nz;k++){ \
-      if(kprec!=k-1) for(int j=0;j<ny;j++) SIMD for(int i=0;i<nx;i++){ long o=I(k,j,i); fz[(long)j*nx+i]=flux(VZ,c+o,Z); } \
-      kprec=k; float ir=1/R; \
-      SIMD for(int i=0;i<nx;i++){ long o=I(k,0,i); fy[0][i]=flux(VY,c+o,Y); } \
-      for(int j=0;j<ny;j++){ \
-        float*bas=fy[j&1],*haut=fy[1-(j&1)],*fb=fz+(long)j*nx; \
-        SIMD for(int i=0;i<=nx;i++){ long o=I(k,j,i); fx[i]=flux(VX,c+o,X); } \
-        SIMD for(int i=0;i<nx;i++){ long o=I(k,j+1,i); haut[i]=flux(VY,c+o,Y); } \
-        { int K=k; int k=K+1; float fh[nx]; \
-          SIMD for(int i=0;i<nx;i++){ long o=I(k,j,i); fh[i]=flux(VZ,c+o,Z); } \
-          SIMD for(int i=0;i<nx;i++) dc[I(K,j,i)]=-h*(fx[i+1]-fx[i]+haut[i]-bas[i]+(fh[i]-fb[i])*ir); \
-          memcpy(fb,fh,sizeof fh); } \
-      } \
-    } \
+// Bilan d'une rangee : sortie = c + a0*(avant-c) - K*transport, forme sans derive d'arrondi. fy, fz : flux deja connus sur les faces du bas.
+static inline void rangee(int nx,const float*c,const float*avant,float*sortie,const float*vx,const float*vy,const float*vz,
+                          long Y,long Z,float ir,float hdt,float a0,float*fx,float*fy,float*fz){
+  for(int i=0;i<=nx;i+=W) ecrit(fx+i,flux(lit(vx+i),c+i,1));
+  V R=tous(ir), K=tous(hdt), A=tous(a0);
+  for(int i=0;i<nx;i+=W){
+    V y=flux(lit(vy+i),c+i+Y,Y), z=flux(lit(vz+i),c+i+Z,Z), d=lit(fx+i+1)-lit(fx+i)+y-lit(fy+i)+(z-lit(fz+i))*R;
+    V a=lit(c+i); ecrit(sortie+i,a+(A*(lit(avant+i)-a)-K*d)); ecrit(fy+i,y); ecrit(fz+i,z);
   }
-
-void tend(int nx,int ny,int nz,float dx,const float*restrict u,const float*restrict v,const float*restrict w,
-          const float*restrict th,const float*restrict q,const float*restrict qr,const float*restrict qg,const float*restrict ql,const float*restrict dth,const float*r,
-          const float*rf,const float*tv0,float t00,
-          float*restrict du,float*restrict dv,float*restrict dw,float*restrict dt,float*restrict dq,float*restrict dqr,float*restrict dqg){
-  TAILLES; float h=1/dx;
-  TRANSPORT(th,dt,0,u[o],v[o],rf[k]*w[o],r[k])
-  TRANSPORT(q ,dq,0,u[o],v[o],rf[k]*w[o],r[k])
-  TRANSPORT(qr,dqr,0,u[o],v[o],rf[k]*w[o],r[k])
-  TRANSPORT(qg,dqg,0,u[o],v[o],rf[k]*w[o],r[k])
-  TRANSPORT(u ,du,0,.5f*(u[o]+u[o-X]),.5f*(v[o]+v[o-X]),.5f*rf[k]*(w[o]+w[o-X]),r[k])
-  TRANSPORT(v ,dv,0,.5f*(u[o]+u[o-Y]),.5f*(v[o]+v[o-Y]),.5f*rf[k]*(w[o]+w[o-Y]),r[k])
-  TRANSPORT(w ,dw,1,.5f*(r[k]*u[o]+r[k-1]*u[o-Z])/rf[k],.5f*(r[k]*v[o]+r[k-1]*v[o-Z])/rf[k],
-            .5f*(rf[k-1]*w[o-Z]+rf[k]*w[o]),rf[k])
-  #define BUOY(o,k) (G*((th[o]+t00+dth[o])*(1+.61f*(q[o]-ql[o])-ql[o]-qr[o]-qg[o])/tv0[k]-1))
-  KJ(1,nz) SIMD for(int i=0;i<nx;i++){ long o=I(k,j,i); dw[o]+=.5f*(BUOY(o,k)+BUOY(o-Z,k-1)); }
 }
 
-// Etape de Runge-Kutta : a = a0*avant + a1*(a + dt*da), sous une forme sans derive d'arrondi
-void melange(int nx,int ny,int nz,float*restrict a,const float*restrict avant,const float*restrict da,float a0,float a1dt){
-  TAILLES;
-  KJ(0,nz) SIMD for(int i=0;i<nx;i++){ long o=I(k,j,i); a[o]+=a0*(avant[o]-a[o])+a1dt*da[o]; }
+// Vitesse en y, puis debit de masse en z, sur les faces du volume de controle de chaque champ (m : 0 u, 1 v, 2 w, 3 scalaires)
+static inline V vit_y(int m,const float*v,long X,long Y,long Z,V rw,V rb){
+  V a=lit(v); if(m==3) return a;
+  return m==2 ? rw*a+rb*lit(v-Z) : (a+lit(v-(m?Y:X)))*tous(.5f);
+}
+static inline V vit_z(int m,const float*w,long X,long Y,long Z,const float*rf){
+  V a=lit(w)*tous(rf[0]); if(m==3) return a;
+  return (a+(m==2?lit(w-Z)*tous(rf[-1]):lit(w-(m?Y:X))*tous(rf[0])))*tous(.5f);
+}
+
+// Une etape de Runge-Kutta en un seul passage : transport des 7 champs, flottabilite, apports du sol, amortissement.
+// Champs : 0 u, 1 v, 2 w, 3 th, 4 q, 5 qr, 6 qg. eponge peut etre NULL.
+void etape(int nx,int ny,int nz,float dx,float dt,float a0,const float**s,const float**avant,float**out,
+           const float*ql,const float*dth,const float*r,const float*rf,const float*tv0,float t00,
+           const float*sol_th,const float*sol_q,const float*eponge){
+  TAILLES; float a1=(1-a0)*dt; const float*u=s[0],*v=s[1],*w=s[2]; long L=nx+2*W;
+  #pragma omp parallel
+  {
+    // Memoire de travail du fil : vitesses sur les faces, flux deja calcules
+    float*t=_mm_malloc(sizeof(float)*L*(15+7*ny),64), *fx=t,*vz=t+L,*fy=t+8*L,*fz=t+15*L, *vx[3]={t+2*L,t+3*L,t+4*L}, *vy[3]={t+5*L,t+6*L,t+7*L};
+    V demi=tous(.5f); int kprec=-9;
+    #pragma omp for schedule(static)
+    for(int k=0;k<nz;k++){
+      V RW=tous(.5f*r[k]/rf[k]), RB=tous(k?.5f*r[k-1]/rf[k]:0);
+      for(int f=0;f<7;f++){
+        int m=f<3?f:3; if(f==2&&!k) continue;
+        if(kprec!=k-1||(f==2&&k==1)) for(int j=0;j<ny;j++) for(int i=0;i<nx;i+=W){
+          long o=I(k,j,i); ecrit(fz+(f*ny+j)*L+i,flux(vit_z(m,w+o,X,Y,Z,rf+k),s[f]+o,Z)); }
+        for(int i=0;i<nx;i+=W){ long o=I(k,0,i); ecrit(fy+f*L+i,flux(vit_y(m,v+o,X,Y,Z,RW,RB),s[f]+o,Y)); }
+      }
+      kprec=k;
+      for(int j=0;j<ny;j++){
+        long o=I(k,j,0);
+        for(int i=0;i<=nx;i+=W){ V a=lit(u+o+i); ecrit(vx[0]+i,demi*(a+lit(u+o+i-X))); ecrit(vx[1]+i,demi*(a+lit(u+o+i-Y)));
+                                 if(k) ecrit(vx[2]+i,RW*a+RB*lit(u+o+i-Z)); }
+        for(int m=0;m<3;m++) if(m<2||k) for(int i=0;i<nx;i+=W) ecrit(vy[m]+i,vit_y(m,v+o+Y+i,X,Y,Z,RW,RB));
+        for(int f=0;f<7;f++){
+          int m=f<3?f:3; if(f==2&&!k) continue;
+          if(f<=3) for(int i=0;i<nx;i+=W) ecrit(vz+i,vit_z(m,w+o+Z+i,X,Y,Z,rf+k+1));
+          rangee(nx,s[f]+o,avant[f]+o,out[f]+o,m==3?u+o:vx[m],m==3?v+o+Y:vy[m],vz,Y,Z,1/(f==2?rf[k]:r[k]),a1/dx,a0,
+                 fx,fy+f*L,fz+(f*ny+j)*L);
+        }
+        if(k){                                                       // flottabilite : l'air chaud et humide monte, l'eau pese
+          #define FLOTTE(o,k) ((lit(s[3]+(o))+tous(t00)+lit(dth+(o)))*(tous(1)+tous(.61f)*(lit(s[4]+(o))-lit(ql+(o))) \
+                               -lit(ql+(o))-lit(s[5]+(o))-lit(s[6]+(o)))*tous(1/tv0[k])-tous(1))
+          V F=tous(.5f*G*a1), S=tous(eponge?1-dt*eponge[k]:1);
+          for(int i=0;i<nx;i+=W) ecrit(out[2]+o+i,S*(lit(out[2]+o+i)+F*(FLOTTE(o+i,k)+FLOTTE(o+i-Z,k-1))));
+        } else for(int i=0;i<nx;i++){ out[3][o+i]+=a1*sol_th[j*nx+i]; out[4][o+i]+=a1*sol_q[j*nx+i]; }
+      }
+    }
+    _mm_free(t);
+  }
 }
 
 // Cotes periodiques ; sol et plafond fermes
@@ -169,12 +196,12 @@ static double chute(int nx,int ny,int nz,float dx,float dt,float*restrict a,cons
 // Chaque echange garde l'energie CP*T + LV*vapeur - LF*glace : d'ou la regle unique appliquee a th a la fin.
 // charge : electricite separee par les chocs gresil-cristaux en presence d'eau surfondue (unites arbitraires, par m2).
 double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*restrict q,const float*restrict ql,const float*restrict dth,
-             float*restrict qr,float*restrict qg,const float*ex,const float*p,const float*r,float t00,float force,float seuil,double*charge){
+             float*restrict qr,float*restrict qg,const float*ex,const float*p,const float*r,float t00,float force,float seuil,const float*froid,double*charge){
   TAILLES; double Q=0;
   #pragma omp parallel for reduction(+:Q)
   for(int k=0;k<nz;k++) for(int j=0;j<ny;j++) for(int i=0;i<nx;i++){
     long o=I(k,j,i); float R=fmaxf(qr[o],0), g0=fmaxf(qg[o],0), g=g0, x=ql[o];
-    if(x<=0&&R<1e-9f&&g<1e-9f){ q[o]+=qr[o]-R+qg[o]-g; qr[o]=R; qg[o]=g; continue; }
+    if(x<=0&&R<1e-9f&&g<1e-9f){ q[o]+=qr[o]-R+qg[o]-g; qr[o]=R; qg[o]=g; th[o]-=dt*froid[k]; continue; }
     float T=(th[o]+t00+dth[o])*ex[k], dq=0, Tc=T-273.15f;
     if(x>0){
       float f=liquide(T), l=f*x, c=x-l, G8=powf(g,.875f);
@@ -195,8 +222,22 @@ double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*rest
     if(Tc<-5&&R>0){ float e=R*(1-expf(-dt*(Tc<-20?.05f:.008f))); R-=e; g+=e; }          // la pluie gele
     if(Tc>0&&g>0){ float e=fminf(g,CP*Tc/LF*(1-expf(-dt/60))); g-=e; R+=e; }             // la glace fond
     dq+=qr[o]+qg[o]-(R+g)-dq;                                                          // bilan d'eau exact
-    qr[o]=R; q[o]+=dq; th[o]+=(-LV*dq+LF*(g-qg[o]))/(CP*ex[k]); qg[o]=g;
+    qr[o]=R; q[o]+=dq; th[o]+=(-LV*dq+LF*(g-qg[o]))/(CP*ex[k])-dt*froid[k]; qg[o]=g;
   }
   *charge+=Q*dx*dx;
   return chute(nx,ny,nz,dx,dt,qr,r,14.16f,.1364f)+chute(nx,ny,nz,dx,dt,qg,r,10.f,.125f);
+}
+
+// Garde un champ pour la visite : moyenne par blocs de m cellules, multipliee par f, en flottants de 16 bits.
+void garde(int nx,int ny,int nz,int m,float f,const float*a,unsigned short*restrict s){
+  TAILLES; int X2=nx/m, Y2=ny/m; f/=m*m*m;
+  #pragma omp parallel for
+  for(int k=0;k<nz/m;k++) for(int j=0;j<Y2;j++){
+    float t[nx+16]; memset(t,0,sizeof t);
+    for(int c=0;c<m;c++) for(int b=0;b<m;b++){ const float*l=a+I(k*m+c,j*m+b,0); SIMD for(int i=0;i<nx;i++) t[i]+=l[i]*f; }
+    if(m>1) for(int i=0;i<X2;i++){ float x=0; for(int d=0;d<m;d++) x+=t[i*m+d]; t[i]=x; }
+    unsigned short*o=s+((long)k*Y2+j)*X2; int i=0;
+    for(;i+8<=X2;i+=8) _mm_storeu_si128((__m128i*)(o+i),_mm256_cvtps_ph(_mm256_loadu_ps(t+i),0));
+    for(;i<X2;i++) o[i]=_cvtss_sh(t[i],0);
+  }
 }
