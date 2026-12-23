@@ -146,6 +146,20 @@ float fuite(int nx,int ny,const int*sol,int ksol,const float*w){
   return m;
 }
 
+// Avec un vent venu d'ailleurs, l'air des bords gauche et droit est ramene peu a peu a son etat d'origine : c'est de l'air
+// neuf qui arrive, pas celui qui vient de franchir la montagne. Renvoie l'eau apportee, en kg par maille au sol.
+double renouvelle(int nx,int ny,int nz,float dx,float dt,float**s,const float*r,const float*u0,const float*th0,const float*q0){
+  TAILLES; int bande=nx/12; double eau=0;
+  #pragma omp parallel for reduction(+:eau)
+  for(int k=0;k<nz;k++) for(int j=0;j<ny;j++) for(int b=-bande;b<bande;b++){
+    long o=I(k,j,(b+nx)%nx); float x=fabsf(b+.5f)/bande, a=dt/90*(1-x*x); if(a>1) a=1;
+    float cible[7]={u0[k],0,0,th0[k],q0[k],0,0}, avant=s[4][o]+s[5][o]+s[6][o];
+    for(int f=0;f<7;f++) s[f][o]+=a*(cible[f]-s[f][o]);
+    eau+=(s[4][o]+s[5][o]+s[6][o]-avant)*r[k]*dx;
+  }
+  return eau;
+}
+
 // Erosion : des gouttes devalent les pentes, creusent quand elles accelerent, deposent quand elles ralentissent.
 // h : altitudes en unites de maille, carte n x n qui se repete.
 void erosion(int n,float*h,int gouttes,unsigned graine){

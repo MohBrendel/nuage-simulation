@@ -16,6 +16,7 @@ pip install -r requirements.txt
 ```bash
 python3 nuage.py             # calcule un cumulus -> nuage.npz et nuage.png
 python3 nuage.py orage       # ou un orage, avec enclume de glace, pluie et éclairs
+python3 nuage.py foehn       # ou un vent humide qui franchit une chaîne
 python3 visite.py            # se promener dedans
 python3 visite.py --image    # rendu/image.png
 python3 visite.py --video    # rendu/video.mp4

@@ -145,9 +145,9 @@ class Rendu:
         import moderngl
         self.ctx, self.gl = ctx, moderngl
         d = np.load(os.path.join(ICI, "nuage.npz"))
-        if "resume" not in d: sys.exit("nuage.npz vient d'une ancienne version : relance nuage.py.")
+        if "chaine" not in d: sys.exit("nuage.npz vient d'une ancienne version : relance nuage.py.")
         self.ql, self.rho, self.dx = d["eau_liquide_g_kg"], d["densite_air"], float(d["taille_cellule_m"])
-        self.qr, self.qg, self.vent, self.taux, self.T = d["pluie_g_kg"], d["glace_g_kg"], d["vent_m_s"], d["eclairs_par_min"], d["temperature_K"]; self.relief = d["relief_m"]
+        self.qr, self.qg, self.vent, self.taux, self.T = d["pluie_g_kg"], d["glace_g_kg"], d["vent_m_s"], d["eclairs_par_min"], d["temperature_K"]; self.relief = d["relief_m"]; self.face = 40 if d["chaine"] else 0        # devant une chaine, on se place de biais
         masse, maxi = d["resume"].T
         if not maxi.max(): sys.exit("Aucun nuage dans nuage.npz : augmente l'humidite ou la chaleur du sol.")
         self.meilleur, self.cadre = recentre(self.ql, bouge=not self.relief.any(), masse=masse)        # sur un relief, le nuage garde sa place
@@ -312,7 +312,7 @@ class Rendu:
         for p in (self.prog, self.trait): p["oeil"], p["vue"] = tuple(map(float, oeil)), tuple(map(float, m.ravel()))
 
     def vise(self, tour):
-        a = np.radians(-90 + tour)
+        a = np.radians(-90 + self.face + tour)
         oeil = np.array([np.cos(a) * DISTANCE, np.sin(a) * DISTANCE, 0]) * self.boite[0]
         oeil[2] = ALTITUDE * 1000 + self.altitude(oeil); d = self.cible - oeil
         return oeil, np.arctan2(d[1], d[0]), np.arctan2(d[2], np.hypot(d[0], d[1]))
