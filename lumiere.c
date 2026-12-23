@@ -70,15 +70,16 @@ void ecarts(int n,int nz,int R,const float*restrict b,const float*restrict b2,fl
 
 // Opacite (1/m) du nuage a partir de l'eau simulee. ql : eau en g/kg, 16 bits ; sx, sy : recentrage ; f : fondu des bords.
 // La meme eau en gouttes plus nombreuses et plus petites arrete plus de lumiere : opacite = goutte * eau^(2/3).
+// seuil (g/kg) : au-dessous, l'air est clair.
 // En altitude, le nuage est fait de cristaux plus gros (35 microns) : l'enclume est plus translucide.
-void opacite(int n,int nz,const unsigned short*ql,int sx,int sy,const float*f,const float*rho,const float*liquide,float goutte,float*restrict b){
+void opacite(int n,int nz,const unsigned short*ql,int sx,int sy,const float*f,const float*rho,const float*liquide,float goutte,float seuil,float*restrict b){
   #pragma omp parallel for
   for(int k=0;k<nz;k++) for(int j=0;j<n;j++){
     const unsigned short*l=ql+V(k,((j-sy)%n+n)%n,0); float t[2*n], F=f[j], R=1e-3f*rho[k], A=liquide[k], C=1.5f/(917*35e-6f)*(1-A);
     for(int i=0;i<n;i+=8) _mm256_storeu_ps(t+i,_mm256_cvtph_ps(_mm_loadu_si128((const __m128i*)(l+i))));
     memcpy(t+n,t,n*sizeof(float)); const float*o=t+((-sx)%n+n)%n; float*restrict s=b+V(k,j,0);
     #pragma omp simd
-    for(int i=0;i<n;i++){ float x=o[i]*F*f[i], e=x*R; s[i]=x>.01f?goutte*powf(e*A+1e-20f,2/3.f)+C*e:0; }
+    for(int i=0;i<n;i++){ float x=o[i]*F*f[i], e=x*R; s[i]=x>seuil?goutte*powf(e*A+1e-20f,2/3.f)+C*e:0; }
   }
 }
 

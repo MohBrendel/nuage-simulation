@@ -14,11 +14,15 @@ uniform float nuit;                    // 0 le jour, 1 la nuit noire : fait appa
 uniform float trouble;                 // opacite (1/m) de l'air sec au sol, poussieres comprises
 uniform sampler2D relief, relief_soleil; uniform float etendue, haut_relief;
 uniform sampler2D ciel_lut;
-uniform vec3 oeil, soleil, c_soleil, c_ciel, c_sol, boite;
+uniform vec3 oeil, soleil, c_haut, c_soleil, c_ciel, c_sol, boite;
 uniform mat3 vue;
 uniform vec2 ecran, decal;
 uniform float focale, cellule, detail, epaissir, g, g_glace, graine;
 uniform vec4 mie;                      // gouttes : pic, lobe large et sa forme, poids du lobe large
+uniform float assombri;                 // part de lumiere qui passe sous un ciel couvert (1 : ciel degage)
+uniform float tuiles, finesse, irise, halo;   // repetitions du domaine jusqu'a l'horizon ; seuil des bords pour les voiles fins ; irisation
+uniform vec3 teinte;                    // couleur propre de la matiere : fumee, acide nitrique...
+uniform vec4 lueurs[32], lueurs2[32], anneau; uniform int nb_lueurs; uniform float eclat, age;   // lueurs electriques diffuses
 uniform vec2 cristaux;                 // altitudes entre lesquelles les gouttes laissent place aux cristaux
 layout(location=0) out vec4 sortie;
 layout(location=1) out float profondeur;
@@ -31,6 +35,8 @@ float phase(float c, float glace) {
   float gouttes = mie.w*hg(c, mie.y)*(1. + mie.z*c*c)/(1. + mie.z*(1. + 2.*mie.y*mie.y)/3.);
   return mix((1. - mie.w)*hg(c, mie.x) + gouttes, .5*hg(c, mie.x) + .5*hg(c, 2.*g_glace - 1.), glace);
 }
+// Sous un ciel couvert, la lumiere qui a traverse tau de nuage. Ailleurs, la formule d'un nuage isole, eclaire aussi par les cotes, suffit.
+float voile(float tau) { return tuiles > 1. ? 1./(1. + .75*(1. - g)*tau) : 1.; }
 vec3 uv(vec3 p) { return vec3(p.xy/boite.xy + .5, p.z/boite.z); }
 
 vec3 ciel(vec3 d) {
@@ -38,6 +44,10 @@ vec3 ciel(vec3 d) {
   float az = acos(clamp(dot(s, h), -1., 1.)) / PI;
   return texture(ciel_lut, vec2(az, sqrt(clamp(d.z, 0., 1.)))).rgb;
 }
+
+vec3 gris() { return vec3(dot(c_ciel + c_soleil*max(soleil.z, 0.)/PI, vec3(.33)))*assombri; }      // jour diffus sous les nuages
+// Couleur de l'air au loin, grise et sombre sous une couche epaisse
+vec3 lointain(vec3 d) { vec3 c = ciel(normalize(vec3(d.xy, max(d.z, .015)))); return tuiles > 1. ? mix(gris(), c, assombri) : c; }
 
 // Extinction au point p. Le bruit ne fait que deplacer et ronger les bords : la quantite d'eau vient de la simulation.
 vec4 nuage(vec3 p, bool fin) {
@@ -48,8 +58,8 @@ vec4 nuage(vec3 p, bool fin) {
   p += cellule*ampleur*((a.rgb-.5)*2.8 + (b.rgb-.5)*.95 + (c.rgb-.5)*.22);
   vec4 q = texture(champ, uv(p));
   float glace = smoothstep(6000., 8500., p.z);              // les cristaux donnent un voile lisse, pas des bourgeons
-  float ronge = ampleur*(.55*b.a + .45*c.a)*(1. - .85*glace);
-  q.r *= smoothstep(ronge*.045, ronge*.045 + mix(.02, .004, glace), q.r) * epaissir;
+  float ronge = ampleur*(.55*b.a + .45*c.a)*(1. - .85*glace)*finesse;
+  q.r *= smoothstep(ronge*.045, ronge*.045 + mix(.02, .004, glace)*finesse, q.r) * epaissir;
   return q;
 }
 
@@ -65,13 +75,15 @@ vec3 eclaire(vec3 p, vec4 q, float cosinus) {
   float t = 0., s = 0., pas = 5.;                         // ombre fine : bosses et creux proches
   for (int i = 0; i < 5 && t < 90.; i++) { t += nuage(p + soleil*(s + pas*.5), false).r*pas; s += pas; pas *= 1.9; }
   vec3 loin = p + soleil*s; float reste = 0., glace = clamp((p.z - cristaux.x)/(cristaux.y - cristaux.x), 0., 1.), k = mix(1., (1. - g_glace)/(1. - g), glace);
-  if (all(lessThan(abs(loin.xy), boite.xy*.5)) && loin.z < boite.z) reste = texture(champ, uv(loin)).g*epaissir;     // en gouttes equivalentes
-  float direct = phase(cosinus, glace)*exp(-t - reste/k), a = .35, b = .6, gg = g*.55; t = t*k + reste;
+  if (all(lessThan(abs(loin.xy), boite.xy*.5*tuiles)) && loin.z < boite.z) reste = texture(champ, uv(loin)).g*epaissir;     // en gouttes equivalentes
+  float couvert = voile(reste), a22 = degrees(acos(clamp(cosinus, -1., 1.))) - 22.;     // halo : bord interieur net, dehors flou
+  float direct = (phase(cosinus, glace) + halo*(a22 < 0. ? exp(-a22*a22*3.) : exp(-a22*.55)))*exp(-t - reste/k), a = .35, b = .6, gg = g*.55; t = t*k + reste;
   for (int i = 0; i < 3; i++) {                           // rebonds suivants : de moins en moins diriges, de plus en plus profonds
     direct += b*(.8*hg(cosinus, gg) + .2*hg(cosinus, -.25*gg))*exp(-t*a);
     a *= .35; b *= .6; gg *= .55;
   }
-  return c_soleil*(direct + q.b/(4.*PI)*1.4) + mix(c_sol, c_ciel, q.a) + c_eclair*texture(lueur, uv(p)).r/(4.*PI)*1.4;
+  vec3 couleur = teinte; if (irise > 0.) couleur *= .35 + 1.3*(.5 + .5*cos(6.28*(irise*(acos(clamp(cosinus, -1., 1.))*5. + q.r*900.) + vec3(0., .33, .67))));
+  return couleur*(c_haut*(direct + q.b/(4.*PI)*1.4) + mix(c_sol*couvert, c_ciel, q.a) + c_eclair*texture(lueur, uv(p)).r/(4.*PI)*1.4);
 }
 
 float alea(vec2 p) { return fract(52.9829189*fract(dot(p, vec2(.06711056, .00583715))) + graine*.61803399); }
@@ -100,7 +112,7 @@ float sol(vec3 o, vec3 d) {
 
 // Part du soleil qui atteint p, durete k. Hors du domaine, on remonte vers le soleil jusqu'a y entrer.
 float ombre_nuage(vec3 p, float k) {
-  vec3 demi = vec3(boite.xy*.5, boite.z*.5) - cellule*.6, m = p - vec3(0,0,boite.z*.5), a = (-demi*sign(soleil) - m)/soleil, b = (demi*sign(soleil) - m)/soleil;
+  vec3 demi = vec3(boite.xy*.5*tuiles, boite.z*.5) - cellule*.6, m = p - vec3(0,0,boite.z*.5), a = (-demi*sign(soleil) - m)/soleil, b = (demi*sign(soleil) - m)/soleil;
   float t = max(max(a.x, a.y), max(a.z, 0.)); if (t > min(min(b.x, b.y), b.z)) return 1.;
   return exp(-texture(champ, uv(p + soleil*t)).g*k*epaissir);
 }
@@ -121,7 +133,7 @@ vec3 reflet(vec3 o, vec3 d) {
   vec3 fond = ciel(d) + c_soleil*3.*pow(max(dot(d, soleil), 0.), 350.); float m = sol(o + vec3(0,0,1.), d);
   if (m < 8e4) { vec2 q = o.xy + d.xy*m;                                                 // la montagne se reflete aussi
     fond = mix(ciel(normalize(vec3(d.xy, .015))), vec3(.05,.06,.035)*(c_ciel + c_soleil*.25*max(soleil.z, .1)*texture(relief_soleil, carte(q)).r/PI), exp(-m*vec3(1.6,2.2,3.6)*1e-5)); }
-  vec3 a = (vec3(-boite.xy*.5, 0) - o)/d, b = (vec3(boite.xy*.5, boite.z) - o)/d, mn = min(a,b), mx = max(a,b);
+  vec3 a = (vec3(-boite.xy*.5*tuiles, 0) - o)/d, b = (vec3(boite.xy*.5*tuiles, boite.z) - o)/d, mn = min(a,b), mx = max(a,b);
   float t = max(max(mn.x, mn.y), 0.), pas = (min(min(min(mx.x, mx.y), mx.z), m) - t)/40.; if (pas <= 0.) return fond;
   float T = 1.; vec3 L = vec3(0); t += pas*alea(gl_FragCoord.xy);
   for (int i = 0; i < 40 && T > .03; i++, t += pas) {
@@ -136,7 +148,7 @@ vec3 paysage(vec3 p, vec3 d, float dist) {
   float e = max(etendue/2048., dist*.0012);                                              // la pente se lisse avec la distance
   float z = altitude(p.xy), x = altitude(p.xy + vec2(e,0)) - altitude(p.xy - vec2(e,0)), y = altitude(p.xy + vec2(0,e)) - altitude(p.xy - vec2(0,e));
   vec3 n = normalize(vec3(-x, -y, 2.*e)), infos = texture(relief, carte(p.xy)).rgb; infos.b = texture(relief_soleil, carte(p.xy)).r;
-  float nuages = ombre_nuage(p + vec3(0,0,cellule), 1.-g), direct = infos.b*nuages, net = exp(-dist/5e3);
+  float nuages = ombre_nuage(p + vec3(0,0,cellule), 1.-g), traverse = tuiles > 1. ? max(1./(1. - .75*log(max(nuages, 1e-9))) - nuages, 0.) : 0., direct = infos.b*nuages, net = exp(-dist/5e3);
   vec3 lum; vec4 grand = texture(bruit, vec3(p.xy/2300., .2)), moyen = texture(bruit, vec3(p.xy/310., .5)), fin = texture(bruit, vec3(p.xy/47., .8));
   if (infos.r < 0.) {                                                                    // eau
     vec2 v = ((fin.rg - .5)*.05*net + (moyen.rg - .5)*.03)*(1. - .7*smoothstep(2e3, 2e4, dist));
@@ -152,15 +164,15 @@ vec3 paysage(vec3 p, vec3 d, float dist) {
     vec3 matiere = mix(mix(pre*(.85 + .3*mix(.5, fin.b, net)), foret, bois), pierre, roche);
     vec3 b = (fin.rgb - .5)*net*mix(.35, .9, max(bois, roche)); n = normalize(n + vec3(b.xy, 0));
     float cs = max(dot(n, soleil), 0.);
-    lum = matiere*(c_soleil*cs*direct/PI + c_ciel*(.35 + .65*infos.g)*mix(.45, 1., nuages)*(.6 + .4*n.z) + flash(p + n*3., n)/PI);
+    lum = matiere*(c_soleil*(cs*direct + max(soleil.z, 0.)*traverse)/PI + c_ciel*(.35 + .65*infos.g)*mix(.45, 1., nuages)*(.6 + .4*n.z) + flash(p + n*3., n)/PI);
   }
   vec3 brume = exp(-dist*vec3(1.6,2.2,3.6)*1e-5*exp(-max(oeil.z, z)/6e3));
-  return mix(ciel(normalize(vec3(d.xy, .015))), lum, brume);
+  return mix(lointain(d*vec3(1,1,0)), lum, brume);
 }
 
 vec3 fond(vec3 d, out float dist) {
   dist = sol(oeil, d);
-  return dist < 9.9e5 ? paysage(oeil + d*dist, d, dist) : ciel_soleil(d);
+  return dist < 9.9e5 ? paysage(oeil + d*dist, d, dist) : assombri < 1. ? mix(lointain(d), ciel_soleil(d), smoothstep(.02, .15, d.z)) : ciel_soleil(d);
 }
 
 // Brume entre l'oeil et ce qu'il voit. Elle epaissit avec l'humidite, et chaque point est au soleil ou a l'ombre des
@@ -168,7 +180,7 @@ vec3 fond(vec3 d, out float dist) {
 void brume(vec3 d, float t1, float t2, out vec4 a1, out vec4 a2) {
   float fin = min(t2, 6e4); if (d.z > 0.) fin = min(fin, max(6000. - oeil.z, 0.)/max(d.z, 1e-4));
   float c = dot(d, soleil), ph = .65*hg(c, .72) + .35*hg(c, .1), T = 1., h = alea(gl_FragCoord.xy + 57.), avant = 0.;
-  vec3 L = vec3(0), amb = mix(c_sol, c_ciel, .6); a1 = vec4(0,0,0,1); bool pris = false;
+  vec3 L = vec3(0), amb = mix(gris(), mix(c_sol, c_ciel, .6), assombri); a1 = vec4(0,0,0,1); bool pris = false;
   for (int i = 0; i < 24; i++) {
     float x = (float(i) + 1.)/24., t = fin*x*x, m = mix(avant, t, h); vec3 p = oeil + d*m;
     if (!pris && t > t1) { a1 = vec4(L, T); pris = true; }
@@ -181,11 +193,24 @@ void brume(vec3 d, float t1, float t2, out vec4 a1, out vec4 a2) {
   a2 = vec4(L, T); if (!pris) a1 = a2;
 }
 
+// Lueurs diffuses : ellipsoides gaussiens, dont la somme le long du rayon est exacte ; et l'anneau des elfes, qui s'elargit.
+vec3 electricite(vec3 o, vec3 d, float dist) {
+  vec3 L = vec3(0); if (eclat <= 0.) return L;
+  for (int i = 0; i < nb_lueurs; i++) {
+    vec3 r = vec3(lueurs[i].w, lueurs[i].w, lueurs2[i].w), v = (o - lueurs[i].xyz)/r, w = d/r; float a = dot(w, w), b = dot(v, w), t = -b/a;
+    if (t > 0. && t < dist) L += lueurs2[i].rgb*exp(b*b/a - dot(v, v))*sqrt(PI/a)/r.x;
+  }
+  if (anneau.w > 0. && d.z > .01) { float t = (anneau.z - o.z)/d.z, x = (length(o.xy + d.xy*t - anneau.xy) - anneau.w*min(age*4., 1.))/(anneau.w*.11);
+    if (t < dist) L += vec3(.0085, .0016, .0020)*exp(-x*x)/max(d.z, .12); }
+  return L*eclat*30.;
+}
+
 void main() {
   vec2 e = (gl_FragCoord.xy + decal - .5*ecran)/ecran.y;
   vec3 d = normalize(vue*vec3(e.x, e.y, focale));
   float dist; vec3 loin = fond(d, dist);
-  vec3 demi = vec3(boite.xy*.5, boite.z*.5), c0 = vec3(0,0,demi.z);
+  loin += electricite(oeil, d, dist);
+  vec3 demi = vec3(boite.xy*.5*tuiles, boite.z*.5), c0 = vec3(0,0,demi.z);
   vec3 a = (c0-demi-oeil)/d, b = (c0+demi-oeil)/d, mn = min(a,b), mx = max(a,b);
   float t = max(max(mn.x,mn.y), max(mn.z,0.)), fin = min(min(mx.x,mx.y), min(mx.z,dist));
   float T = 1., cosinus = dot(d, soleil), tm = 0., pm = 0.; vec3 L = vec3(0);
@@ -204,7 +229,7 @@ void main() {
     if (R > 1e-6) {                                       // rideau de pluie : gris, traverse par la lumiere
       float dr = q.r > 1e-4 ? min(ds, .6/q.r) : max(ds, 45.), op = 1. - exp(-R*dr);
       vec4 l = texture(champ, uv(p));
-      vec3 J = c_soleil*(exp(-l.g*(1.-g)*2.)*hg(cosinus, .5)*.5 + l.b/(4.*PI)) + mix(c_sol, c_ciel, max(l.a, .85))      // un voile mince recoit aussi le ciel de cote
+      vec3 J = c_soleil*(exp(-l.g*(1.-g)*2.)*hg(cosinus, .5)*.5 + l.b/(4.*PI)) + mix(gris(), mix(c_sol, c_ciel, max(l.a, .85)), assombri)      // un voile mince recoit aussi le ciel de cote
              + flash(p, vec3(0))/(4.*PI) + c_eclair*texture(lueur, uv(p)).r/(4.*PI);
       L += T*op*J; T *= 1. - op;
       if (q.r <= 1e-4) { t += dr; continue; }
@@ -218,8 +243,9 @@ void main() {
     t += ds;
   }
   if (pm > 0.) {                                          // voile bleute de l'air devant les nuages lointains
-    vec3 brume = exp(-tm/pm*vec3(.7,1.2,2.4)*1e-5);
-    L = L*brume + (1.-brume)*(1.-T)*ciel(normalize(vec3(d.xy, max(d.z,.03))));
+    float haut = max(abs(tm/pm*d.z), 1.), air = tm/pm*8000./haut*(1. - exp(-haut/8000.));      // l'air se rarefie : loin mais haut, il voile peu
+    vec3 brume = exp(-air*vec3(.7,1.2,2.4)*1e-5);
+    L = L*brume + (1.-brume)*(1.-T)*lointain(vec3(d.xy, max(d.z,.03)));
   }
   T = max(T - .004, 0.)/.996;                             // le rayon s'arrete a 0,4 % : au-dela, le nuage est opaque
   vec4 b1, b2; brume(d, pm > 0. ? tm/pm : dist, dist, b1, b2);

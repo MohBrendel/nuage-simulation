@@ -377,6 +377,13 @@ def base_simulee(s):
 
 
 def tests():
+    # Valeurs de reference de l'atlas (document de conception), a 1 % pres : saturation, condensation, chute de la pluie
+    melange = lambda q: 1e3 * q / (1 - q)
+    for t, attendu in ((20, 14.88), (30, 27.58)): x = melange(qsat(t + 273.15, 1e5)); print(f"Vapeur maximale a {t} degC : {x:.2f} g/kg (attendu {attendu})"); assert abs(x / attendu - 1) < .01
+    lib_, a = charge_c(), [np.zeros((8, 20, 20), np.float32) for _ in range(4)]; e_ = np.full(4, .9**(RD / CP), np.float32); a[0][:] = 283.15 / e_[0] - 288; a[1][:] = .010
+    lib_.condense(*map(ctypes.c_int, (16, 16, 4)), *ptr(*a, np.full(4, 9e4, np.float32), e_), ctypes.c_float(288)); x = (float((a[0] + a[3])[4, 8, 8] + 288) * e_[0] - 273.15, float(a[2][4, 8, 8]) * 1e3)
+    print(f"Air a 10 degC, 10 g/kg, 900 hPa : {x[0]:.2f} degC et {x[1]:.2f} g/kg de nuage (attendu 11.39 et 0.56)"); assert abs(x[0] - 11.39) < .12 and abs(x[1] - .56) < .06
+    assert abs(14.16 * (1e-3 * 1.2)**.1364 / 5.66 - 1) < .01
     calme = simule(False, RESOLUTION=32, DUREE=20, CHALEUR_SOL=0, EVAPORATION_SOL=0, VENT=0, RELIEF=700)
     print(f"Air stable sans chauffage, autour d'une montagne : vent max {calme.wmax:.1e} m/s"); assert calme.wmax < .01
     assert calme.ql.max() == 0

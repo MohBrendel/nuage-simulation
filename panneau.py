@@ -5,7 +5,7 @@
 """
 import json, os, re, subprocess, sys, threading, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import nuage, visite
+import atlas, electrique, nuage, visite
 
 PORT, ICI = 8765, nuage.ICI
 SCENES = {"cumulus": {}, "orage": nuage.ORAGE, "foehn": nuage.FOEHN, "journee": nuage.JOURNEE}
@@ -53,9 +53,14 @@ VUE = {
     "ECLAIRS": ("Fréquence des éclairs", "×", 0, 10, .5, "1 : celle de la simulation"),
     "SON": ("Volume du tonnerre", "", 0, 2, .1, ""),
     "SECONDES": ("Durée de la vidéo", "s", 3, 60, 1, ""),
+    "VITESSE": ("Vitesse du temps", "×", -8, 8, .25, "0,25 : ralenti. Négatif : à reculons"),
 }
 GROUPES = [("Air", AIR), ("Sol et soleil", SOL), ("Relief et vent", RELIEF), ("Pluie", PLUIE), ("Calcul", CALCUL)]
 BORNES = {k: v for _, g in GROUPES for k, v in g.items()}
+TABLES = {"especes": atlas.ESPECES, "Variétés": atlas.VARIETES, "Particularités": atlas.PARTICULARITES, "Nuages annexes": atlas.ANNEXES, "Origine particulière": atlas.SPECIAUX}
+ATLAS = {"genres": {g: {**{t: [k for k, v in table.items() if g in v] for t, table in TABLES.items()}, "usuelle": atlas.USUELLES.get(g),
+                        "meres": [m[:-2] + "o" + s for i, s in enumerate(("genitus", "mutatus")) for m in atlas.GENRES if m in atlas._(atlas.MERES[g][i])]} for g in atlas.GENRES},
+         "autres": [*atlas.HAUTS, *atlas.RELIEFS], "courants": list(atlas.COURANTS)}
 taches, verrou = {}, threading.Lock()       # "calcul" et "visite" : un de chaque au plus
 
 
@@ -80,7 +85,7 @@ def lance(nom, commande, duree=None):
         t = taches.get(nom)
         if t and t["p"].poll() is None: raise ValueError("Un calcul tourne déjà" if nom == "calcul" else "Une visite ou un rendu est déjà ouvert")
         p = subprocess.Popen([sys.executable, "-u", "-W", "ignore", *commande], cwd=ICI, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        t = taches[nom] = {"p": p, "part": 0., "lignes": [], "arret": False, "genre": commande[1] if nom == "calcul" else ("--image" in commande and "image") or ("--video" in commande and "video") or "visite"}
+        t = taches[nom] = {"p": p, "part": 0., "lignes": [], "arret": False, "genre": "atlas" if commande[0] == "atlas.py" else commande[1] if nom == "calcul" else ("--image" in commande and "image") or ("--video" in commande and "video") or "visite"}
 
     def suit():
         for ligne in p.stdout:
@@ -117,7 +122,7 @@ class Page(BaseHTTPRequestHandler):
         if u == "/etat": return self.rend(200, etat())
         if u == "/choix":
             depart = {**nuage.REGLAGES}; vue = {k: getattr(visite, k) for k in VUE}
-            return self.rend(200, {"scenes": {n: {**depart, **s} for n, s in SCENES.items()}, "groupes": GROUPES, "vue": VUE, "vue_depart": vue, "resolutions": RESOLUTIONS})
+            return self.rend(200, {"scenes": {n: {**depart, **s} for n, s in SCENES.items()}, "groupes": GROUPES, "vue": VUE, "vue_depart": vue, "resolutions": RESOLUTIONS, "atlas": ATLAS, "phenomenes": {k: v[0] for k, v in electrique.NOMS.items()}})
         f = {"/nuage.png": ("nuage.png", "image/png"), "/image.png": ("rendu/image.png", "image/png"), "/video.mp4": ("rendu/video.mp4", "video/mp4")}.get(u)
         if f and os.path.exists(os.path.join(ICI, f[0])): return self.rend(200, open(os.path.join(ICI, f[0]), "rb").read(), f[1])
         self.rend(404, {})
@@ -130,9 +135,12 @@ class Page(BaseHTTPRequestHandler):
                 scene, r = d["scene"], nettoie(d["reglages"], BORNES)
                 if scene not in SCENES: raise ValueError("scène inconnue")
                 lance("calcul", ["nuage.py", scene, "--reglages", json.dumps(r)], r.get("DUREE") or {**nuage.REGLAGES, **SCENES[scene]}["DUREE"])
+            elif self.path == "/atlas": lance("calcul", ["atlas.py", *atlas.analyse(str(d["nom"])[:200]).nom.split()])        # analyse refuse tout mot inconnu
             elif self.path == "/visite":
+                ph = d.get("phenomene", "naturel")
+                if ph not in electrique.NOMS: raise ValueError("phénomène inconnu")
                 mode = {"visite": [], "image": ["--image"], "video": ["--video"]}[d["mode"]]
-                lance("visite", ["visite.py", *mode, "--reglages", json.dumps(nettoie(d["reglages"], VUE))])
+                lance("visite", ["visite.py", *mode, "--reglages", json.dumps({**nettoie(d["reglages"], VUE), "PHENOMENE": ph})])
             elif self.path == "/arret":
                 t = taches.get(d["nom"])
                 if t and t["p"].poll() is None: t["arret"] = True; t["p"].terminate()
