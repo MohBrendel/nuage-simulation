@@ -98,7 +98,7 @@ class Eclair:
         depart = (np.array([i, j, k]) + .5) * r.dx - [r.boite[0] / 2, r.boite[1] / 2, 0]
         self.sol = alea.random() < FOUDRE_SOL
         if self.sol:
-            vise = np.array([*(depart[:2] + alea.normal(0, .25 * depart[2], 2)), 0.])
+            vise = np.array([*(depart[:2] + alea.normal(0, .25 * depart[2], 2)), 0.]); vise[2] = r.altitude(vise)
             self.branche(depart, vise, 1., 0)
         for _ in range(2 if self.sol else 5):
             d = alea.normal(size=3) * [1, 1, .45]; d /= np.linalg.norm(d)
@@ -123,8 +123,8 @@ class Eclair:
         a, r, long_ = self.a, self.r, np.linalg.norm(vise - p); pas = max(35., long_ / 90)
         for _ in range(int(3 * long_ / pas)):
             reste = vise - p; l = np.linalg.norm(reste)
-            if l < pas or p[2] <= 0: break
-            d = reste / l + a.normal(size=3) * .55; q = p + pas * d / np.linalg.norm(d); q[2] = max(q[2], 0)
+            if l < pas or p[2] <= r.altitude(p): break
+            d = reste / l + a.normal(size=3) * .55; q = p + pas * d / np.linalg.norm(d); q[2] = max(q[2], r.altitude(q))
             if dedans:                                      # un eclair interne s'arrete au bord du nuage
                 i, j, k = ((q + [r.boite[0] / 2, r.boite[1] / 2, 0]) / r.dx).astype(int)
                 if not (0 <= i < r.n and 0 <= j < r.n and k < r.nz and r.b[k, j, i] > 0): break
@@ -145,12 +145,13 @@ class Rendu:
         import moderngl
         self.ctx, self.gl = ctx, moderngl
         d = np.load(os.path.join(ICI, "nuage.npz"))
-        if "vent_m_s" not in d: sys.exit("nuage.npz vient d'une ancienne version : relance nuage.py.")
+        if "resume" not in d: sys.exit("nuage.npz vient d'une ancienne version : relance nuage.py.")
         self.ql, self.rho, self.dx = d["eau_liquide_g_kg"], d["densite_air"], float(d["taille_cellule_m"])
-        self.qr, self.qg, self.vent, self.taux, self.T = d["pluie_g_kg"], d["glace_g_kg"], d["vent_m_s"], d["eclairs_par_min"], d["temperature_K"]
-        if not self.ql.max(): sys.exit("Aucun nuage dans nuage.npz : augmente l'humidite ou la chaleur du sol.")
-        self.meilleur, self.cadre = recentre(self.ql)
-        self.debut = int(np.argmax([q.max() > .05 for q in self.ql]))
+        self.qr, self.qg, self.vent, self.taux, self.T = d["pluie_g_kg"], d["glace_g_kg"], d["vent_m_s"], d["eclairs_par_min"], d["temperature_K"]; self.relief = d["relief_m"]
+        masse, maxi = d["resume"].T
+        if not maxi.max(): sys.exit("Aucun nuage dans nuage.npz : augmente l'humidite ou la chaleur du sol.")
+        self.meilleur, self.cadre = recentre(self.ql, bouge=not self.relief.any(), masse=masse)        # sur un relief, le nuage garde sa place
+        self.debut = int(np.argmax(maxi > .05))
         self.nz, self.n = self.ql.shape[1:3]
         self.lib = charge_c("lumiere")
         quad = "#version 330\nvoid main(){gl_Position=vec4(vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.,0,1);}"
@@ -174,6 +175,7 @@ class Rendu:
         self.duree = float(d["minutes"][1] - d["minutes"][0]) * 60 if len(d["minutes"]) > 1 else 1e9        # s entre deux images
         self.verrou = threading.Lock(); self.air = {}; quart = tuple(x // 4 for x in taille)
         self.glisse = [ctx.texture3d(quart, 4, dtype="f2") for _ in range(2)]
+        self.terrain()
         self.melange = ctx.program(vertex_shader=quad, fragment_shader=FUSION); self.v4 = ctx.vertex_array(self.melange, [])
         self.melange["image"], self.melange["profondeur"], self.melange["ancien"] = 7, 9, 10
         for t in (*self.glisse, self.champ, self.dist, self.pluie, self.lueur): t.repeat_x = t.repeat_y = t.repeat_z = False
@@ -195,6 +197,21 @@ class Rendu:
         self.cible = np.array([0, 0, (z + .5) * self.dx])
         self.haut, self.cote = SOLEIL_HAUTEUR, SOLEIL_COTE
         self.soleil()
+
+    def terrain(self):
+        """Carte du relief pour la carte graphique : altitude, creux et bosses, et plus tard ombre portee."""
+        from scipy.ndimage import gaussian_filter, maximum_filter, zoom
+        self.etendue = 4 * self.n * self.dx; self.h = zoom(self.relief, 2, order=3, mode="grid-wrap", grid_mode=True).astype(np.float32); m = self.etendue / 2048
+        self.creux = np.clip(.5 + sum((self.h - gaussian_filter(self.h, s, mode="wrap")) / (s * m * p) for s, p in ((3, .5), (14, .9))), 0, 1).astype(np.float32)
+        voisin = maximum_filter(self.h[::4, ::4], 13, mode="wrap").repeat(4, 0).repeat(4, 1)      # point le plus haut a moins de 20 mailles
+        self.sol = self.ctx.texture((2048, 2048), 4, np.stack([self.h, self.creux, voisin, voisin], -1).astype("f2").tobytes(), dtype="f2"); self.sol.use(11)
+        self.soleil_sol = self.ctx.texture((1024, 1024), 1, dtype="f2"); self.soleil_sol.use(12); self.prog["relief_soleil"] = 12
+        for t in (self.sol, self.soleil_sol): t.filter = (self.gl.LINEAR,) * 2
+        for p in (self.prog, self.trait): p["relief"], p["etendue"] = 11, self.etendue
+        self.prog["haut_relief"] = float(max(self.h.max(), 0)) + 1
+
+    def altitude(self, p):
+        i = np.floor((np.asarray(p[:2]) / self.etendue + .5) * 2048).astype(int) % 2048; return max(float(self.h[i[1], i[0]]), 0.)
 
     def glissement(self, i):
         """Chemin parcouru par l'air a l'instant i, pour que le bruit fin suive le nuage. Deux jeux decales : l'un
@@ -265,6 +282,8 @@ class Rendu:
         sol = sol * np.clip((self.haut + 2) / 4, 0, 1)**2                            # le soleil passe derriere l'horizon
         nuit = np.array([.010, .014, .026]); ciel = ciel + nuit.astype("f4"); moyen = moyen + nuit        # lune et etoiles
         self.lut.write(ciel.tobytes())
+        eclaire = np.empty((1024, 1024), np.float32); gros = np.ascontiguousarray(self.h[::2, ::2])
+        self.lib.ombre_relief(ctypes.c_int(1024), ctypes.c_float(self.etendue / 1024), *ptr(gros, self.s, eclaire)); self.soleil_sol.write(eclaire.astype("f2").tobytes())
         terre = np.array([.07, .075, .035]) * (sol * self.s[2] / np.pi + moyen)
         for nom, v in (("soleil", self.s), ("c_soleil", sol), ("c_ciel", moyen), ("c_sol", terre)):
             self.prog[nom] = tuple(float(x) for x in v)
@@ -294,7 +313,8 @@ class Rendu:
 
     def vise(self, tour):
         a = np.radians(-90 + tour)
-        oeil = np.array([np.cos(a) * DISTANCE, np.sin(a) * DISTANCE, ALTITUDE * 1000 / self.boite[0]]) * self.boite[0]; d = self.cible - oeil
+        oeil = np.array([np.cos(a) * DISTANCE, np.sin(a) * DISTANCE, 0]) * self.boite[0]
+        oeil[2] = ALTITUDE * 1000 + self.altitude(oeil); d = self.cible - oeil
         return oeil, np.arctan2(d[1], d[0]), np.arctan2(d[2], np.hypot(d[0], d[1]))
 
     def mouvement(self, taille, ecran):
@@ -377,7 +397,7 @@ void main() {
 # Canal de l'eclair : chaque segment devient un trait lumineux et son halo, attenues par le nuage qui les cache
 TRAIT_V = """#version 330
 in vec3 a, b; in float force; out vec3 bord; out float lum;
-uniform sampler3D champ, pluie; uniform vec3 oeil, boite; uniform mat3 vue; uniform vec2 ecran, decal; uniform float focale, eclat, epaissir;
+uniform sampler3D champ, pluie; uniform sampler2D relief; uniform float etendue; uniform vec3 oeil, boite; uniform mat3 vue; uniform vec2 ecran, decal; uniform float focale, eclat, epaissir;
 void main() {
   vec3 A = transpose(vue)*(a-oeil), B = transpose(vue)*(b-oeil);
   if (A.z < 5. || B.z < 5.) { gl_Position = vec4(2,2,2,1); return; }
@@ -388,7 +408,8 @@ void main() {
   vec2 s = mix(p - d*coeur, q + d*coeur, c.x) + vec2(-d.y, d.x)*c.y*large;
   gl_Position = vec4((s - decal)/ecran*2., 0, 1);
   float t = 0.; vec3 m = (a+b)*.5; float l = length(m-oeil)/96.;
-  for (int i = 0; i < 96; i++) { vec3 u = mix(oeil, m, (float(i)+.5)/96.)/boite + vec3(.5,.5,0);
+  for (int i = 0; i < 96; i++) { vec3 x = mix(oeil, m, (float(i)+.5)/96.), u = x/boite + vec3(.5,.5,0);
+    if (x.z < texture(relief, x.xy/etendue + .5).r - 5.) t += 99.;        // cache par une montagne
     if (all(greaterThan(u, vec3(0))) && all(lessThan(u, vec3(1)))) t += (texture(champ,u).r*epaissir + texture(pluie,u).r)*l; }
   lum = eclat*force*exp(-t)*(halo ? .22 : 40.); bord = vec3(c.y, halo ? 1. : 0., 0);
 }"""
@@ -485,7 +506,7 @@ def visite():
         r.camera(oeil, lacet, tangage)
         if va.any():
             oeil = oeil + (r.avant * va[0] + r.droite * va[1] + np.array([0, 0, 1]) * va[2]) * dt * (1500 if bas(glfw.KEY_LEFT_SHIFT) else 300)
-            oeil[2] = max(oeil[2], 5); r.camera(oeil, lacet, tangage)
+            oeil[2] = max(oeil[2], r.altitude(oeil) + 5); r.camera(oeil, lacet, tangage)
         bouge = bool(va.any() or dx or dy)
         s = np.array([bas(glfw.KEY_RIGHT) - bas(glfw.KEY_LEFT), bas(glfw.KEY_UP) - bas(glfw.KEY_DOWN)])
         if s.any(): r.cote += s[0] * dt * 40; r.haut = float(np.clip(r.haut + s[1] * dt * 15, -12, 89)); r.soleil()

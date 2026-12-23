@@ -83,9 +83,10 @@ static inline V vit_z(int m,const float*w,long X,long Y,long Z,const float*rf){
 
 // Une etape de Runge-Kutta en un seul passage : transport des 7 champs, flottabilite, apports du sol, amortissement.
 // Champs : 0 u, 1 v, 2 w, 3 th, 4 q, 5 qr, 6 qg. eponge peut etre NULL.
+// sol : nombre de cellules de roche sous l'air, ksol : le plus grand. chaleur (W/m2) et vapeur (kg/m2/s) entrent juste au-dessus.
 void etape(int nx,int ny,int nz,float dx,float dt,float a0,const float**s,const float**avant,float**out,
            const float*ql,const float*dth,const float*r,const float*rf,const float*tv0,float t00,
-           const float*sol_th,const float*sol_q,const float*eponge){
+           const float*ex,const int*sol,int ksol,const float*chaleur,const float*vapeur,const float*eponge){
   TAILLES; float a1=(1-a0)*dt; const float*u=s[0],*v=s[1],*w=s[2]; long L=nx+2*W;
   #pragma omp parallel
   {
@@ -118,10 +119,55 @@ void etape(int nx,int ny,int nz,float dx,float dt,float a0,const float**s,const 
                                -lit(ql+(o))-lit(s[5]+(o))-lit(s[6]+(o)))*tous(1/tv0[k])-tous(1))
           V F=tous(.5f*G*a1), S=tous(eponge?1-dt*eponge[k]:1);
           for(int i=0;i<nx;i+=W) ecrit(out[2]+o+i,S*(lit(out[2]+o+i)+F*(FLOTTE(o+i,k)+FLOTTE(o+i-Z,k-1))));
-        } else for(int i=0;i<nx;i++){ out[3][o+i]+=a1*sol_th[j*nx+i]; out[4][o+i]+=a1*sol_q[j*nx+i]; }
+        }
+        if(k<=ksol){ float e=a1/(r[k]*dx); for(int i=0;i<nx;i++) if(sol[j*nx+i]==k){
+          out[3][o+i]+=e*chaleur[j*nx+i]/(CP*ex[k]); out[4][o+i]+=e*vapeur[j*nx+i]; } }
       }
     }
     _mm_free(t);
+  }
+}
+
+// Relief : aucun vent ne traverse une face qui touche la roche.
+void masque(int nx,int ny,const int*sol,int ksol,float*u,float*v,float*w){
+  TAILLES;
+  #pragma omp parallel for
+  for(int k=0;k<=ksol;k++) for(int j=0;j<ny;j++){
+    const int*s=sol+j*nx,*a=sol+(j+ny-1)%ny*nx; long o=I(k,j,0);
+    for(int i=0;i<nx;i++){ int h=s[i], g=s[i?i-1:nx-1];
+      if(k<h||k<g) u[o+i]=0; if(k<h||k<a[i]) v[o+i]=0; if(k<=h) w[o+i]=0; }
+  }
+}
+
+// Vitesse la plus forte qui traverse encore la roche apres la pression : mesure la qualite du relief
+float fuite(int nx,int ny,const int*sol,int ksol,const float*w){
+  TAILLES; float m=0;
+  for(int k=0;k<=ksol;k++) for(int j=0;j<ny;j++) for(int i=0;i<nx;i++) if(k<=sol[j*nx+i]) m=fmaxf(m,fabsf(w[I(k,j,i)]));
+  return m;
+}
+
+// Erosion : des gouttes devalent les pentes, creusent quand elles accelerent, deposent quand elles ralentissent.
+// h : altitudes en unites de maille, carte n x n qui se repete.
+void erosion(int n,float*h,int gouttes,unsigned graine){
+  unsigned x=graine*2654435761u+1; const int M=n-1;                                       // n : puissance de 2
+  #define ALEA ((x^=x<<13,x^=x>>17,x^=x<<5)*2.3283064e-10f)
+  #define HH(j,i) h[(long)((j)&M)*n+((i)&M)]
+  for(int g=0;g<gouttes;g++){
+    float px=ALEA*n,py=ALEA*n,dx=0,dy=0,v=1,eau=1,terre=0;
+    for(int t=0;t<70;t++){
+      int X=floorf(px),Y=floorf(py); float a=px-X,b=py-Y;
+      float A=HH(Y,X),B=HH(Y,X+1),C=HH(Y+1,X),D=HH(Y+1,X+1);
+      float gx=(B-A)*(1-b)+(D-C)*b, gy=(C-A)*(1-a)+(D-B)*a, z=A*(1-a)*(1-b)+B*a*(1-b)+C*(1-a)*b+D*a*b;
+      dx=dx*.25f-gx*.75f; dy=dy*.25f-gy*.75f; float l=sqrtf(dx*dx+dy*dy); if(l<1e-5f||z<=0) break; dx/=l; dy/=l;
+      px+=dx; py+=dy; int X2=floorf(px),Y2=floorf(py); float a2=px-X2,b2=py-Y2;
+      float z2=HH(Y2,X2)*(1-a2)*(1-b2)+HH(Y2,X2+1)*a2*(1-b2)+HH(Y2+1,X2)*(1-a2)*b2+HH(Y2+1,X2+1)*a2*b2, dz=z2-z;
+      float porte=fmaxf(-dz,.01f)*v*eau*3, q;
+      if(terre>porte||dz>0){ q=dz>0?fminf(dz,terre):(terre-porte)*.3f; terre-=q;
+        HH(Y,X)+=q*(1-a)*(1-b); HH(Y,X+1)+=q*a*(1-b); HH(Y+1,X)+=q*(1-a)*b; HH(Y+1,X+1)+=q*a*b; }
+      else { q=fminf((porte-terre)*.25f,-dz); terre+=q;                                   // creuse sur un petit disque, pour des vallons doux
+        for(int e=-1;e<3;e++) for(int f=-1;f<3;f++) HH(Y+e,X+f)-=q*((e==0||e==1)&&(f==0||f==1)?.16f:.03f); }
+      v=sqrtf(fmaxf(v*v-dz*4,.01f)); eau*=.985f;
+    }
   }
 }
 
@@ -177,14 +223,15 @@ float vitesse(int nx,int ny,int nz,const float*u,const float*v,const float*w){
 }
 
 // Chute d'un type de precipitation pendant dt. Renvoie ce qui touche le sol. c, e : vitesse = c*(masse par m3)^e
-static double chute(int nx,int ny,int nz,float dx,float dt,float*restrict a,const float*r,float c,float e){
+static double chute(int nx,int ny,int nz,float dx,float dt,float*restrict a,const float*r,const int*relief,float c,float e){
   TAILLES; double sol=0; int sous=(int)(12*dt/dx)+1; float h=dt/(sous*dx);
   #pragma omp parallel for reduction(+:sol)
   for(int j=0;j<ny;j++) for(int s=0;s<sous;s++){
     float bas[nx]; memset(bas,0,sizeof bas);
     for(int k=0;k<nz;k++) for(int i=0;i<nx;i++){
       long o=I(k,j,i); float haut=0;
-      if(k==0){ float m=r[0]*a[o]; bas[i]=m>0?m*fminf(c*powf(m,e),12):0; sol+=bas[i]*dt/sous; }
+      if(k<relief[j*nx+i]) continue;
+      if(k==relief[j*nx+i]){ float m=r[k]*a[o]; bas[i]=m>0?m*fminf(c*powf(m,e)*sqrtf(r[0]/r[k]),12):0; sol+=bas[i]*dt/sous; }
       if(k<nz-1){ float m=r[k+1]*a[o+Z]; if(m>1e-9f) haut=m*fminf(c*powf(m,e)*sqrtf(r[0]/r[k+1]),12); }
       a[o]+=h*(haut-bas[i])/r[k]; bas[i]=haut;
     }
@@ -196,7 +243,7 @@ static double chute(int nx,int ny,int nz,float dx,float dt,float*restrict a,cons
 // Chaque echange garde l'energie CP*T + LV*vapeur - LF*glace : d'ou la regle unique appliquee a th a la fin.
 // charge : electricite separee par les chocs gresil-cristaux en presence d'eau surfondue (unites arbitraires, par m2).
 double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*restrict q,const float*restrict ql,const float*restrict dth,
-             float*restrict qr,float*restrict qg,const float*ex,const float*p,const float*r,float t00,float force,float seuil,const float*froid,double*charge){
+             float*restrict qr,float*restrict qg,const float*ex,const float*p,const float*r,float t00,float force,float seuil,const float*froid,const int*relief,double*charge){
   TAILLES; double Q=0;
   #pragma omp parallel for reduction(+:Q)
   for(int k=0;k<nz;k++) for(int j=0;j<ny;j++) for(int i=0;i<nx;i++){
@@ -225,7 +272,7 @@ double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*rest
     qr[o]=R; q[o]+=dq; th[o]+=(-LV*dq+LF*(g-qg[o]))/(CP*ex[k])-dt*froid[k]; qg[o]=g;
   }
   *charge+=Q*dx*dx;
-  return chute(nx,ny,nz,dx,dt,qr,r,14.16f,.1364f)+chute(nx,ny,nz,dx,dt,qg,r,10.f,.125f);
+  return chute(nx,ny,nz,dx,dt,qr,r,relief,14.16f,.1364f)+chute(nx,ny,nz,dx,dt,qg,r,relief,10.f,.125f);
 }
 
 // Garde un champ pour la visite : moyenne par blocs de m cellules, multipliee par f, en flottants de 16 bits.

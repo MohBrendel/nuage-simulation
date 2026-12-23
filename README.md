@@ -2,6 +2,7 @@
 
 Simulation de nuages (air humide, condensation, chaleur latente, pluie, glace, orage) et visite en temps réel,
 avec une lumière calculée d'après la densité d'eau du nuage et des éclairs qui l'illuminent de l'intérieur.
+Le tout au-dessus d'un paysage de montagnes et de lacs qui agit sur l'air : les nuages naissent sur les crêtes.
 
 ## Installer
 
@@ -20,7 +21,7 @@ python3 visite.py --image    # rendu/image.png
 python3 visite.py --video    # rendu/video.mp4
 ```
 
-Les réglages sont en haut de `nuage.py` (humidité, chaleur, stabilité, pluie, résolution)
+Les réglages sont en haut de `nuage.py` (humidité, chaleur, stabilité, pluie, relief, résolution)
 et de `visite.py` (soleil, gouttes, éclairs, caméra, vidéo). Aucun vent n'est imposé par défaut :
 il naît des écarts de température et d'humidité. `RESOLUTION` doit être un multiple de 16.
 
