@@ -17,13 +17,20 @@ uniform sampler2D ciel_lut;
 uniform vec3 oeil, soleil, c_soleil, c_ciel, c_sol, boite;
 uniform mat3 vue;
 uniform vec2 ecran, decal;
-uniform float focale, cellule, detail, epaissir, g, graine;
+uniform float focale, cellule, detail, epaissir, g, g_glace, graine;
+uniform vec4 mie;                      // gouttes : pic, lobe large et sa forme, poids du lobe large
+uniform vec2 cristaux;                 // altitudes entre lesquelles les gouttes laissent place aux cristaux
 layout(location=0) out vec4 sortie;
 layout(location=1) out float profondeur;
 bool phase_a;                 // le bruit suit l'air pendant 4 minutes puis repart : deux jeux decales se relaient
 const float PI = 3.14159265;
 
 float hg(float c, float g) { return (1.-g*g) / (4.*PI*pow(1.+g*g-2.*g*c, 1.5)); }
+// Premier rebond. Gouttes : melange ajuste sur la theorie de Mie. Cristaux : la moitie de la lumiere passe tout droit, le reste s'etale sans halo.
+float phase(float c, float glace) {
+  float gouttes = mie.w*hg(c, mie.y)*(1. + mie.z*c*c)/(1. + mie.z*(1. + 2.*mie.y*mie.y)/3.);
+  return mix((1. - mie.w)*hg(c, mie.x) + gouttes, .5*hg(c, mie.x) + .5*hg(c, 2.*g_glace - 1.), glace);
+}
 vec3 uv(vec3 p) { return vec3(p.xy/boite.xy + .5, p.z/boite.z); }
 
 vec3 ciel(vec3 d) {
@@ -57,10 +64,10 @@ vec3 flash(vec3 p, vec3 n) {
 vec3 eclaire(vec3 p, vec4 q, float cosinus) {
   float t = 0., s = 0., pas = 5.;                         // ombre fine : bosses et creux proches
   for (int i = 0; i < 5 && t < 90.; i++) { t += nuage(p + soleil*(s + pas*.5), false).r*pas; s += pas; pas *= 1.9; }
-  vec3 loin = p + soleil*s;
-  if (all(lessThan(abs(loin.xy), boite.xy*.5)) && loin.z < boite.z) t += texture(champ, uv(loin)).g*epaissir;
-  float direct = 0., a = 1., b = 1., gg = g;              // rebonds successifs : de moins en moins diriges, de plus en plus profonds
-  for (int i = 0; i < 4; i++) {
+  vec3 loin = p + soleil*s; float reste = 0., glace = clamp((p.z - cristaux.x)/(cristaux.y - cristaux.x), 0., 1.), k = mix(1., (1. - g_glace)/(1. - g), glace);
+  if (all(lessThan(abs(loin.xy), boite.xy*.5)) && loin.z < boite.z) reste = texture(champ, uv(loin)).g*epaissir;     // en gouttes equivalentes
+  float direct = phase(cosinus, glace)*exp(-t - reste/k), a = .35, b = .6, gg = g*.55; t = t*k + reste;
+  for (int i = 0; i < 3; i++) {                           // rebonds suivants : de moins en moins diriges, de plus en plus profonds
     direct += b*(.8*hg(cosinus, gg) + .2*hg(cosinus, -.25*gg))*exp(-t*a);
     a *= .35; b *= .6; gg *= .55;
   }

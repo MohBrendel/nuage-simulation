@@ -117,12 +117,12 @@ void derive(int n,int nz,const float*restrict v,const float*restrict D,float*res
 typedef struct { int o[6]; float g[6], a, src, inv; int c; } Cellule;   // voisins, conductances
 
 // phi : lumiere diffuse (soleil d'eclairement 1). ciel : part de la lumiere ambiante venant d'en haut (0 a 1).
-// sr = b*(1-g) : diffusion "reduite", car les gouttes devient peu la lumiere a chaque rebond.
+// b et tau sont "reduits" (multiplies par 1-g) : les gouttes devient peu la lumiere a chaque rebond, les cristaux davantage.
 // Si eclair n'est pas NULL, le soleil et le ciel sont remplaces par lui : energie deposee dans chaque cellule,
 // plus np points lumineux a l'air libre (x, y, z en cellules, puissance) qui eclairent les faces du nuage.
-int diffusion(int n,int nz,float dx,float g,const float*b,const float*tau,const float*eclair,const float*pts,int np,
+int diffusion(int n,int nz,float dx,const float*b,const float*tau,const float*eclair,const float*pts,int np,
               int tours,float*restrict phi,float*restrict ciel){
-  long N=(long)n*n*nz, D[6]={-1,1,-n,n,-(long)n*n,(long)n*n}; float f=1-g, seuil=.02f/(dx*f);
+  long N=(long)n*n*nz, D[6]={-1,1,-n,n,-(long)n*n,(long)n*n}; float seuil=.02f/dx;
   // Cellules du nuage, en damier (chaque couleur ne depend que de l'autre). Places comptees par tranche pour remplir en parallele.
   Cellule*L[2]; long nb[2]={0,0}, place[nz+1][2];
   #pragma omp parallel for
@@ -134,10 +134,10 @@ int diffusion(int n,int nz,float dx,float g,const float*b,const float*tau,const 
   for(int k=0;k<nz;k++) for(int j=0;j<n;j++) for(int i=0;i<n;i++){
     long c=V(k,j,i); if(b[c]<=seuil){ phi[c]=ciel[c]=0; continue; }
     int p=(k+j+i)&1, ok[6]={i>0,i<n-1,j>0,j<n-1,k>0,k<nz-1}; Cellule*q=&L[p][place[k][p]++];
-    float s=b[c]*f, som=0; q->c=c; q->a=0;
+    float s=b[c], som=0; q->c=c; q->a=0;
     for(int d=0;d<6;d++){
       int dedans=ok[d]&&b[c+D[d]]>seuil;
-      float r=1.5f*dx*s+(dedans?1.5f*dx*b[c+D[d]]*f+.3f:2.f);   // 2 : la lumiere s'echappe a la surface
+      float r=1.5f*dx*s+(dedans?1.5f*dx*b[c+D[d]]+.3f:2.f);   // 2 : la lumiere s'echappe a la surface
       q->g[d]=dedans?1/r:0; q->o[d]=dedans?c+D[d]:c; som+=1/r;
       if(!dedans) q->a+=(d==5?1.f:d==4?0.f:.5f)/r;              // dessus : ciel, dessous : sol, cotes : moitie-moitie
     }
@@ -149,7 +149,7 @@ int diffusion(int n,int nz,float dx,float g,const float*b,const float*tau,const 
       }
       q->src=x; q->a=0; q->inv=1/som; continue;
     }
-    float td=s*dx, centre=tau[c]*f;
+    float td=s*dx, centre=tau[c];
     q->src=expf(-fmaxf(centre-.5f*td,0))*(1-expf(-td)); q->inv=1/som;
   }
   float ecart=1, haut=1;                                       // on s'arrete des que plus rien ne bouge
@@ -169,7 +169,7 @@ int diffusion(int n,int nz,float dx,float g,const float*b,const float*tau,const 
   for(int p=0;p<2;p++)
   #pragma omp parallel for reduction(+:entre,sort)
   for(long m=0;m<nb[p];m++){
-    Cellule*q=&L[p][m]; float som=0,r=1.5f*dx*b[q->c]*f; for(int d=0;d<6;d++) som+=q->g[d];
+    Cellule*q=&L[p][m]; float som=0,r=1.5f*dx*b[q->c]; for(int d=0;d<6;d++) som+=q->g[d];
     float dehors=1/q->inv-som; entre+=q->src; sort+=dehors*phi[q->c];
     if(dehors>1e-6f) sp[q->c]=phi[q->c]*2/(r+2);
   }

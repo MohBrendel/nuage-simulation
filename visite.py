@@ -35,7 +35,7 @@ PASSES         = 8       # lissage des images et videos. 4 = brouillon, 16 = fin
 # ==================================================================
 
 globals().update({k: v for k, v in options().items() if k in globals()})
-G_GOUTTES = .85          # les gouttes devient peu la lumiere : asymetrie de Mie dans le visible
+G_GOUTTES, G_GLACE = .85, .74   # les gouttes devient peu la lumiere (Mie) ; les vrais cristaux, rugueux, davantage (Jarvinen 2026 : 0,738)
 
 
 def atmosphere(h):
@@ -84,6 +84,15 @@ def bruit3d(n=96):
     b = [np.clip(.5 + .16 * champ(3, 20, 3.1), 0, 1) for _ in range(3)]
     b.append(np.clip(abs(champ(3, 24, 2.5)) * .6, 0, 1))
     return (np.stack(b, -1) * 255).astype("u1")
+
+
+def mie(d):
+    """Diffusion par des gouttes de d microns : un pic vers l'avant et un lobe large (Jendersie et d'Eon 2023, de 5 a 50 microns)."""
+    d = float(np.clip(d, 5, 50)); e = np.exp
+    return tuple(float(x) for x in (e(-.0990567 / (d - 1.67154)), e(-2.20679 / (d + 3.91029) - .428934), e(3.62489 - 8.29288 / (d + 5.52825)), e(-.599085 / (d - .641583) - .665888)))
+
+
+def pluie_opaque(q): return 1.2e-4 * (3600 * 14.16 * np.maximum(q, 0)**1.1364)**.81      # q en kg/m3, resultat en 1/m
 
 
 class Eclair:
@@ -210,7 +219,11 @@ class Rendu:
         self.boite = np.array([self.n, self.n, self.nz]) * self.dx
         self.prog["boite"], self.prog["cellule"] = tuple(self.boite), self.dx
         self.trait["boite"] = tuple(self.boite)
-        self.prog["g"], self.prog["detail"] = G_GOUTTES, DETAIL
+        self.prog["g"], self.prog["detail"], self.prog["mie"] = G_GOUTTES, DETAIL, mie(2e6 * np.cbrt(3 * .5e-3 / (4 * np.pi * 1000 * GOUTTES * 1e6)))
+        # Part de lumiere vraiment deviee a chaque altitude, et niveaux entre lesquels les gouttes laissent place aux cristaux
+        self.liquide = np.clip((self.T - 238.15) / 30, 0, 1).astype(np.float32)             # meme partage que dans nuage.c
+        self.devie = (1 - G_GLACE + (G_GLACE - G_GOUTTES) * self.liquide)[:, None, None]
+        z = (np.arange(self.nz) + .5) * self.dx; self.prog["cristaux"] = tuple(float(np.interp(-t, -self.T, z)) for t in (268.15, 238.15)); self.prog["g_glace"] = G_GLACE
         self.phi, self.part = (np.zeros((self.nz, self.n, self.n), np.float32) for _ in range(2))
         self.fbo = self.vieux = None; self.epaissir = 1.; self.passes = 0
         self.image(self.meilleur, lumiere=False)
@@ -245,7 +258,7 @@ class Rendu:
             age = (i + a * (pas // 2)) % pas if self.duree < 120 else 0
             avant, D = self.air.get(a, (None, None))
             debut = i if avant == i - 1 and age else max(i - age + 1, 1)
-            if debut != i or not age: D = np.zeros((3, nz, n, n), np.float32)
+            if avant != i - 1 or not age: D = np.zeros((3, nz, n, n), np.float32)
             for k in range(debut, i + 1) if age else ():
                 S = np.empty_like(D); self.lib.derive(n, nz, *ptr(np.ascontiguousarray(self.cadre(self.vent[k], False)) * np.float32(f), D, S)); D = S
             self.air[a] = i, D; sortie.append(D * 4 * self.dx)
@@ -259,14 +272,13 @@ class Rendu:
         """Prepare l'instant i sans toucher a la carte graphique : peut tourner en arriere-plan."""
         x = SimpleNamespace(i=i); ci, cf = ctypes.c_int, ctypes.c_float; f32 = lambda a: np.ascontiguousarray(a, np.float32)
         demi = lambda a: a.ctypes.data_as(ctypes.POINTER(ctypes.c_ushort)); x.b, x.R2, x.G2 = (np.empty(self.ql.shape[1:], np.float32) for _ in range(3))
-        liquide = f32(np.clip((self.T - 238.15) / 30, 0, 1))                                # meme partage que dans nuage.c
         goutte = 1.5 / 1000 / (1.1 * np.cbrt(3 / (4 * np.pi * 1000 * GOUTTES * 1e6)))
-        self.lib.opacite(ci(self.n), ci(self.nz), demi(self.ql[i]), *map(ci, self.cadre.decale), *ptr(self.cadre.fondu, f32(self.rho), liquide), cf(goutte), *ptr(x.b))
-        # Pluie : peu de grosses gouttes (1 mm), donc bien moins opaque que le nuage a masse d'eau egale
-        # La neige et le gresil, plus legers a taille egale, sont environ deux a trois fois plus opaques
+        self.lib.opacite(ci(self.n), ci(self.nz), demi(self.ql[i]), *map(ci, self.cadre.decale), *ptr(self.cadre.fondu, f32(self.rho), self.liquide), cf(goutte), *ptr(x.b))
+        # Pluie : opacite mesuree, 0,12 R^0,81 par km (Montero-Martinez 2025), avec R en mm/h tire de la vitesse de chute de nuage.c :
+        # plus il pleut, plus les gouttes sont grosses, donc moins opaques a masse egale. Le gresil, plus leger, l'est davantage.
         rho = self.rho.reshape(-1, 2).mean(1)[:, None, None] * 1e-3
         qr, qg = self.cadre(self.qr[i]) * rho, self.cadre(self.qg[i]) * rho
-        x.R = np.where(qr + qg > 2e-5, 1.5 * qr / (1000 * 7e-4) + 1.5 * qg / (400 * 7e-4), 0).astype(np.float32)
+        x.R = np.where(qr + qg > 2e-5, pluie_opaque(qr) + 1.5 * qg / (400 * 7e-4), 0).astype(np.float32)
         for a, s in ((x.R, x.R2), (qg, x.G2)): self.lib.double_taille(ci(self.n), ci(self.nz), *ptr(f32(a), s))
         x.dist = np.empty(x.b.shape, np.uint16)
         self.lib.ecarts(ci(self.n), ci(self.nz), ci(24), *ptr(x.b, x.R2), cf(2.8), cf(self.dx), demi(x.dist))
@@ -287,11 +299,13 @@ class Rendu:
 
     def image(self, i, lumiere=True): self.pose(self.calcule(i, lumiere))
 
+    def reduit(self, b, R2): return b * (self.devie * np.float32(self.epaissir)) + R2 * np.float32(1 - G_GOUTTES)
+
     def diffuse(self, phi, part, tau, eclair=None, pts=None, b=None):
         """Diffusion de la lumiere du soleil et du ciel, ou de celle d'un eclair. Renvoie l'ecart du bilan."""
         ci, cf, nul = ctypes.c_int, ctypes.c_float, ctypes.POINTER(ctypes.c_float)()
-        b = self.b * self.epaissir + self.R2 if b is None else b
-        return 1e-6 * self.lib.diffusion(ci(self.n), ci(self.nz), cf(self.dx), cf(G_GOUTTES), *ptr(b), *(ptr(tau) if tau is not None else [nul]),
+        b = self.reduit(self.b, self.R2) if b is None else b
+        return 1e-6 * self.lib.diffusion(ci(self.n), ci(self.nz), cf(self.dx), *ptr(b), *(ptr(tau) if tau is not None else [nul]),
                                          *(ptr(eclair, pts) if eclair is not None else [nul, nul]), ci(8 if eclair is not None else 0),
                                          ci(160 if eclair is None else 250), *ptr(phi, part))
 
@@ -333,9 +347,9 @@ class Rendu:
 
     def eclaire(self, b, R2, s=None):
         """Ombre et diffusion du soleil et du ciel, rangees en couleurs pour la carte graphique."""
-        ci, total = ctypes.c_int, b * np.float32(self.epaissir) + R2; tau = np.empty_like(b); champ = np.empty((*b.shape, 4), np.uint16)
+        ci, total = ctypes.c_int, self.reduit(b, R2); tau = np.empty_like(b); champ = np.empty((*b.shape, 4), np.uint16)
         self.lib.ombre(ci(self.n), ci(self.nz), ctypes.c_float(self.dx), *ptr(total, self.s if s is None else s, tau))
-        tau_vrai = tau; tau = tau / np.float32(self.epaissir)
+        tau_vrai = tau; tau = tau / np.float32(self.epaissir * (1 - G_GOUTTES))      # en gouttes equivalentes, pour le shader
         with self.verrou:                                   # phi et part servent de depart au calcul suivant
             self.ecart = self.diffuse(self.phi, self.part, tau_vrai, b=total)
             self.lib.couleurs(ctypes.c_long(b.size), *ptr(b, tau, self.phi, self.part), champ.ctypes.data_as(ctypes.POINTER(ctypes.c_ushort)))
@@ -609,16 +623,22 @@ def tests():
     lib, n, nz, dx = charge_c("lumiere"), 96, 20, 50.
     ci, cf, s = ctypes.c_int, ctypes.c_float, np.array([0, 0, 1], np.float32)
     for epais in (5, 20, 80):
-        b = np.zeros((nz, n, n), np.float32); b[8:12] = epais / (4 * dx)
+        b = np.zeros((nz, n, n), np.float32); b[8:12] = epais * (1 - G_GOUTTES) / (4 * dx)
         tau, phi, part = np.zeros_like(b), np.zeros_like(b), np.zeros_like(b)
         lib.ombre(ci(n), ci(nz), cf(dx), *ptr(b, s, tau))
         nul = ctypes.POINTER(cf)()
-        ecart = lib.diffusion(ci(n), ci(nz), cf(dx), cf(G_GOUTTES), *ptr(b, tau), nul, nul, ci(0), ci(160), *ptr(phi, part)) * 1e-6
+        ecart = lib.diffusion(ci(n), ci(nz), cf(dx), *ptr(b, tau), nul, nul, ci(0), ci(160), *ptr(phi, part)) * 1e-6
         haut, reste = phi[11, 48, 48] / 2, phi[8, 48, 48] / 2 + np.exp(-epais * (1 - G_GOUTTES))
         x = (1 - G_GOUTTES) * epais; theorie = 1 - 1 / (1 + .75 * x)
         print(f"Epaisseur optique {epais}: renvoye {haut:.2f}, transmis {reste:.2f} | theorie {theorie:.2f} | bilan {ecart:.0e}")
         assert abs(haut + reste - 1) < .02 and ecart < 1e-3
         assert abs(haut - theorie) < .15
+    # Premier rebond : toute la lumiere est rendue, et deviee autant que dans un calcul de Mie complet (g = 0,868 a 20 microns)
+    pic, large, alpha, w = mie(20); c = np.cos(np.linspace(0, np.pi, 200001)); hg = lambda g: (1 - g * g) / 2 / (1 + g * g - 2 * g * c)**1.5
+    f = (1 - w) * hg(pic) + w * hg(large) * (1 + alpha * c * c) / (1 + alpha * (1 + 2 * large**2) / 3); somme, g = (-np.trapezoid(f * a, c) for a in (1, c))
+    print(f"Premier rebond : energie {somme:.3f}, asymetrie {g:.3f}"); assert abs(somme - 1) < .01 and abs(g - .868) < .02
+    # Pluie : 50 mm/h arretent environ 2,9 par km
+    x = 1e3 * pluie_opaque((50 / 3600 / 14.16)**(1 / 1.1364)); print(f"Pluie de 50 mm/h : {x:.2f} par km"); assert abs(x - 2.85) < .05
     # Tonnerre d'un canal vertical de 3 km : retard exact, et plus grave au loin
     e = object.__new__(Eclair); z = np.linspace(0, 3000, 61); o = np.zeros(60); e.coups, e.forces = np.array([0.]), np.array([1.])
     e.segments = np.stack([o, o, z[:-1], o, o, z[1:], o + 1], 1).astype(np.float32); hauteur = []
