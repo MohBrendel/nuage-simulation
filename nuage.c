@@ -289,6 +289,12 @@ double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*rest
   return chute(nx,ny,nz,dx,dt,qr,r,relief,14.16f,.1364f)+chute(nx,ny,nz,dx,dt,qg,r,relief,10.f,.125f);
 }
 
+// Humidite relative (0 a 1) de l'air : c'est elle qui fait gonfler les poussieres et epaissit la brume
+void humidite(int nx,int ny,int nz,const float*th,const float*q,const float*ql,const float*dth,const float*p,const float*ex,float t00,float*restrict s){
+  TAILLES;
+  KJ(0,nz) SIMD for(int i=0;i<nx;i++){ long o=I(k,j,i); s[o]=fminf((q[o]-ql[o])/qsat((th[o]+dth[o]+t00)*ex[k],p[k]),1); }
+}
+
 // Garde un champ pour la visite : moyenne par blocs de m cellules, multipliee par f, en flottants de 16 bits.
 void garde(int nx,int ny,int nz,int m,float f,const float*a,unsigned short*restrict s){
   TAILLES; int X2=nx/m, Y2=ny/m; f/=m*m*m;

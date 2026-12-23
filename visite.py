@@ -10,7 +10,7 @@ Touches (disposition AZERTY) : Z Q S D avancer, souris regarder, Espace monter, 
   E declencher un eclair, F photo, Echap quitter.
 Besoin de : pip install moderngl glfw numpy scipy pillow
 """
-import ctypes, os, subprocess, sys, threading, time
+import ctypes, os, shutil, subprocess, sys, tempfile, threading, time, wave
 from types import SimpleNamespace
 import numpy as np
 from nuage import ICI, charge_c, ptr, recentre
@@ -25,6 +25,8 @@ ALTITUDE       = .6      # km
 ECLAIRS        = 1.      # frequence. 1 = celle de la simulation, 0 = aucun, 5 = tres frequents
 FOUDRE_SOL     = .4      # part des eclairs qui frappent le sol, les autres restent dans le nuage
 EXPOSITION     = 1.      # luminosite generale
+BRUME          = 2.      # poussieres dans l'air. 0 = air pur, 2 = ordinaire, 6 = voile epais, rayons de soleil tres marques
+SON            = 1.      # volume du tonnerre. 0 = muet
 ANIME          = True    # video : le nuage se forme (sinon il reste fige a son maximum)
 TOUR           = 50      # degres parcourus autour du nuage pendant la video
 SECONDES       = 15      # duree de la video
@@ -133,6 +135,24 @@ class Eclair:
                 d = d / np.linalg.norm(d) + a.normal(size=3) * .6
                 self.branche(p, p + d / np.linalg.norm(d) * l * a.uniform(.12, .4), force * .4, niveau + 1, dedans)
 
+    def tonnerre(self, oeil, droite, taux=22050):
+        """Bruit entendu depuis oeil. Chaque morceau du canal claque ; le son arrive a 340 m/s, donc en desordre et etale :
+        sec tout pres, roulement au loin, ou l'air a aussi mange les aigus. Rend (retard en s, signal stereo)."""
+        s = self.segments; a = np.random.default_rng(len(s)); u = (np.arange(12) + a.random((len(s), 12))) / 12
+        p = (s[:, None, :3] + (s[:, None, 3:6] - s[:, None, :3]) * u[..., None]).reshape(-1, 3); v = p - np.asarray(oeil); r = np.maximum(np.linalg.norm(v, axis=1), 30)
+        axe = np.repeat(s[:, 3:6] - s[:, :3], 12, 0); l = np.linalg.norm(axe, axis=1); travers = 1 - .8 * abs((axe * v).sum(1) / (l * r))    # un canal claque surtout de cote
+        force = np.repeat(s[:, 6], 12)**.7 * l / 12 * travers / r; retard = r.min() / 340; n = int(taux * min(np.ptp(r) / 340 + 4, 30)); m = np.fft.rfftfreq(2 * n, 1 / taux)
+        cote = (v @ np.asarray(droite)) / r; sortie = []
+        onde = np.fft.rfft(np.interp(np.arange(2 * n) / taux, [0, .001, .022, .024], [0, 1, -1, 0]))                      # onde de choc en N
+        aigu = np.exp(-(m / (90 + 2.2e6 / r.min()**1.05))**.9) * (m > 12)
+        salve = sum(f * np.exp(-2j * np.pi * m * t) for f, t in zip(self.forces, self.coups))
+        echo = 1 + .35 * np.fft.rfft(np.concatenate([a.standard_normal(n) * np.exp(-np.arange(n) / taux / .9), np.zeros(n)]))  / np.sqrt(taux * .45)
+        for o in (-1, 1):
+            h = np.bincount(((r - r.min()) / 340 * taux).astype(int).clip(0, n - 1), force * (1 + .5 * o * cote) * a.choice([-1, 1], len(r)), n)
+            sortie.append(np.fft.irfft(np.fft.rfft(h, 2 * n) * onde * aigu * salve * echo, 2 * n)[:n])
+        x = np.stack(sortie, 1); x *= np.minimum(1, (n - np.arange(n)) / (.8 * taux))[:, None]
+        return retard, np.tanh(x * SON * 60).astype(np.float32)
+
     def eclat(self, t):
         d = t - self.coups
         return float((self.forces * np.where(d >= 0, np.exp(-np.maximum(d, 0) / .045), 0)).sum()) if self.seg else 0.
@@ -145,9 +165,9 @@ class Rendu:
         import moderngl
         self.ctx, self.gl = ctx, moderngl
         d = np.load(os.path.join(ICI, "nuage.npz"))
-        if "chaine" not in d: sys.exit("nuage.npz vient d'une ancienne version : relance nuage.py.")
+        if "humidite" not in d: sys.exit("nuage.npz vient d'une ancienne version : relance nuage.py.")
         self.ql, self.rho, self.dx = d["eau_liquide_g_kg"], d["densite_air"], float(d["taille_cellule_m"])
-        self.qr, self.qg, self.vent, self.taux, self.T = d["pluie_g_kg"], d["glace_g_kg"], d["vent_m_s"], d["eclairs_par_min"], d["temperature_K"]; self.relief = d["relief_m"]; self.face = 40 if d["chaine"] else 0        # devant une chaine, on se place de biais
+        self.qr, self.qg, self.vent, self.taux, self.T = d["pluie_g_kg"], d["glace_g_kg"], d["vent_m_s"], d["eclairs_par_min"], d["temperature_K"]; self.relief, self.humide = d["relief_m"], d["humidite"]; self.face = 40 if d["chaine"] else 0        # devant une chaine, on se place de biais
         masse, maxi = d["resume"].T
         if not maxi.max(): sys.exit("Aucun nuage dans nuage.npz : augmente l'humidite ou la chaleur du sol.")
         self.meilleur, self.cadre = recentre(self.ql, bouge=not self.relief.any(), masse=masse)        # sur un relief, le nuage garde sa place
@@ -174,11 +194,11 @@ class Rendu:
         self.eclair, self.t_eclair = None, 0.
         self.duree = float(d["minutes"][1] - d["minutes"][0]) * 60 if len(d["minutes"]) > 1 else 1e9        # s entre deux images
         self.verrou = threading.Lock(); self.air = {}; quart = tuple(x // 4 for x in taille)
-        self.glisse = [ctx.texture3d(quart, 4, dtype="f2") for _ in range(2)]
+        self.glisse = [ctx.texture3d(quart, 4, dtype="f2") for _ in range(2)]; self.moite = ctx.texture3d(quart, 1, dtype="f2"); self.prog["trouble"] = 9e-6 * BRUME
         self.terrain()
         self.melange = ctx.program(vertex_shader=quad, fragment_shader=FUSION); self.v4 = ctx.vertex_array(self.melange, [])
         self.melange["image"], self.melange["profondeur"], self.melange["ancien"] = 7, 9, 10
-        for t in (*self.glisse, self.champ, self.dist, self.pluie, self.lueur): t.repeat_x = t.repeat_y = t.repeat_z = False
+        for t in (*self.glisse, self.moite, self.champ, self.dist, self.pluie, self.lueur): t.repeat_x = t.repeat_y = t.repeat_z = False
         b = bruit3d(); self.bruit = ctx.texture3d((96,) * 3, 4, b.tobytes())
         self.lut = ctx.texture((48, 64), 3, dtype="f4"); self.lut.repeat_x = self.lut.repeat_y = False
         for i, (nom, t) in enumerate((("champ", self.champ), ("distance_", self.dist), ("bruit", self.bruit), ("ciel_lut", self.lut), ("pluie", self.pluie), ("lueur", self.lueur), (None, None), ("glisse_a", self.glisse[0]), ("glisse_b", self.glisse[1]))):
@@ -205,7 +225,7 @@ class Rendu:
         self.creux = np.clip(.5 + sum((self.h - gaussian_filter(self.h, s, mode="wrap")) / (s * m * p) for s, p in ((3, .5), (14, .9))), 0, 1).astype(np.float32)
         voisin = maximum_filter(self.h[::4, ::4], 13, mode="wrap").repeat(4, 0).repeat(4, 1)      # point le plus haut a moins de 20 mailles
         self.sol = self.ctx.texture((2048, 2048), 4, np.stack([self.h, self.creux, voisin, voisin], -1).astype("f2").tobytes(), dtype="f2"); self.sol.use(11)
-        self.soleil_sol = self.ctx.texture((1024, 1024), 1, dtype="f2"); self.soleil_sol.use(12); self.prog["relief_soleil"] = 12
+        self.soleil_sol = self.ctx.texture((1024, 1024), 1, dtype="f2"); self.soleil_sol.use(12); self.prog["relief_soleil"] = 12; self.moite.use(13); self.moite.filter = (self.gl.LINEAR,) * 2; self.prog["humidite"] = 13
         for t in (self.sol, self.soleil_sol): t.filter = (self.gl.LINEAR,) * 2
         for p in (self.prog, self.trait): p["relief"], p["etendue"] = 11, self.etendue
         self.prog["haut_relief"] = float(max(self.h.max(), 0)) + 1
@@ -246,7 +266,7 @@ class Rendu:
         for a, s in ((x.R, x.R2), (qg, x.G2)): self.lib.double_taille(ci(self.n), ci(self.nz), *ptr(f32(a), s))
         x.dist = np.empty(x.b.shape, np.uint16)
         self.lib.ecarts(ci(self.n), ci(self.nz), ci(24), *ptr(x.b, x.R2), cf(2.8), cf(self.dx), demi(x.dist))
-        x.glisse, x.poids = self.glissement(i)
+        x.glisse, x.poids = self.glissement(i); x.moite = self.cadre(self.humide[i], False).astype("f2")
         if lumiere: x.champ = self.eclaire(x.b, x.R2)
         return x
 
@@ -255,6 +275,7 @@ class Rendu:
         self.i, self.b, self.R, self.R2, self.G2 = x.i, x.b, x.R, x.R2, x.G2
         self.pluie.write(x.R.astype("f2").tobytes()); self.dist.write(x.dist); self.prog["poids_a"] = x.poids
         for t, D in zip(self.glisse, x.glisse): t.write(D.tobytes())
+        self.moite.write(x.moite.tobytes())
         if hasattr(x, "champ"): self.champ.write(x.champ)
         self.passes = 0
 
@@ -422,6 +443,7 @@ class Orage:
     """Declenche les eclairs au hasard, au rythme donne par la simulation. Le suivant est calcule d'avance."""
     def __init__(self, r, direct=False):
         self.r, self.a, self.direct, self.pret, self.fil = r, np.random.default_rng(7), direct, None, None
+        self.annonce = None                                 # appele a chaque nouvel eclair
 
     def prepare(self):
         self.pret = None
@@ -440,8 +462,26 @@ class Orage:
             if not self.direct: r.foudroie(Eclair(r, self.a))
             elif self.pret: r.foudroie(self.pret); self.prepare()
             elif not (self.fil and self.fil.is_alive()): self.prepare()
+            if r.eclair and self.annonce: self.annonce(r.eclair)
             return r.eclair is not None
         return False
+
+
+def ecrit_son(x, fichier, taux=22050):
+    with wave.open(fichier, "wb") as f: f.setnchannels(2); f.setsampwidth(2); f.setframerate(taux); f.writeframes((np.clip(x, -1, 1) * 32000).astype("<i2").tobytes())
+
+
+SONS = tempfile.TemporaryDirectory(prefix="tonnerre_")          # efface tout seul a la fermeture
+
+
+def gronde(e, oeil, droite):
+    """Joue le tonnerre avec le lecteur du systeme, au bon moment, sans bloquer l'image."""
+    lecteur = next((x for x in ("pw-play", "paplay", "aplay") if shutil.which(x)), None)
+    if not SON or not lecteur: return
+    def joue():
+        t = time.time(); retard, x = e.tonnerre(oeil, droite); nom = os.path.join(SONS.name, f"{t}.wav"); ecrit_son(x, nom)
+        time.sleep(max(0, retard - (time.time() - t))); subprocess.run([lecteur, nom], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); os.unlink(nom)
+    threading.Thread(target=joue, daemon=True).start()
 
 
 def hors_ecran():
@@ -459,18 +499,26 @@ def photo(r, taille, nom="image.png", passes=PASSES):
 
 
 def video(r):
-    l, h = TAILLE_IMAGE; total = SECONDES * 24; f = os.path.join(ICI, "rendu", "video.mp4"); t0 = time.time()
+    l, h = TAILLE_IMAGE; total = SECONDES * 24; f = os.path.join(ICI, "rendu", "video.mp4"); muet = f[:-4] + "_muet.mp4"; t0 = time.time()
+    piste = np.zeros((int(SECONDES * 22050), 2), np.float32)
     ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{l}x{h}", "-r", "24",
-                           "-i", "-", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", f], stdin=subprocess.PIPE)
-    orage = Orage(r)
+                           "-i", "-", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", muet], stdin=subprocess.PIPE)
+    def entend(e):
+        retard, x = e.tonnerre(r.oeil, r.droite); a = int((m / 24 + retard) * 22050); x = x[:max(0, len(piste) - a)]; piste[a:a + len(x)] += x
+    orage = Orage(r); orage.annonce = entend
     for m in range(total):
         x = m / max(total - 1, 1)
         i = round(r.debut + x * (len(r.ql) - 1 - r.debut)) if ANIME else r.meilleur
         if i != r.i or not m: r.image(i)
-        orage.avance(1 / 24); r.camera(*r.vise((x - .5) * TOUR)); ff.stdin.write(r.pixels((l, h)).tobytes())
+        r.camera(*r.vise((x - .5) * TOUR)); orage.avance(1 / 24); ff.stdin.write(r.pixels((l, h)).tobytes())
         if m % 24 == 23: print(f"{m+1}/{total} images, reste {(time.time()-t0)/(m+1)*(total-m-1)/60:.1f} min", flush=True)
     ff.stdin.close()
     if ff.wait(): sys.exit("ffmpeg a echoue.")
+    if SON and piste.any():
+        ecrit_son(piste, muet + ".wav")
+        if subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", muet, "-i", muet + ".wav", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", f]).returncode: sys.exit("ffmpeg a echoue.")
+        os.unlink(muet); os.unlink(muet + ".wav")
+    else: os.replace(muet, f)
     print("Enregistre :", f)
 
 
@@ -484,7 +532,7 @@ def visite():
     glfw.make_context_current(w); glfw.swap_interval(1)
     glfw.set_input_mode(w, glfw.CURSOR, glfw.CURSOR_DISABLED)
     r = Rendu(moderngl.create_context()); oeil, lacet, tangage = r.vise(0)
-    orage, veut_eclair = Orage(r, direct=True), False; orage.prepare()
+    orage, veut_eclair = Orage(r, direct=True), False; orage.prepare(); orage.annonce = lambda e: gronde(e, oeil, r.droite)
     suivant, t_image = None, 0.
     joue, veut_photo, echelle, souris, t0, titre = False, False, .6, glfw.get_cursor_pos(w), time.time(), 0
 
@@ -551,6 +599,13 @@ def tests():
         print(f"Epaisseur optique {epais}: renvoye {haut:.2f}, transmis {reste:.2f} | theorie {theorie:.2f} | bilan {ecart:.0e}")
         assert abs(haut + reste - 1) < .02 and ecart < 1e-3
         assert abs(haut - theorie) < .15
+    # Tonnerre d'un canal vertical de 3 km : retard exact, et plus grave au loin
+    e = object.__new__(Eclair); z = np.linspace(0, 3000, 61); o = np.zeros(60); e.coups, e.forces = np.array([0.]), np.array([1.])
+    e.segments = np.stack([o, o, z[:-1], o, o, z[1:], o + 1], 1).astype(np.float32); hauteur = []
+    for D in (300, 6000):
+        retard, x = e.tonnerre((D, 0, 5), (0, 1, 0)); F = abs(np.fft.rfft(x[:, 0])); hauteur.append((F * np.fft.rfftfreq(len(x), 1 / 22050)).sum() / F.sum())
+        print(f"Tonnerre a {D} m : entendu apres {retard:.1f} s, frequence moyenne {hauteur[-1]:.0f} Hz"); assert abs(retard - D / 340) < .1
+    assert hauteur[1] < hauteur[0]
     print("Tout est bon.")
 
 

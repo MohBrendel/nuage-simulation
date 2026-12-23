@@ -9,6 +9,8 @@ uniform vec4 points[8];       // eclair a l'air libre : position, puissance
 uniform vec3 c_eclair;
 uniform sampler3D glisse_a, glisse_b;  // xyz : chemin parcouru par l'air (m), w : turbulence
 uniform float poids_a;
+uniform sampler3D humidite;            // humidite relative de l'air
+uniform float trouble;                 // opacite (1/m) de l'air sec au sol, poussieres comprises
 uniform sampler2D relief, relief_soleil; uniform float etendue, haut_relief;
 uniform sampler2D ciel_lut;
 uniform vec3 oeil, soleil, c_soleil, c_ciel, c_sol, boite;
@@ -88,9 +90,11 @@ float sol(vec3 o, vec3 d) {
   return d.z < -1e-3 ? min(t, -o.z/d.z) : 1e6;
 }
 
-float ombre_nuage(vec3 p) {
-  vec2 b = smoothstep(vec2(.5), vec2(.42), abs(p.xy)/boite.xy);
-  return mix(1., exp(-texture(champ, uv(p + vec3(0,0,cellule))).g*(1.-g)*epaissir), b.x*b.y);
+// Part du soleil qui atteint p, durete k. Hors du domaine, on remonte vers le soleil jusqu'a y entrer.
+float ombre_nuage(vec3 p, float k) {
+  vec3 demi = vec3(boite.xy*.5, boite.z*.5) - cellule*.6, m = p - vec3(0,0,boite.z*.5), a = (-demi*sign(soleil) - m)/soleil, b = (demi*sign(soleil) - m)/soleil;
+  float t = max(max(a.x, a.y), max(a.z, 0.)); if (t > min(min(b.x, b.y), b.z)) return 1.;
+  return exp(-texture(champ, uv(p + soleil*t)).g*k*epaissir);
 }
 
 vec3 ciel_soleil(vec3 d) {
@@ -118,7 +122,7 @@ vec3 paysage(vec3 p, vec3 d, float dist) {
   float e = max(etendue/2048., dist*.0012);                                              // la pente se lisse avec la distance
   float z = altitude(p.xy), x = altitude(p.xy + vec2(e,0)) - altitude(p.xy - vec2(e,0)), y = altitude(p.xy + vec2(0,e)) - altitude(p.xy - vec2(0,e));
   vec3 n = normalize(vec3(-x, -y, 2.*e)), infos = texture(relief, carte(p.xy)).rgb; infos.b = texture(relief_soleil, carte(p.xy)).r;
-  float nuages = ombre_nuage(p), direct = infos.b*nuages, net = exp(-dist/5e3);
+  float nuages = ombre_nuage(p + vec3(0,0,cellule), 1.-g), direct = infos.b*nuages, net = exp(-dist/5e3);
   vec3 lum; vec4 grand = texture(bruit, vec3(p.xy/2300., .2)), moyen = texture(bruit, vec3(p.xy/310., .5)), fin = texture(bruit, vec3(p.xy/47., .8));
   if (infos.r < 0.) {                                                                    // eau
     vec2 v = ((fin.rg - .5)*.05*net + (moyen.rg - .5)*.03)*(1. - .7*smoothstep(2e3, 2e4, dist));
@@ -143,6 +147,24 @@ vec3 paysage(vec3 p, vec3 d, float dist) {
 vec3 fond(vec3 d, out float dist) {
   dist = sol(oeil, d);
   return dist < 9.9e5 ? paysage(oeil + d*dist, d, dist) : ciel_soleil(d);
+}
+
+// Brume entre l'oeil et ce qu'il voit. Elle epaissit avec l'humidite, et chaque point est au soleil ou a l'ombre des
+// nuages et des montagnes : ce sont les rayons. Rend la lumiere ajoutee et la part transmise, jusqu'a t1 et jusqu'a t2.
+void brume(vec3 d, float t1, float t2, out vec4 a1, out vec4 a2) {
+  float fin = min(t2, 6e4); if (d.z > 0.) fin = min(fin, max(6000. - oeil.z, 0.)/max(d.z, 1e-4));
+  float c = dot(d, soleil), ph = .65*hg(c, .72) + .35*hg(c, .1), T = 1., h = alea(gl_FragCoord.xy + 57.), avant = 0.;
+  vec3 L = vec3(0), amb = mix(c_sol, c_ciel, .6); a1 = vec4(0,0,0,1); bool pris = false;
+  for (int i = 0; i < 24; i++) {
+    float x = (float(i) + 1.)/24., t = fin*x*x, m = mix(avant, t, h); vec3 p = oeil + d*m;
+    if (!pris && t > t1) { a1 = vec4(L, T); pris = true; }
+    float s = trouble*exp(-max(p.z, 0.)/1300.)/sqrt(1.03 - min(texture(humidite, uv(p)).r, 1.));
+    vec4 r = texture(relief, carte(p.xy)); float ombre = ombre_nuage(p, .3);
+    ombre *= mix(texture(relief_soleil, carte(p.xy)).r, 1., clamp((p.z - r.r)/500., 0., 1.));
+    float op = 1. - exp(-s*(t - avant));
+    L += T*op*(c_soleil*ph*ombre + amb*mix(.55, 1., ombre) + flash(p, vec3(0))/(4.*PI)); T *= 1. - op; avant = t;
+  }
+  a2 = vec4(L, T); if (!pris) a1 = a2;
 }
 
 void main() {
@@ -185,6 +207,9 @@ void main() {
     vec3 brume = exp(-tm/pm*vec3(.7,1.2,2.4)*1e-5);
     L = L*brume + (1.-brume)*(1.-T)*ciel(normalize(vec3(d.xy, max(d.z,.03))));
   }
-  sortie = vec4(L + T*loin, 1.);
+  T = max(T - .004, 0.)/.996;                             // le rayon s'arrete a 0,4 % : au-dela, le nuage est opaque
+  vec4 b1, b2; brume(d, pm > 0. ? tm/pm : dist, dist, b1, b2);
+  L = L*b1.a + b1.rgb*(1. - T);
+  sortie = vec4(L + T*(loin*b2.a + b2.rgb), 1.);
   profondeur = pm > .15 ? tm/pm : min(dist, 1e5);
 }

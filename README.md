@@ -35,6 +35,9 @@ il naît des écarts de température et d'humidité. `RESOLUTION` doit être un 
 | E | déclencher un éclair |
 | P / F / Échap | lecture / photo / quitter |
 
+Le tonnerre est calculé d'après la forme de l'éclair et ta distance. Il est joué par `pw-play`, `paplay` ou `aplay`,
+présents sur la plupart des Linux. `SON = 0` le coupe, `BRUME` règle les rayons de soleil.
+
 ## Vérifier
 
 ```bash

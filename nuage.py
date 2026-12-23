@@ -190,7 +190,7 @@ def simule(bavard=True, **modifs):
     nb = int(c.DUREE * 60 / c.INTERVALLE + 1e-6) + 1
     images = np.zeros((nb, nz, n, n), np.float16)
     pluies, glaces = (np.zeros((nb, nz // 2, n // 2, n // 2), np.float16) for _ in range(2))
-    vent = np.zeros((nb, 3, nz // 4, n // 4, n // 4), np.float16)
+    vent = np.zeros((nb, 3, nz // 4, n // 4, n // 4), np.float16); humide = np.zeros((nb, nz // 4, n // 4, n // 4), np.float16)
     garde = lambda a, m, f, s: lib.garde(*dims, m, cf(f), *ptr(a), s.ctypes.data_as(ctypes.POINTER(ctypes.c_ushort)))
     eclairs, cumul, vents, resume = [], [], [], []
     t, pas, debut, temps, wmax, annonce = 0., 0, time.time(), [], 0., 0
@@ -202,6 +202,7 @@ def simule(bavard=True, **modifs):
             resume.append((float(ql[dedans].sum(dtype=np.float32)) * 1000, float(ql.max()) * 1000))         # masse et maximum du nuage
             garde(ql, 1, 1000, images[m]); garde(qr, 2, 1000, pluies[m]); garde(qg, 2, 1000, glaces[m])
             for a in range(3): garde(etat[a], 4, 1, vent[m, a])
+            lib.humidite(*dims, *ptr(th, q, ql, dth, pf, exf), cf(t00), *ptr(B[0])); garde(B[0], 4, 1, humide[m])     # B : tampon libre entre deux pas
             y = int(images[m].sum((0, 2), dtype=np.float32).argmax()); vents.append((y, u[dedans][:, y].copy(), w[dedans][:, y].copy()))
             cumul.append((apport / c.LARGEUR**2, tombe / c.LARGEUR**2))
             # Les chocs entre gresil et cristaux separent les charges : un eclair a chaque fois qu'il s'en accumule assez
@@ -234,7 +235,7 @@ def simule(bavard=True, **modifs):
     return SimpleNamespace(ql=images, temps=np.array(temps), z=z, d=d, rho=rho, c=c, wmax=wmax,
                            relief=relief, sol=sol, resume=np.array(resume), fuite=lib.fuite(*dims[:2], psol, ksol, *ptr(etat[2])),
                            w=etat[2][dedans].copy(), pas=pas, secondes=time.time() - debut,
-                           T=T, cotes=cotes(etat, ql, dth, ex, p, t00, sol, z), vents=vents, pluie=pluies, glace=glaces, vent=vent, eclairs=np.array(eclairs), cumul=np.array(cumul),
+                           T=T, cotes=cotes(etat, ql, dth, ex, p, t00, sol, z), vents=vents, pluie=pluies, glace=glaces, vent=vent, humide=humide, eclairs=np.array(eclairs), cumul=np.array(cumul),
                            erreur_eau=abs(eau() - eau0 - apport - neuf + tombe) / max(apport, 1e-3 * eau0),
                            div=float(abs(divergence(etat)).max() * d / max(wmax, 1e-6)))
 
@@ -393,5 +394,5 @@ if __name__ == "__main__":
     print(f"Eau evaporee par le sol : {s.cumul[-1,0]:.2f} mm, pluie tombee : {s.cumul[-1,1]:.2f} mm en moyenne sur le domaine")
     np.savez_compressed(os.path.join(ICI, "nuage.npz"), eau_liquide_g_kg=s.ql, minutes=s.temps, taille_cellule_m=s.d,
                         densite_air=s.rho,
-                        pluie_g_kg=s.pluie, glace_g_kg=s.glace, vent_m_s=s.vent, eclairs_par_min=s.eclairs, temperature_K=s.T, cumul_mm=s.cumul, relief_m=s.relief, chaine=s.c.CHAINE, resume=s.resume)
+                        pluie_g_kg=s.pluie, glace_g_kg=s.glace, vent_m_s=s.vent, humidite=s.humide, eclairs_par_min=s.eclairs, temperature_K=s.T, cumul_mm=s.cumul, relief_m=s.relief, chaine=s.c.CHAINE, resume=s.resume)
     dessin(s, os.path.join(ICI, "nuage.png"))
