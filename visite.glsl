@@ -3,6 +3,10 @@
 uniform sampler3D champ;      // r : extinction (1/m), g : epaisseur vers le soleil, b : diffusion du soleil, a : part du ciel
 uniform sampler3D distance_;  // metres jusqu'au nuage le plus proche : permet de sauter le vide
 uniform sampler3D bruit;      // rgb : deplacements, a : bourgeons
+uniform sampler3D pluie;      // extinction de la pluie (1/m)
+uniform sampler3D lueur;      // lumiere de l'eclair diffusee dans le nuage
+uniform vec4 points[8];       // eclair a l'air libre : position, puissance
+uniform vec3 c_eclair;
 uniform sampler2D ciel_lut;
 uniform vec3 oeil, soleil, c_soleil, c_ciel, c_sol, boite;
 uniform mat3 vue;
@@ -22,12 +26,22 @@ vec3 ciel(vec3 d) {
 
 // Extinction au point p. Le bruit ne fait que deplacer et ronger les bords : la quantite d'eau vient de la simulation.
 vec4 nuage(vec3 p, bool fin) {
-  vec4 a = texture(bruit, p/1100.), b = texture(bruit, p/290.+.37), c = fin ? texture(bruit, p/83.+.71) : vec4(.5);
+  vec3 o = p*67./cellule;                                  // bruit a l'echelle de la grille
+  vec4 a = texture(bruit, o/1100.), b = texture(bruit, o/290.+.37), c = fin ? texture(bruit, o/83.+.71) : vec4(.5);
   p += cellule*detail*((a.rgb-.5)*2.8 + (b.rgb-.5)*.95 + (c.rgb-.5)*.22);
   vec4 q = texture(champ, uv(p));
-  float ronge = detail*(.55*b.a + .45*c.a);
-  q.r *= smoothstep(ronge*.045, ronge*.045 + .02, q.r) * epaissir;
+  float glace = smoothstep(6000., 8500., p.z);              // les cristaux donnent un voile lisse, pas des bourgeons
+  float ronge = detail*(.55*b.a + .45*c.a)*(1. - .85*glace);
+  q.r *= smoothstep(ronge*.045, ronge*.045 + mix(.02, .004, glace), q.r) * epaissir;
   return q;
+}
+
+// Eclairement direct par l'eclair, sur une surface de normale n (ou dans toutes les directions si n = 0)
+vec3 flash(vec3 p, vec3 n) {
+  float e = 0.; if (c_eclair.b <= 0.) return vec3(0);
+  for (int i = 0; i < 8; i++) { vec3 v = points[i].xyz - p; float r2 = dot(v,v) + 900.;
+    e += points[i].w/(4.*PI*r2)*(dot(n,n) > 0. ? max(dot(n,v)/sqrt(r2), 0.) : 1.); }
+  return c_eclair*e;
 }
 
 vec3 eclaire(vec3 p, vec4 q, float cosinus) {
@@ -40,7 +54,7 @@ vec3 eclaire(vec3 p, vec4 q, float cosinus) {
     direct += b*(.8*hg(cosinus, gg) + .2*hg(cosinus, -.25*gg))*exp(-t*a);
     a *= .35; b *= .6; gg *= .55;
   }
-  return c_soleil*(direct + q.b/(4.*PI)*1.4) + mix(c_sol, c_ciel, q.a);
+  return c_soleil*(direct + q.b/(4.*PI)*1.4) + mix(c_sol, c_ciel, q.a) + c_eclair*texture(lueur, uv(p)).r/(4.*PI)*1.4;
 }
 
 float alea(vec2 p) { return fract(52.9829189*fract(dot(p, vec2(.06711056, .00583715))) + graine*.61803399); }
@@ -49,10 +63,11 @@ vec3 fond(vec3 d, out float dist) {
   dist = 1e6;
   if (d.z < -1e-4) {
     dist = -oeil.z/d.z; vec3 p = oeil + d*dist;
-    float ombre = all(lessThan(abs(p.xy), boite.xy*.5)) ? exp(-texture(champ, uv(vec3(p.xy, cellule))).g*(1.-g)*epaissir) : 1.;
+    vec2 au_bord = smoothstep(vec2(.5), vec2(.42), abs(p.xy)/boite.xy);
+    float ombre = mix(1., exp(-texture(champ, uv(vec3(p.xy, cellule))).g*(1.-g)*epaissir), au_bord.x*au_bord.y);
     float n = texture(bruit, vec3(p.xy/5200., .3)).a*.6 + texture(bruit, vec3(p.xy/900., .6)).a*.4*exp(-dist/2e4);
     vec3 sol = mix(vec3(.035,.055,.022), vec3(.11,.105,.055), n);
-    vec3 c = sol*(c_soleil*max(soleil.z,0.)*ombre/PI + c_ciel);
+    vec3 c = sol*(c_soleil*max(soleil.z,0.)*ombre/PI + c_ciel*mix(.45, 1., ombre) + flash(p, vec3(0,0,1))/PI);
     vec3 brume = exp(-dist*vec3(1.6,2.2,3.6)*1e-5);
     return mix(ciel(normalize(vec3(d.xy, .015))), c, brume);
   }
@@ -77,6 +92,16 @@ void main() {
     float ds = max(3., t*pixel*.9);
     if (frais) { t += h*ds; p = oeil + d*t; frais = false; }
     vec4 q = nuage(p, t*pixel < 12.);
+    float filets = texture(bruit, vec3(p.xy/700., p.z/6000.)).a*.7 + texture(bruit, vec3(p.xy/190., p.z/3500.)).a*.5;
+    float R = texture(pluie, uv(p)).r*(.35 + filets);
+    if (R > 1e-6) {                                       // rideau de pluie : gris, traverse par la lumiere
+      float dr = q.r > 1e-4 ? min(ds, .6/q.r) : max(ds, 45.), op = 1. - exp(-R*dr);
+      vec4 l = texture(champ, uv(p));
+      vec3 J = c_soleil*(exp(-l.g*(1.-g)*2.)*hg(cosinus, .5)*.5 + l.b/(4.*PI)) + mix(c_sol, c_ciel, l.a)*.8
+             + flash(p, vec3(0))/(4.*PI) + c_eclair*texture(lueur, uv(p)).r/(4.*PI);
+      L += T*op*J; T *= 1. - op;
+      if (q.r <= 1e-4) { t += dr; continue; }
+    }
     if (q.r > 1e-4) {
       ds = max(ds*.5, min(ds*3., .6/q.r));                // pas court ou le nuage est dense
       float op = 1. - exp(-q.r*ds);
