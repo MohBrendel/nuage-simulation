@@ -10,6 +10,7 @@ uniform vec3 c_eclair;
 uniform sampler3D glisse_a, glisse_b;  // xyz : chemin parcouru par l'air (m), w : turbulence
 uniform float poids_a;
 uniform sampler3D humidite;            // humidite relative de l'air
+uniform float nuit;                    // 0 le jour, 1 la nuit noire : fait apparaitre les etoiles
 uniform float trouble;                 // opacite (1/m) de l'air sec au sol, poussieres comprises
 uniform sampler2D relief, relief_soleil; uniform float etendue, haut_relief;
 uniform sampler2D ciel_lut;
@@ -97,9 +98,15 @@ float ombre_nuage(vec3 p, float k) {
   return exp(-texture(champ, uv(p + soleil*t)).g*k*epaissir);
 }
 
+vec3 etoiles(vec3 d) {                                    // une etoile au hasard dans quelques cases de la voute
+  if (nuit <= 0. || d.z < 0.) return vec3(0);
+  vec3 p = d*190., c = floor(p), h = fract(sin(vec3(dot(c,vec3(127.1,311.7,74.7)), dot(c,vec3(269.5,183.3,246.1)), dot(c,vec3(113.5,271.9,124.6))))*43758.5453);
+  float e = length(p - c - .25 - .5*h); return mix(vec3(1.,.82,.65), vec3(.7,.82,1.), h.x)*step(.965, h.y)*pow(h.z, 6.)*smoothstep(.16, .0, e)*2.2*nuit*smoothstep(0., .25, d.z);
+}
+
 vec3 ciel_soleil(vec3 d) {
   float c = dot(d, soleil);
-  return ciel(d) + c_soleil*(smoothstep(.99998, .999985, c)*60. + .012*pow(max(c,0.), 900.));
+  return ciel(d) + etoiles(d) + c_soleil*(smoothstep(.99998, .999985, c)*60. + .012*pow(max(c,0.), 900.));
 }
 
 // Nuages vus dans l'eau : peu de pas, sans detail fin, les vagues brouillent l'image de toute facon

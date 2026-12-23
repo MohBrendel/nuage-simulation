@@ -128,6 +128,33 @@ void etape(int nx,int ny,int nz,float dx,float dt,float a0,const float**s,const 
   }
 }
 
+// Bilan d'energie du sol : soleil (deja incline sur la pente, W/m2) attenue par les nuages, rayonnement perdu, chaleur et vapeur
+// cedees a l'air, chaleur gardee par la terre. Ts : temperature du sol (K). mouille : 0 roche seche, 1 eau. Remplit chaleur et vapeur.
+void surface(int nx,int ny,int nz,float dx,float dt,const int*sol,const float*u,const float*v,const float*th,const float*dth,
+             const float*q,const float*ql,const float*ex,const float*p,const float*r,float t00,const float*soleil,float diffus,const float*profond,
+             const float*mouille,const float*capacite,float*Ts,float*chaleur,float*vapeur){
+  TAILLES;
+  #pragma omp parallel for
+  for(int j=0;j<ny;j++) for(int i=0;i<nx;i++){
+    long m=(long)j*nx+i; int k=sol[m]; long o=I(k,j,i); float eau=0; for(int a=k;a<nz;a++) eau+=ql[I(a,j,i)]*r[a];
+    float tau=150*eau*dx, passe=1/(1+.11f*tau), couvert=1-expf(-.5f*tau);                    // gouttes de 10 microns
+    float Ta=(th[o]+dth[o]+t00)*ex[k]+G/CP*.5f*dx, qa=q[o]-ql[o], T=Ts[m], a=.5f*(u[o]+u[o+X]), b=.5f*(v[o]+v[o+Y]);
+    float V=sqrtf(a*a+b*b+(T>Ta?2.2f:.6f)), C=T>Ta?.006f:.003f, qs=qsat(T,p[k]);           // l'air stable de la nuit se melange mal
+    float H_=1.2f*CP*C*V*(T-Ta), E=1.2f*C*V*(qs-qa); if(E>0) E*=mouille[m]; else E=fmaxf(E,-.02f*qa*r[k]*dx/dt);   // E < 0 : rosee
+    float net=(soleil[m]+diffus)*.8f*passe-80+65*couvert-4.5f*(T-Ta);
+    Ts[m]=T+dt/capacite[m]*(net-H_-LV*E-6*(T-profond[m])); chaleur[m]=H_+4.5f*(T-Ta); vapeur[m]=E;                 // l'air du bas echange aussi de la chaleur par rayonnement avec le sol
+  }
+}
+
+// Frottement : le sol freine l'air qui le touche, la foret bien plus que l'eau
+void frottement(int nx,int ny,float dx,float dt,const int*sol,const float*mouille,float*u,float*v){
+  TAILLES;
+  #pragma omp parallel for
+  for(int j=0;j<ny;j++) for(int i=0;i<nx;i++){
+    long m=(long)j*nx+i, o=I(sol[m],j,i); float V=sqrtf(u[o]*u[o]+v[o]*v[o])+.3f, f=1/(1+dt*(mouille[m]==1?.0015f:.02f)*V/dx); u[o]*=f; v[o]*=f;
+  }
+}
+
 // Relief : aucun vent ne traverse une face qui touche la roche.
 void masque(int nx,int ny,const int*sol,int ksol,float*u,float*v,float*w){
   TAILLES;

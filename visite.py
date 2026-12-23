@@ -7,13 +7,13 @@
 
 Touches (disposition AZERTY) : Z Q S D avancer, souris regarder, Espace monter, Ctrl gauche descendre,
   Maj aller vite, fleches deplacer le soleil, P lecture/pause, +/- nuage plus ou moins opaque,
-  E declencher un eclair, F photo, Echap quitter.
+  E declencher un eclair, F photo, J revenir a l'heure de la simulation (journee), Echap quitter.
 Besoin de : pip install moderngl glfw numpy scipy pillow
 """
 import ctypes, os, shutil, subprocess, sys, tempfile, threading, time, wave
 from types import SimpleNamespace
 import numpy as np
-from nuage import ICI, charge_c, ptr, recentre
+from nuage import ICI, charge_c, position_soleil, ptr, recentre
 
 # ============================ REGLAGES ============================
 SOLEIL_HAUTEUR = 16      # degres. -8 = nuit, 0 = crepuscule, 16 = lumiere doree, 60 = plein jour
@@ -165,7 +165,7 @@ class Rendu:
         import moderngl
         self.ctx, self.gl = ctx, moderngl
         d = np.load(os.path.join(ICI, "nuage.npz"))
-        if "humidite" not in d: sys.exit("nuage.npz vient d'une ancienne version : relance nuage.py.")
+        if "heure" not in d: sys.exit("nuage.npz vient d'une ancienne version : relance nuage.py.")
         self.ql, self.rho, self.dx = d["eau_liquide_g_kg"], d["densite_air"], float(d["taille_cellule_m"])
         self.qr, self.qg, self.vent, self.taux, self.T = d["pluie_g_kg"], d["glace_g_kg"], d["vent_m_s"], d["eclairs_par_min"], d["temperature_K"]; self.relief, self.humide = d["relief_m"], d["humidite"]; self.face = 40 if d["chaine"] else 0        # devant une chaine, on se place de biais
         masse, maxi = d["resume"].T
@@ -216,6 +216,9 @@ class Rendu:
         z = (self.b.sum((1, 2)) * np.arange(self.nz)).sum() / self.b.sum()
         self.cible = np.array([0, 0, (z + .5) * self.dx])
         self.haut, self.cote = SOLEIL_HAUTEUR, SOLEIL_COTE
+        # Journee simulee : le soleil suit l'heure, sauf si on le deplace aux fleches
+        self.depart, self.lieu, self.suit = float(d["heure"]), (float(d["latitude"]), int(d["jour"])), float(d["heure"]) >= 0
+        if self.suit: self.haut, self.cote = self.soleil_a(self.i)
         self.soleil()
 
     def terrain(self):
@@ -267,7 +270,8 @@ class Rendu:
         x.dist = np.empty(x.b.shape, np.uint16)
         self.lib.ecarts(ci(self.n), ci(self.nz), ci(24), *ptr(x.b, x.R2), cf(2.8), cf(self.dx), demi(x.dist))
         x.glisse, x.poids = self.glissement(i); x.moite = self.cadre(self.humide[i], False).astype("f2")
-        if lumiere: x.champ = self.eclaire(x.b, x.R2)
+        if lumiere and self.suit: x.ciel = self.prepare_ciel(*self.soleil_a(i))
+        if lumiere: x.champ = self.eclaire(x.b, x.R2, x.ciel.s if self.suit else None)
         return x
 
     def pose(self, x):
@@ -276,6 +280,7 @@ class Rendu:
         self.pluie.write(x.R.astype("f2").tobytes()); self.dist.write(x.dist); self.prog["poids_a"] = x.poids
         for t, D in zip(self.glisse, x.glisse): t.write(D.tobytes())
         self.moite.write(x.moite.tobytes())
+        if hasattr(x, "ciel"): self.pose_ciel(x.ciel)
         if hasattr(x, "champ"): self.champ.write(x.champ)
         self.passes = 0
 
@@ -296,26 +301,39 @@ class Rendu:
             s = e.segments[:6000]; self.vbo.write(s.tobytes()); self.nb = len(s)
             self.lueur.write(np.minimum(e.phi, 6e4).astype("f2").tobytes()); self.prog["points"].write(e.points.tobytes())
 
-    def soleil(self):
-        a, e = np.radians(-90 - self.cote), np.radians(self.haut)
-        self.s = np.array([np.cos(e) * np.cos(a), np.cos(e) * np.sin(a), np.sin(e)], np.float32)
-        ciel, sol, moyen = atmosphere(self.haut)
-        sol = sol * np.clip((self.haut + 2) / 4, 0, 1)**2                            # le soleil passe derriere l'horizon
-        nuit = np.array([.010, .014, .026]); ciel = ciel + nuit.astype("f4"); moyen = moyen + nuit        # lune et etoiles
-        self.lut.write(ciel.tobytes())
-        eclaire = np.empty((1024, 1024), np.float32); gros = np.ascontiguousarray(self.h[::2, ::2])
-        self.lib.ombre_relief(ctypes.c_int(1024), ctypes.c_float(self.etendue / 1024), *ptr(gros, self.s, eclaire)); self.soleil_sol.write(eclaire.astype("f2").tobytes())
-        terre = np.array([.07, .075, .035]) * (sol * self.s[2] / np.pi + moyen)
-        for nom, v in (("soleil", self.s), ("c_soleil", sol), ("c_ciel", moyen), ("c_sol", terre)):
-            self.prog[nom] = tuple(float(x) for x in v)
-        # Un nuage blanc en plein soleil doit etre clair sans etre brule, quelle que soit l'heure
-        self.expo = 7.5 * EXPOSITION / max(sol @ [.21, .72, .07] + 3 * moyen @ [.21, .72, .07], 2.2)   # la nuit reste sombre
-        self.lumiere()
+    def heure(self, i): return self.depart + i * self.duree / 3600
 
-    def eclaire(self, b, R2):
+    def soleil_a(self, i):
+        haut, azimut, _ = position_soleil(self.heure(i), *self.lieu); return max(haut, -18.), azimut - 180
+
+    def prepare_ciel(self, haut, cote):
+        """Direction du soleil, couleurs du ciel et ombres des montagnes. Ne touche pas a la carte graphique."""
+        c = SimpleNamespace(haut=haut, cote=cote); a, e = np.radians(-90 - cote), np.radians(haut)
+        c.s = np.array([np.cos(e) * np.cos(a), np.cos(e) * np.sin(a), np.sin(e)], np.float32)
+        ciel, sol, moyen = atmosphere(haut)
+        sol = sol * np.clip((haut + 2) / 4, 0, 1)**2                            # le soleil passe derriere l'horizon
+        nuit = np.array([.010, .014, .026]); ciel = ciel + nuit.astype("f4"); moyen = moyen + nuit        # lune et etoiles
+        eclaire = np.empty((1024, 1024), np.float32); gros = np.ascontiguousarray(self.h[::2, ::2])
+        self.lib.ombre_relief(ctypes.c_int(1024), ctypes.c_float(self.etendue / 1024), *ptr(gros, c.s, eclaire))
+        terre = np.array([.07, .075, .035]) * (sol * max(c.s[2], 0) / np.pi + moyen)
+        c.lut, c.ombres = ciel.tobytes(), eclaire.astype("f2").tobytes()
+        c.couleurs = {nom: tuple(float(x) for x in v) for nom, v in (("soleil", c.s), ("c_soleil", sol), ("c_ciel", moyen), ("c_sol", terre))}
+        c.couleurs["nuit"] = float(np.clip((-haut - 3) / 9, 0, 1))
+        # Un nuage blanc en plein soleil doit etre clair sans etre brule, quelle que soit l'heure
+        c.expo = 7.5 * EXPOSITION / max(sol @ [.21, .72, .07] + 3 * moyen @ [.21, .72, .07], 2.2)   # la nuit reste sombre
+        return c
+
+    def pose_ciel(self, c):
+        self.haut, self.cote, self.s, self.expo = c.haut, c.cote, c.s, c.expo; self.lut.write(c.lut); self.soleil_sol.write(c.ombres)
+        for nom, v in c.couleurs.items(): self.prog[nom] = v
+
+    def soleil(self):
+        self.pose_ciel(self.prepare_ciel(self.haut, self.cote)); self.lumiere()
+
+    def eclaire(self, b, R2, s=None):
         """Ombre et diffusion du soleil et du ciel, rangees en couleurs pour la carte graphique."""
         ci, total = ctypes.c_int, b * np.float32(self.epaissir) + R2; tau = np.empty_like(b); champ = np.empty((*b.shape, 4), np.uint16)
-        self.lib.ombre(ci(self.n), ci(self.nz), ctypes.c_float(self.dx), *ptr(total, self.s, tau))
+        self.lib.ombre(ci(self.n), ci(self.nz), ctypes.c_float(self.dx), *ptr(total, self.s if s is None else s, tau))
         tau_vrai = tau; tau = tau / np.float32(self.epaissir)
         with self.verrou:                                   # phi et part servent de depart au calcul suivant
             self.ecart = self.diffuse(self.phi, self.part, tau_vrai, b=total)
@@ -543,6 +561,7 @@ def visite():
         if k == glfw.KEY_P: joue = not joue
         if k == glfw.KEY_F: veut_photo = True
         if k == glfw.KEY_E: veut_eclair = True
+        if k == glfw.KEY_J and r.depart >= 0: r.suit = True; r.haut, r.cote = r.soleil_a(r.i); r.soleil()
     glfw.set_key_callback(w, touche)
     bas = lambda k: glfw.get_key(w, k) == glfw.PRESS
     while not glfw.window_should_close(w):
@@ -557,7 +576,7 @@ def visite():
             oeil[2] = max(oeil[2], r.altitude(oeil) + 5); r.camera(oeil, lacet, tangage)
         bouge = bool(va.any() or dx or dy)
         s = np.array([bas(glfw.KEY_RIGHT) - bas(glfw.KEY_LEFT), bas(glfw.KEY_UP) - bas(glfw.KEY_DOWN)])
-        if s.any(): r.cote += s[0] * dt * 40; r.haut = float(np.clip(r.haut + s[1] * dt * 15, -12, 89)); r.soleil()
+        if s.any(): r.suit = False; r.cote += s[0] * dt * 40; r.haut = float(np.clip(r.haut + s[1] * dt * 15, -12, 89)); r.soleil()
         op = (bas(glfw.KEY_EQUAL) or bas(glfw.KEY_KP_ADD)) - (bas(glfw.KEY_6) or bas(glfw.KEY_MINUS) or bas(glfw.KEY_KP_SUBTRACT))
         if op: r.epaissir = float(np.clip(r.epaissir * 3.**(op * dt), .01, 4)); r.lumiere()
         # Lecture a 24 instants par seconde au plus : le suivant se calcule en arriere-plan pendant qu'on affiche
@@ -580,7 +599,7 @@ def visite():
         r.affiche(r.ctx.screen, ecran); glfw.swap_buffers(w)
         if t - titre > .5:
             titre = t
-            glfw.set_window_title(w, f"Nuage à {r.i * r.duree / 60:.0f} min, soleil à {r.haut:.0f}°, opacité {100 * r.epaissir:.0f} %, {1 / max(dt, 1e-3):.0f} images/s")
+            glfw.set_window_title(w, f"Nuage à {f'{int(r.heure(r.i)) % 24} h {int(r.heure(r.i) % 1 * 60):02d}' if r.depart >= 0 else f'{r.i * r.duree / 60:.0f} min'}, soleil à {r.haut:.0f}°, opacité {100 * r.epaissir:.0f} %, {1 / max(dt, 1e-3):.0f} images/s")
     glfw.terminate()
 
 

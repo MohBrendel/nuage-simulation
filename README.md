@@ -17,6 +17,7 @@ pip install -r requirements.txt
 python3 nuage.py             # calcule un cumulus -> nuage.npz et nuage.png
 python3 nuage.py orage       # ou un orage, avec enclume de glace, pluie et éclairs
 python3 nuage.py foehn       # ou un vent humide qui franchit une chaîne
+python3 nuage.py journee     # ou 24 heures : soleil qui tourne, brises de pente, nuages d'après-midi, nuit
 python3 visite.py            # se promener dedans
 python3 visite.py --image    # rendu/image.png
 python3 visite.py --video    # rendu/video.mp4
@@ -33,6 +34,7 @@ il naît des écarts de température et d'humidité. `RESOLUTION` doit être un 
 | Flèches | déplacer le soleil |
 | `+` / `-` | nuage plus ou moins opaque |
 | E | déclencher un éclair |
+| J | remettre le soleil à l'heure simulée (journée) |
 | P / F / Échap | lecture / photo / quitter |
 
 Le tonnerre est calculé d'après la forme de l'éclair et ta distance. Il est joué par `pw-play`, `paplay` ou `aplay`,
