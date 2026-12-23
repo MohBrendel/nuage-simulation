@@ -1,6 +1,6 @@
 # nuage-simulation
 
-Simulation de nuages (air humide, condensation, chaleur latente, pluie, orage) et visite en temps réel,
+Simulation de nuages (air humide, condensation, chaleur latente, pluie, glace, orage) et visite en temps réel,
 avec une lumière calculée d'après la densité d'eau du nuage et des éclairs qui l'illuminent de l'intérieur.
 
 ## Installer
@@ -14,7 +14,7 @@ pip install -r requirements.txt
 
 ```bash
 python3 nuage.py             # calcule un cumulus -> nuage.npz et nuage.png
-python3 nuage.py orage       # ou un orage, avec forte pluie et éclairs
+python3 nuage.py orage       # ou un orage, avec enclume de glace, pluie et éclairs
 python3 visite.py            # se promener dedans
 python3 visite.py --image    # rendu/image.png
 python3 visite.py --video    # rendu/video.mp4
@@ -36,14 +36,14 @@ il naît des écarts de température et d'humidité.
 ## Vérifier
 
 ```bash
-python3 nuage.py --test      # base du nuage, conservation de l'eau, air au repos
+python3 nuage.py --test      # base du nuage, eau et énergie conservées, air au repos
 python3 nuage.py --equilibre # à la longue, pluie = évaporation (quelques minutes)
 python3 visite.py --test     # lumière renvoyée par une couche nuageuse
 ```
 
 ## Fichiers
 
-- `nuage.py`, `nuage.c` : simulation de l'air, de l'eau et de la pluie
+- `nuage.py`, `nuage.c` : simulation de l'air, de l'eau, de la pluie et de la glace
 - `lumiere.c` : ombre et diffusion de la lumière (soleil, ciel, éclairs) dans le nuage
 - `visite.py`, `visite.glsl` : rendu sur la carte graphique
 - `vdb.py` : export VDB facultatif pour Unreal, Blender ou Houdini

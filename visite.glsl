@@ -26,11 +26,13 @@ vec3 ciel(vec3 d) {
 
 // Extinction au point p. Le bruit ne fait que deplacer et ronger les bords : la quantite d'eau vient de la simulation.
 vec4 nuage(vec3 p, bool fin) {
-  vec4 a = texture(bruit, p/1100.), b = texture(bruit, p/290.+.37), c = fin ? texture(bruit, p/83.+.71) : vec4(.5);
+  vec3 o = p*67./cellule;                                  // bruit a l'echelle de la grille
+  vec4 a = texture(bruit, o/1100.), b = texture(bruit, o/290.+.37), c = fin ? texture(bruit, o/83.+.71) : vec4(.5);
   p += cellule*detail*((a.rgb-.5)*2.8 + (b.rgb-.5)*.95 + (c.rgb-.5)*.22);
   vec4 q = texture(champ, uv(p));
-  float ronge = detail*(.55*b.a + .45*c.a);
-  q.r *= smoothstep(ronge*.045, ronge*.045 + .02, q.r) * epaissir;
+  float glace = smoothstep(6000., 8500., p.z);              // les cristaux donnent un voile lisse, pas des bourgeons
+  float ronge = detail*(.55*b.a + .45*c.a)*(1. - .85*glace);
+  q.r *= smoothstep(ronge*.045, ronge*.045 + mix(.02, .004, glace), q.r) * epaissir;
   return q;
 }
 
@@ -94,8 +96,9 @@ void main() {
     float R = texture(pluie, uv(p)).r*(.35 + filets);
     if (R > 1e-6) {                                       // rideau de pluie : gris, traverse par la lumiere
       float dr = q.r > 1e-4 ? min(ds, .6/q.r) : max(ds, 45.), op = 1. - exp(-R*dr);
-      vec3 J = c_soleil*exp(-texture(champ, uv(p)).g*(1.-g)*epaissir)*hg(cosinus, .6)*.6
-             + .4*(c_ciel + c_sol) + flash(p, vec3(0))/(4.*PI);
+      vec4 l = texture(champ, uv(p));
+      vec3 J = c_soleil*(exp(-l.g*(1.-g)*2.)*hg(cosinus, .5)*.5 + l.b/(4.*PI)) + mix(c_sol, c_ciel, l.a)*.8
+             + flash(p, vec3(0))/(4.*PI) + c_eclair*texture(lueur, uv(p)).r/(4.*PI);
       L += T*op*J; T *= 1. - op;
       if (q.r <= 1e-4) { t += dr; continue; }
     }

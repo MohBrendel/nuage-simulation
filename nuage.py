@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Simulation d'un nuage : air humide, condensation, chaleur latente, pluie, evaporation, orage.
+"""Simulation d'un nuage : air humide, condensation, chaleur latente, pluie, glace, orage.
 
   python3 nuage.py          un cumulus -> nuage.png et nuage.npz
-  python3 nuage.py orage    un orage : grand nuage, forte pluie, eclairs
+  python3 nuage.py orage    un orage : grand nuage, glace, forte pluie, eclairs
   python3 nuage.py --test   verifie la physique
   python3 nuage.py --equilibre   verifie que pluie et evaporation s'equilibrent (plus long)
 
@@ -24,6 +24,7 @@ REGLAGES = dict(
     VENT              = 0,     # m/s   vent venu d'ailleurs, facultatif. A 0, tout le vent nait de la convection
     PLUIE             = 1,     # force de la pluie. 0 = aucune, 1 = normale, 3 = le nuage se vide vite
     SEUIL_PLUIE       = .7,    # g/kg  eau du nuage a partir de laquelle il pleut. Petit = pluie precoce
+    INVERSION         = 0,     # degC  couche chaude vers 1500 m qui retient l'air du sol : seules les plus fortes bulles percent
     TROPOPAUSE        = 9500,  # m     couvercle d'air tres stable : etale les orages en enclume
     DUREE             = 60,    # minutes simulees
     INTERVALLE        = 10,    # s     entre deux images gardees : une par image de video
@@ -33,12 +34,13 @@ REGLAGES = dict(
     GRAINE            = 1,     # change la forme du nuage, pas la meteo
 )
 ORAGE = dict(                  # remplace les valeurs ci-dessus avec : python3 nuage.py orage
-    HUMIDITE_SOL=65, HUMIDITE_ALTITUDE=40, TEMPERATURE_SOL=28, STABILITE=3.5, RAYON_CHAUD=2000,
-    SEUIL_PLUIE=1, DUREE=75, LARGEUR=12800, HAUTEUR=12000,
+    HUMIDITE_SOL=65, HUMIDITE_ALTITUDE=60, TEMPERATURE_SOL=28, STABILITE=3.5, RAYON_CHAUD=3000,
+    INVERSION=1.5, SEUIL_PLUIE=1, DUREE=80, RESOLUTION=128, LARGEUR=16000, HAUTEUR=12500,
 )
 # ==================================================================
 
 G, CP, RD, LV, P0, H = 9.81, 1005., 287., 2.5e6, 1e5, 2
+CHARGE_PAR_ECLAIR = 3.5e4      # regle pour qu'un orage isole fasse une dizaine d'eclairs par minute
 ICI = os.path.dirname(os.path.abspath(__file__))
 FP = ctypes.POINTER(ctypes.c_float)
 
@@ -74,6 +76,7 @@ def simule(bavard=True, **modifs):
     # Atmosphere de depart : couche melangee de 1 km, puis air stable et plus sec
     t00 = c.TEMPERATURE_SOL + 273.15
     th0 = t00 + c.STABILITE * 1e-3 * np.maximum(z - 1000, 0) + .015 * np.maximum(z - c.TROPOPAUSE, 0)
+    th0 += c.INVERSION * np.clip((z - 1000) / 500, 0, 1)
     ex = 1 - np.cumsum(G * d / (CP * th0)) + .5 * G * d / (CP * th0)
     p, T = P0 * ex**(CP / RD), th0 * ex
     q_sol = c.HUMIDITE_SOL / 100 * qsat(t00, P0)
@@ -84,7 +87,7 @@ def simule(bavard=True, **modifs):
     rhof = np.concatenate([[rho[0]], .5 * (rho[1:] + rho[:-1]), [rho[-1]]])
     exf, pf, rf, rff, tv0 = map(f32, (ex, p, rho, rhof, th0 * (1 + .61 * q0)))
 
-    u, v, w, th, q, qr, ql = (np.zeros((nz + 2*H, n + 2*H, n + 2*H), np.float32) for _ in range(7))
+    u, v, w, th, q, qr, qg, ql, dth = (np.zeros((nz + 2*H, n + 2*H, n + 2*H), np.float32) for _ in range(9))
     alea = np.random.default_rng(c.GRAINE)
     u[dedans] = (c.VENT * z / c.HAUTEUR)[:, None, None]
     th[dedans] = (th0 - t00)[:, None, None]
@@ -100,7 +103,7 @@ def simule(bavard=True, **modifs):
 
     dims = [ctypes.c_int(m) for m in (n, n, nz)]
     cf = ctypes.c_float
-    etat = (u, v, w, th, q, qr)
+    etat = (u, v, w, th, q, qr, qg)
     lib.pluie.restype = ctypes.c_double
     lib.vitesse.restype = cf
 
@@ -138,14 +141,15 @@ def simule(bavard=True, **modifs):
 
     der = [np.zeros_like(u) for _ in etat]
     avant = [np.zeros_like(u) for _ in etat]
-    condense = lambda: lib.condense(*dims, *ptr(th, q, ql, pf, exf), cf(t00))
+    condense = lambda: lib.condense(*dims, *ptr(th, q, ql, dth, pf, exf), cf(t00))
     eponge = np.clip(((np.arange(nz + 2*H) - H) * d / c.HAUTEUR - .8) / .2, 0, 1)[:, None, None].astype(np.float32) / 60
     haut_ep = slice(int(np.argmax(eponge > 0)), None)
 
     projette()
-    eau = lambda: float((rho[:, None, None] * (q[dedans] + qr[dedans])).sum(dtype=np.float64) * d**3)
+    eau = lambda: float((rho[:, None, None] * (q[dedans] + qr[dedans] + qg[dedans])).sum(dtype=np.float64) * d**3)
     eau0, apport, tombe = eau(), 0., 0.
-    froid_glace = int(np.argmax(T < 268)) if (T < 268).any() else None            # niveau ou les gouttes gelent
+    charge, charge_avant = ctypes.c_double(0), 0.
+    glaces = []
     pluies, eclairs, cumul, vents = [], [], [], []
     t, pas, debut, images, temps, wmax, annonce = 0., 0, time.time(), [], [], 0., 0
     fin = c.DUREE * 60
@@ -153,26 +157,23 @@ def simule(bavard=True, **modifs):
         if t >= len(images) * c.INTERVALLE - 1e-6:
             condense()
             images.append((ql[dedans] * 1000).astype(np.float16)); temps.append(t / 60)
-            R = qr[dedans].reshape(nz // 2, 2, n // 2, 2, n // 2, 2).mean((1, 3, 5)) * 1000      # moitie de resolution
+            demi = lambda a: (a[dedans].reshape(nz // 2, 2, n // 2, 2, n // 2, 2).mean((1, 3, 5)) * 1000).astype(np.float16)
             y = int(ql[dedans].sum((0, 2)).argmax()); vents.append((y, u[dedans][:, y].copy(), w[dedans][:, y].copy()))
-            pluies.append(R.astype(np.float16)); cumul.append((apport / c.LARGEUR**2, tombe / c.LARGEUR**2))
-            # Frequence des eclairs d'apres la vitesse des ascendances (Price et Rind, 1992), la ou pluie et gel coexistent
-            f = 0.
-            if froid_glace is not None:
-                m = qr[dedans][froid_glace:] > 1e-4
-                if m.any(): f = min(5e-6 * float(w[dedans][froid_glace:][m].max().clip(0))**4.54, 40)
+            pluies.append(demi(qr)); glaces.append(demi(qg)); cumul.append((apport / c.LARGEUR**2, tombe / c.LARGEUR**2))
+            # Les chocs entre gresil et cristaux separent les charges : un eclair a chaque fois qu'il s'en accumule assez
+            f = (charge.value - charge_avant) / CHARGE_PAR_ECLAIR * 60 / max(c.INTERVALLE, 1); charge_avant = charge.value
             eclairs.append(f)
             if bavard and t >= annonce - 1e-6:
                 annonce += 300
                 print(f"{t/60:4.0f} min | montee max {w.max():5.1f} m/s | eau liquide max "
-                      f"{ql.max()*1000:4.2f} g/kg | pluie {tombe/c.LARGEUR**2:5.2f} mm | {f:4.1f} eclairs/min | {time.time()-debut:4.0f} s", flush=True)
+                      f"{ql.max()*1000:4.2f} g/kg | glace {qg.max()*1000:4.1f} g/kg | pluie {tombe/c.LARGEUR**2:5.2f} mm | {f:4.1f} eclairs/min | {time.time()-debut:4.0f} s", flush=True)
         if t >= fin - 1e-6: break
         vit = lib.vitesse(*dims, *ptr(u, v, w))
         dt = min(1. * d / max(vit, 1e-6), 20., len(images) * c.INTERVALLE - t, fin - t)
         for a, b in zip(avant, etat): a[:] = b
         for a0, a1 in ((0, 1), (.75, .25), (1/3, 2/3)):   # Runge-Kutta d'ordre 3
-            condense(); lib.bords(*dims, *ptr(ql), 0)
-            lib.tend(*dims, cf(d), *ptr(*etat, ql, exf, rf, rff, tv0), cf(t00), *ptr(*der))
+            condense(); lib.bords(*dims, *ptr(ql), 0); lib.bords(*dims, *ptr(dth), 0)
+            lib.tend(*dims, cf(d), *ptr(*etat, ql, dth, rf, rff, tv0), cf(t00), *ptr(*der))
             der[3][H, H:-H, H:-H] += dth_sol
             der[4][H, H:-H, H:-H] += dq_sol
             for a, b, e in zip(etat, avant, der):
@@ -180,16 +181,16 @@ def simule(bavard=True, **modifs):
             if a0 == 1/3: w[haut_ep] *= 1 - np.float32(dt) * eponge[haut_ep]   # amortit les ondes sous le plafond
             projette()
         condense()
-        tombe += lib.pluie(*dims, cf(d), cf(dt), *ptr(th, q, ql, qr, exf, pf, rf), cf(t00), cf(c.PLUIE), cf(c.SEUIL_PLUIE * 1e-3)) * d**2
+        tombe += lib.pluie(*dims, cf(d), cf(dt), *ptr(th, q, ql, dth, qr, qg, exf, pf, rf), cf(t00), cf(c.PLUIE), cf(c.SEUIL_PLUIE * 1e-3), ctypes.byref(charge)) * d**2
         th -= dt * froid
-        for a in (th, q, qr): lib.bords(*dims, *ptr(a), 0)
+        for a in (th, q, qr, qg): lib.bords(*dims, *ptr(a), 0)
         apport += dt * float(dq_sol.sum(dtype=np.float64)) * rho[0] * d**3
         wmax = max(wmax, float(w.max()))
         if not np.isfinite(vit): sys.exit("Calcul instable : essaie des reglages moins extremes.")
         t += dt; pas += 1
     return SimpleNamespace(ql=np.array(images), temps=np.array(temps), z=z, d=d, rho=rho, c=c, wmax=wmax,
                            w=w[dedans].copy(), pas=pas, secondes=time.time() - debut,
-                           T=T, vents=vents, pluie=np.array(pluies), eclairs=np.array(eclairs), cumul=np.array(cumul),
+                           T=T, vents=vents, pluie=np.array(pluies), glace=np.array(glaces), eclairs=np.array(eclairs), cumul=np.array(cumul),
                            erreur_eau=abs(eau() - eau0 - apport + tombe) / max(apport, 1e-3 * eau0),
                            div=float(abs(divergence()).max() * d / max(wmax, 1e-6)))
 
@@ -248,13 +249,15 @@ def dessin(s, fichier):
                          vmax=float(s.ql.max()))
         P = np.repeat(np.repeat(s.pluie[i][:, y // 2].astype(np.float32), 2, 0), 2, 1)
         if P.max() > .1: a[1].contour(np.linspace(0, km[1], P.shape[1]), np.linspace(0, km[3], P.shape[0]), P, [.1, 1], colors="tab:purple", linewidths=.8)
+        N = np.repeat(np.repeat(s.glace[i][:, y // 2].astype(np.float32), 2, 0), 2, 1)
+        if N.max() > .1: a[1].contour(np.linspace(0, km[1], N.shape[1]), np.linspace(0, km[3], N.shape[0]), N, [.1, 1], colors="tab:cyan", linewidths=.8)
         x = (np.arange(U.shape[1]) + .5) * s.d / 1000
         a[1].quiver(x[e//2::e], s.z[e//2::e] / 1000, U[e//2::e, e//2::e], W[e//2::e, e//2::e], color=".35", scale=180, width=.003)
         a[1].axhline(base_theorique(s.c) / 1000, color="tab:red", ls="--", lw=1, label="base théorique")
         a[1].set_xlabel("km")
-    ax[0, 0].set_ylabel("Aperçu, altitude (km)"); ax[1, 0].set_ylabel("Coupe : vent (flèches) et pluie (violet)")
+    ax[0, 0].set_ylabel("Aperçu, altitude (km)"); ax[1, 0].set_ylabel("Coupe : vent (flèches), pluie (violet), glace (cyan)")
     ax[1, 0].legend(loc="upper left")
-    fig.colorbar(im, ax=ax[1], label="eau liquide (g/kg)", shrink=.8)
+    fig.colorbar(im, ax=ax[1], label="nuage : gouttelettes et cristaux (g/kg)", shrink=.8)
     fig.savefig(fichier, dpi=110)
 
 
@@ -268,6 +271,7 @@ def tests():
     calme = simule(False, RESOLUTION=32, DUREE=20, CHALEUR_SOL=0, EVAPORATION_SOL=0, VENT=0)
     print(f"Air stable sans chauffage : vent max {calme.wmax:.1e} m/s"); assert calme.wmax < .01
     assert calme.ql.max() == 0
+    energie()
     bases = []
     for hum in (50, 60, 70):
         s = simule(False, RESOLUTION=64, HUMIDITE_SOL=hum); b, th = base_simulee(s), base_theorique(s.c)
@@ -278,6 +282,26 @@ def tests():
         bases.append(b)
     assert bases[0] > bases[1] > bases[2]
     print("Tout est bon.")
+
+
+def energie():
+    """Les echanges entre vapeur, nuage, pluie et glace ne doivent ni creer ni detruire d'energie ou d'eau."""
+    lib, n, a = charge_c(), 16, np.random.default_rng(0)
+    champ = lambda bas, haut: a.uniform(bas, haut, (n + 2*H,) * 3).astype(np.float32)
+    lib.pluie.restype = ctypes.c_double
+    z = np.arange(n) * 700. + 300; ex = (1 - G * z / (CP * 315)).astype(np.float32); p = (P0 * ex**(CP / RD)).astype(np.float32)
+    rho = (p / (RD * ex * 315)).astype(np.float32); th, q = champ(0, 30), champ(.0005, .02)
+    q *= np.pad(ex, H, mode="edge")[:, None, None]**9; qr, qg, ql, dth = champ(0, .003), champ(0, .003), champ(0, 0), champ(0, 0)
+    E = np.pad(ex, H, mode="edge")[:, None, None].astype(float)
+    bilan = lambda: (CP * E * th + LV * q.astype(float) - 3.34e5 * qg, q.astype(float) + qr + qg)
+    dims, cf, Q = [ctypes.c_int(n)] * 3, ctypes.c_float, ctypes.c_double(0)
+    u = (slice(H, -H),) * 3; e0, m0 = (b[u] for b in bilan())
+    for _ in range(50):
+        lib.condense(*dims, *ptr(th, q, ql, dth, p, ex), cf(290))
+        lib.pluie(*dims, cf(1e12), cf(5), *ptr(th, q, ql, dth, qr, qg, ex, p, rho), cf(290), cf(1), cf(7e-4), ctypes.byref(Q))   # cellules immenses : rien ne tombe
+    e1, m1 = (b[u] for b in bilan())
+    print(f"Changements d'etat : energie a {abs(e1-e0).max()/CP:.1e} degre pres, eau a {abs(m1-m0).max()*1000:.1e} g/kg pres")
+    assert abs(e1 - e0).max() / CP < .02 and abs(m1 - m0).max() < 1e-6
 
 
 def equilibre():
@@ -299,5 +323,5 @@ if __name__ == "__main__":
     print(f"Eau evaporee par le sol : {s.cumul[-1,0]:.2f} mm, pluie tombee : {s.cumul[-1,1]:.2f} mm en moyenne sur le domaine")
     np.savez_compressed(os.path.join(ICI, "nuage.npz"), eau_liquide_g_kg=s.ql, minutes=s.temps, taille_cellule_m=s.d,
                         densite_air=s.rho,
-                        pluie_g_kg=s.pluie, eclairs_par_min=s.eclairs, temperature_K=s.T, cumul_mm=s.cumul)
+                        pluie_g_kg=s.pluie, glace_g_kg=s.glace, eclairs_par_min=s.eclairs, temperature_K=s.T, cumul_mm=s.cumul)
     dessin(s, os.path.join(ICI, "nuage.png"))

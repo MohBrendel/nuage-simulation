@@ -34,11 +34,13 @@ PASSES         = 8       # lissage des images et videos. 4 = brouillon, 16 = fin
 G_GOUTTES = .85          # les gouttes devient peu la lumiere : asymetrie de Mie dans le visible
 
 
-def extinction(ql_g_kg, rho):
-    """Opacite reelle (1/m) : la meme eau en gouttes plus nombreuses et plus petites arrete plus de lumiere."""
-    eau = ql_g_kg * 1e-3 * rho[:, None, None]                                   # kg d'eau par m3 d'air
+def extinction(ql_g_kg, rho, T):
+    """Opacite reelle (1/m) : la meme eau en gouttes plus nombreuses et plus petites arrete plus de lumiere.
+    En altitude, le nuage est fait de cristaux plus gros (35 microns) : l'enclume est plus translucide."""
+    liquide = np.clip((T - 238.15) / 30, 0, 1)[:, None, None]                    # meme partage que dans nuage.c
+    total = ql_g_kg * 1e-3 * rho[:, None, None]; eau = total * liquide           # kg d'eau par m3 d'air
     rayon = 1.1 * np.cbrt(3 * eau / (4 * np.pi * 1000 * GOUTTES * 1e6))         # rayon efficace, m
-    return np.where(ql_g_kg > .01, 1.5 * eau / (1000 * np.maximum(rayon, 2e-6)), 0).astype(np.float32)
+    return np.where(ql_g_kg > .01, 1.5 * eau / (1000 * np.maximum(rayon, 2e-6)) + 1.5 * (total - eau) / (917 * 35e-6), 0).astype(np.float32)
 
 
 def atmosphere(h):
@@ -95,8 +97,8 @@ class Eclair:
 
     def __init__(self, r, alea):
         self.a, self.r, self.seg = alea, r, []
-        # Depart la ou la charge negative s'accumule : pluie et nuage melanges, entre -5 et -25 degres
-        poids = np.where((r.T[:, None, None] < 268) & (r.T[:, None, None] > 248), r.b * (r.R2 + 1e-7), 0)
+        # Depart la ou les charges se separent : gresil et cristaux melanges, entre -5 et -25 degres
+        poids = np.where((r.T[:, None, None] < 268) & (r.T[:, None, None] > 248), r.b * (r.G2 + 1e-9), 0)
         if not poids.any(): poids = r.b.copy()
         if not poids.any(): return
         c = np.searchsorted(np.cumsum(poids, dtype=np.float64), alea.random() * poids.sum(dtype=np.float64))
@@ -151,9 +153,9 @@ class Rendu:
         import moderngl
         self.ctx, self.gl = ctx, moderngl
         d = np.load(os.path.join(ICI, "nuage.npz"))
-        if "pluie_g_kg" not in d: sys.exit("nuage.npz vient d'une ancienne version : relance nuage.py.")
+        if "glace_g_kg" not in d: sys.exit("nuage.npz vient d'une ancienne version : relance nuage.py.")
         self.ql, self.rho, self.dx = d["eau_liquide_g_kg"], d["densite_air"], float(d["taille_cellule_m"])
-        self.qr, self.taux, self.T = d["pluie_g_kg"], d["eclairs_par_min"], d["temperature_K"]
+        self.qr, self.qg, self.taux, self.T = d["pluie_g_kg"], d["glace_g_kg"], d["eclairs_par_min"], d["temperature_K"]
         if not self.ql.max(): sys.exit("Aucun nuage dans nuage.npz : augmente l'humidite ou la chaleur du sol.")
         self.meilleur, self.cadre = recentre(self.ql)
         self.debut = int(np.argmax([q.max() > .05 for q in self.ql]))
@@ -200,12 +202,15 @@ class Rendu:
         """Charge l'instant i de la simulation."""
         from scipy.ndimage import distance_transform_edt
         self.i = i
-        self.b = np.ascontiguousarray(extinction(self.cadre(self.ql[i]), self.rho))
+        self.b = np.ascontiguousarray(extinction(self.cadre(self.ql[i]), self.rho, self.T))
         # Pluie : peu de grosses gouttes (1 mm), donc bien moins opaque que le nuage a masse d'eau egale
-        qr = self.cadre(self.qr[i]) * 1e-3 * self.rho.reshape(-1, 2).mean(1)[:, None, None]
-        self.R = np.where(qr > 2e-5, 1.5 * qr / (1000 * 7e-4), 0).astype(np.float32); self.pluie.write(self.R.astype("f2").tobytes())
+        # La neige et le gresil, plus legers a taille egale, sont environ deux a trois fois plus opaques
+        rho = self.rho.reshape(-1, 2).mean(1)[:, None, None] * 1e-3
+        qr, qg = self.cadre(self.qr[i]) * rho, self.cadre(self.qg[i]) * rho
+        self.R = np.where(qr + qg > 2e-5, 1.5 * qr / (1000 * 7e-4) + 1.5 * qg / (400 * 7e-4), 0).astype(np.float32)
+        self.G2 = qg.repeat(2, 0).repeat(2, 1).repeat(2, 2); self.pluie.write(self.R.astype("f2").tobytes())
         self.R2 = self.R.repeat(2, 0).repeat(2, 1).repeat(2, 2)
-        nuages = self.b > 0; plein = nuages | (self.R2 > 0)
+        nuages = plein = (self.b > 0) | (self.R2 > 0)
         self.k = np.flatnonzero(nuages.any((1, 2)))[[0, -1]] if nuages.any() else np.array([0, 0])
         ecart = distance_transform_edt(~plein) if plein.any() else np.full(plein.shape, 9.)
         self.dist.write((np.maximum(ecart - 2.8, 0) * self.dx).astype("f2").tobytes())
@@ -214,7 +219,7 @@ class Rendu:
     def diffuse(self, phi, part, tau, eclair=None, pts=None):
         """Diffusion de la lumiere du soleil et du ciel, ou de celle d'un eclair. Renvoie l'ecart du bilan."""
         ci, cf, nul = ctypes.c_int, ctypes.c_float, ctypes.POINTER(ctypes.c_float)()
-        b = self.b * self.epaissir
+        b = self.b * self.epaissir + self.R2
         return 1e-6 * self.lib.diffusion(ci(self.n), ci(self.nz), cf(self.dx), cf(G_GOUTTES), *ptr(b), *(ptr(tau) if tau is not None else [nul]),
                                          *(ptr(eclair, pts) if eclair is not None else [nul, nul]), ci(8 if eclair is not None else 0),
                                          ci(160 if eclair is None else 250), *ptr(phi, part))
@@ -242,7 +247,7 @@ class Rendu:
 
     def lumiere(self):
         ci, cf = ctypes.c_int, ctypes.c_float
-        b = self.b * self.epaissir; tau = np.empty_like(b)
+        b = self.b * self.epaissir + self.R2; tau = np.empty_like(b)
         self.lib.ombre(ci(self.n), ci(self.nz), cf(self.dx), *ptr(b, self.s), ci(int(self.k[0])), ci(int(self.k[1])), *ptr(tau))
         self.ecart = self.diffuse(self.phi, self.part, tau)
         self.champ.write(np.stack([self.b, tau / self.epaissir, self.phi, self.part], -1).astype("f2").tobytes())

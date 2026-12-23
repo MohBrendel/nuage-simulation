@@ -7,7 +7,7 @@
 #define TAILLES long sx=nx+2*H, sy=ny+2*H, X=1, Y=sx, Z=sx*sy; (void)X; (void)Y; (void)Z
 #define KJ(k0,k1) _Pragma("omp parallel for") for(int k=k0;k<k1;k++) for(int j=0;j<ny;j++)
 #define SIMD _Pragma("omp simd")
-static const float G=9.81f, CP=1005.f, LV=2.5e6f;
+static const float G=9.81f, CP=1005.f, LV=2.5e6f, LF=3.34e5f;   // chaleurs de condensation et de gel
 
 // Flux a travers la face entre b et c, decentre amont, limiteur de Koren (ordre 3, sans oscillation)
 static inline float lim(float d,float e){
@@ -18,27 +18,37 @@ static inline float flux(float vel,const float*c,long s){
   float l=c[-s]+lim(c[-s]-c[-2*s],c[0]-c[-s]), r=c[0]-lim(c[s]-c[0],c[0]-c[-s]);
   return vel*(vel>0?l:r);
 }
+// Part liquide du nuage : tout liquide au-dessus de -5 degres, tout en cristaux sous -35, melange entre les deux
+static inline float liquide(float T){ return fminf(fmaxf((T-238.15f)/30,0),1); }
 static inline float qsat(float T,float p){
   float e=610.94f*expf(17.625f*(T-273.15f)/(T-30.11f));
   return .622f*e/(p-.378f*e);
 }
+// Au-dessus de la glace, l'air est sature plus tot : les cristaux survivent la ou des gouttes s'evaporeraient
+static inline float qsat_glace(float T,float p){
+  float e=611.21f*expf(22.587f*(T-273.15f)/(T+.7f));
+  return .622f*e/(p-.378f*e);
+}
 
-// Condensation : trouve l'eau liquide ql pour que l'air soit juste sature
-void condense(int nx,int ny,int nz,const float*th,const float*q,float*ql,const float*p,const float*ex,float t00){
+// Condensation : trouve l'eau condensee ql (gouttelettes + cristaux) pour que l'air soit juste sature,
+// et dth, le rechauffement qui l'accompagne.
+void condense(int nx,int ny,int nz,const float*th,const float*q,float*ql,float*dth,const float*p,const float*ex,float t00){
   TAILLES;
   KJ(0,nz){
-    long o=I(k,j,0); const float*t=th+o,*a=q+o; float*l=ql+o, P=p[k], E=ex[k], exces=0;
+    long o=I(k,j,0); const float*t=th+o,*a=q+o; float*l=ql+o,*D=dth+o, P=p[k], E=ex[k], exces=0;
     _Pragma("omp simd reduction(max:exces)")
-    for(int i=0;i<nx;i++){ float e=a[i]-qsat((t[i]+t00)*E,P); l[i]=e; exces=fmaxf(exces,e); }
+    for(int i=0;i<nx;i++){ float T=(t[i]+t00)*E, f=liquide(T), e=a[i]-(f*qsat(T,P)+(1-f)*qsat_glace(T,P));
+      l[i]=e; D[i]=0; exces=fmaxf(exces,e); }
     if(exces<=0){ memset(l,0,nx*sizeof(float)); continue; }   // rangee sans nuage : fini
     for(int i=0;i<nx;i++){
       if(l[i]<=0){ l[i]=0; continue; }
-      float T0=(t[i]+t00)*E, x=0;
-      for(int n=0;n<4;n++){
-        float T=T0+LV/CP*x, qs=qsat(T,P), dq=qs*17.625f*243.04f/((T-30.11f)*(T-30.11f));
-        x+=(a[i]-qs-x)/(1+LV/CP*dq);
+      float T0=(t[i]+t00)*E, x=0, L=LV;
+      for(int n=0;n<6;n++){
+        float T=T0+L/CP*x, f=liquide(T), w=qsat(T,P), g=qsat_glace(T,P);
+        float qs=f*w+(1-f)*g, dq=f*w*4283.7f/((T-30.11f)*(T-30.11f))+(1-f)*g*6185.3f/((T+.7f)*(T+.7f));
+        L=LV+(1-f)*LF; x+=(a[i]-qs-x)/(1+L/CP*dq); x=fmaxf(x,0);
       }
-      l[i]=fmaxf(x,0);
+      l[i]=x; D[i]=L/(CP*E)*x;
     }
   }
 }
@@ -66,18 +76,19 @@ void condense(int nx,int ny,int nz,const float*th,const float*q,float*ql,const f
   }
 
 void tend(int nx,int ny,int nz,float dx,const float*restrict u,const float*restrict v,const float*restrict w,
-          const float*restrict th,const float*restrict q,const float*restrict qr,const float*restrict ql,const float*ex,const float*r,
+          const float*restrict th,const float*restrict q,const float*restrict qr,const float*restrict qg,const float*restrict ql,const float*restrict dth,const float*r,
           const float*rf,const float*tv0,float t00,
-          float*restrict du,float*restrict dv,float*restrict dw,float*restrict dt,float*restrict dq,float*restrict dqr){
+          float*restrict du,float*restrict dv,float*restrict dw,float*restrict dt,float*restrict dq,float*restrict dqr,float*restrict dqg){
   TAILLES; float h=1/dx;
   TRANSPORT(th,dt,0,u[o],v[o],rf[k]*w[o],r[k])
   TRANSPORT(q ,dq,0,u[o],v[o],rf[k]*w[o],r[k])
   TRANSPORT(qr,dqr,0,u[o],v[o],rf[k]*w[o],r[k])
+  TRANSPORT(qg,dqg,0,u[o],v[o],rf[k]*w[o],r[k])
   TRANSPORT(u ,du,0,.5f*(u[o]+u[o-X]),.5f*(v[o]+v[o-X]),.5f*rf[k]*(w[o]+w[o-X]),r[k])
   TRANSPORT(v ,dv,0,.5f*(u[o]+u[o-Y]),.5f*(v[o]+v[o-Y]),.5f*rf[k]*(w[o]+w[o-Y]),r[k])
   TRANSPORT(w ,dw,1,.5f*(r[k]*u[o]+r[k-1]*u[o-Z])/rf[k],.5f*(r[k]*v[o]+r[k-1]*v[o-Z])/rf[k],
             .5f*(rf[k-1]*w[o-Z]+rf[k]*w[o]),rf[k])
-  #define BUOY(o,k) (G*(((th[o]+t00)+LV/(CP*ex[k])*ql[o])*(1+.61f*(q[o]-ql[o])-ql[o]-qr[o])/tv0[k]-1))
+  #define BUOY(o,k) (G*((th[o]+t00+dth[o])*(1+.61f*(q[o]-ql[o])-ql[o]-qr[o]-qg[o])/tv0[k]-1))
   KJ(1,nz) SIMD for(int i=0;i<nx;i++){ long o=I(k,j,i); dw[o]+=.5f*(BUOY(o,k)+BUOY(o-Z,k-1)); }
 }
 
@@ -138,33 +149,54 @@ float vitesse(int nx,int ny,int nz,const float*u,const float*v,const float*w){
   return m;
 }
 
-// Pluie (schema de Kessler) : les gouttelettes s'agglomerent, sont balayees par les gouttes qui tombent,
-// et celles-ci s'evaporent en partie dans l'air sec. Renvoie l'eau arrivee au sol, en kg par m2 cumules sur les colonnes.
-// q : vapeur + nuage, qr : pluie. Changer nuage en pluie ne change pas la temperature, evaporer la pluie refroidit.
-double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*restrict q,const float*restrict ql,
-             float*restrict qr,const float*ex,const float*p,const float*r,float t00,float force,float seuil){
-  TAILLES; double sol=0;
-  KJ(0,nz) for(int i=0;i<nx;i++){
-    long o=I(k,j,i); float R=fmaxf(qr[o],0), P=0, l=ql[o];
-    if(l>0){
-      P=force*(1e-3f*fmaxf(l-seuil,0)+2.2f*l*powf(R,.875f))*dt; P=fminf(P,l);
-    } else if(R>1e-8f){
-      float qs=qsat((th[o]+t00)*ex[k],p[k]), m=1e-3f*r[k]*R, sec=fmaxf(1-q[o]/qs,0);   // m en g/cm3
-      float e=sec*(1.6f+124.9f*powf(m,.2046f))*powf(m,.525f)/((5.4e5f+2.55e8f/(p[k]*qs))*1e-3f*r[k])*dt;
-      P=-fminf(fminf(e,R),.3f*sec*qs);
-    }
-    qr[o]=R+P; q[o]-=P; th[o]+=LV/(CP*ex[k])*P;
-  }
-  int sous=(int)(12*dt/dx)+1; float h=dt/(sous*dx);              // chute, gouttes les plus rapides : ~10 m/s
+// Chute d'un type de precipitation pendant dt. Renvoie ce qui touche le sol. c, e : vitesse = c*(masse par m3)^e
+static double chute(int nx,int ny,int nz,float dx,float dt,float*restrict a,const float*r,float c,float e){
+  TAILLES; double sol=0; int sous=(int)(12*dt/dx)+1; float h=dt/(sous*dx);
   #pragma omp parallel for reduction(+:sol)
   for(int j=0;j<ny;j++) for(int s=0;s<sous;s++){
     float bas[nx]; memset(bas,0,sizeof bas);
     for(int k=0;k<nz;k++) for(int i=0;i<nx;i++){
       long o=I(k,j,i); float haut=0;
-      if(k==0){ float m=r[0]*qr[o]; bas[i]=m>0?m*fminf(36.34f*powf(1e-3f*m,.1364f),12):0; sol+=bas[i]*dt/sous; }
-      if(k<nz-1){ float m=r[k+1]*qr[o+Z]; if(m>1e-9f) haut=m*fminf(36.34f*powf(1e-3f*m,.1364f)*sqrtf(r[0]/r[k+1]),12); }
-      qr[o]+=h*(haut-bas[i])/r[k]; bas[i]=haut;
+      if(k==0){ float m=r[0]*a[o]; bas[i]=m>0?m*fminf(c*powf(m,e),12):0; sol+=bas[i]*dt/sous; }
+      if(k<nz-1){ float m=r[k+1]*a[o+Z]; if(m>1e-9f) haut=m*fminf(c*powf(m,e)*sqrtf(r[0]/r[k+1]),12); }
+      a[o]+=h*(haut-bas[i])/r[k]; bas[i]=haut;
     }
   }
   return sol;
+}
+
+// Pluie et glace qui tombe (neige, gresil). q : vapeur + nuage, qr : pluie, qg : glace qui tombe.
+// Chaque echange garde l'energie CP*T + LV*vapeur - LF*glace : d'ou la regle unique appliquee a th a la fin.
+// charge : electricite separee par les chocs gresil-cristaux en presence d'eau surfondue (unites arbitraires, par m2).
+double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*restrict q,const float*restrict ql,const float*restrict dth,
+             float*restrict qr,float*restrict qg,const float*ex,const float*p,const float*r,float t00,float force,float seuil,double*charge){
+  TAILLES; double Q=0;
+  #pragma omp parallel for reduction(+:Q)
+  for(int k=0;k<nz;k++) for(int j=0;j<ny;j++) for(int i=0;i<nx;i++){
+    long o=I(k,j,i); float R=fmaxf(qr[o],0), g0=fmaxf(qg[o],0), g=g0, x=ql[o];
+    if(x<=0&&R<1e-9f&&g<1e-9f){ q[o]+=qr[o]-R+qg[o]-g; qr[o]=R; qg[o]=g; continue; }
+    float T=(th[o]+t00+dth[o])*ex[k], dq=0, Tc=T-273.15f;
+    if(x>0){
+      float f=liquide(T), l=f*x, c=x-l, G8=powf(g,.875f);
+      float P=force*(1e-3f*fmaxf(l-seuil,0)+2.2f*l*powf(R,.875f))*dt;                 // gouttelettes -> pluie
+      float A=force*(2.2f*l*G8+.3f*c*G8                                                // givrage, capture de cristaux
+              +1e-3f*expf(.025f*fminf(Tc,0))*fmaxf(c-seuil,0))*dt;                     // cristaux agglomeres en neige
+      float s=P+A>x?x/(P+A):1; R+=s*P; g+=s*A; dq-=s*(P+A);
+      if(l>1e-5f) Q+=r[k]*r[k]*g0*c*dx*dt;
+    } else {
+      float w=qsat(T,p[k]), v=q[o];
+      for(int n=0;n<2;n++){                                                            // evaporation de la pluie, puis de la glace
+        float m0=n?g:R, qs=n?qsat_glace(T,p[k]):w; if(m0<1e-8f) continue;
+        float m=1e-3f*r[k]*m0, sec=fmaxf(1-(v+dq)/qs,0);
+        float e=sec*(1.6f+124.9f*powf(m,.2046f))*powf(m,.525f)/((5.4e5f+2.55e8f/(p[k]*qs))*1e-3f*r[k])*dt;
+        e=fminf(fminf(n?.5f*e:e,m0),.3f*sec*qs); if(n) g-=e; else R-=e; dq+=e;
+      }
+    }
+    if(Tc<-5&&R>0){ float e=R*(1-expf(-dt*(Tc<-20?.05f:.008f))); R-=e; g+=e; }          // la pluie gele
+    if(Tc>0&&g>0){ float e=fminf(g,CP*Tc/LF*(1-expf(-dt/60))); g-=e; R+=e; }             // la glace fond
+    dq+=qr[o]+qg[o]-(R+g)-dq;                                                          // bilan d'eau exact
+    qr[o]=R; q[o]+=dq; th[o]+=(-LV*dq+LF*(g-qg[o]))/(CP*ex[k]); qg[o]=g;
+  }
+  *charge+=Q*dx*dx;
+  return chute(nx,ny,nz,dx,dt,qr,r,14.16f,.1364f)+chute(nx,ny,nz,dx,dt,qg,r,10.f,.125f);
 }
