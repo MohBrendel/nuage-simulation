@@ -1,0 +1,8 @@
+# Fichiers generes
+*.so
+__pycache__/
+nuage.npz
+nuage.png
+vdb/
+rendu/
+.venv/
