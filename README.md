@@ -97,6 +97,7 @@ python3 nuage.py --equilibre # à la longue, pluie = évaporation (quelques minu
 python3 visite.py --test     # lumière renvoyée par une couche nuageuse
 python3 atlas.py --test      # noms admis et refusés
 python3 scenes.py --test ; python3 son.py
+python3 essai_gpu.py         # ce que gagnerait le calcul sur la carte graphique
 ```
 
 ## Fichiers
