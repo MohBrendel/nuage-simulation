@@ -329,7 +329,7 @@ def simule(bavard=True, **modifs):
             eclairs.append(f)
             if jour:                                                                    # vent le long de la pente, au ras du sol : positif quand il monte
                 x, y = np.meshgrid(np.arange(n), np.arange(n)); a = .5 * ((etat[0][sol + H, y + H, x + H] + etat[0][sol + H, y + H, x + H + 1]) * montee_x + (etat[1][sol + H, y + H, x + H] + etat[1][sol + H, y + H + 1, x + H]) * montee_y)[versant]
-                ecart = float((Ts - ((etat[3] + dth)[sol + H, y + H, x + H] + t00) * ex[sol])[versant].mean()); brises.append((c.HEURE + t / 3600, float(a.mean()), float(Ts[~eau_libre].mean() - 273.15), float((etat[3] + dth)[sol + H, y + H, x + H][~versant].mean() + t00) * ex[0] - 273.15, ecart))
+                moyen = lambda a: float(a.mean()) if a.size else 0.; ecart = moyen((Ts - ((etat[3] + dth)[sol + H, y + H, x + H] + t00) * ex[sol])[versant]); brises.append((c.HEURE + t / 3600, moyen(a), moyen(Ts[~eau_libre] - 273.15), (moyen((etat[3] + dth)[sol + H, y + H, x + H][~versant]) + t00) * ex[0] - 273.15, ecart))
             if bavard and t >= annonce - 1e-6:
                 annonce += 300
                 print(f"{t/60:4.0f} min | montee max {w.max():5.1f} m/s | eau liquide max "
