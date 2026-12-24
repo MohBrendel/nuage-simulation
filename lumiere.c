@@ -45,7 +45,7 @@ void ecarts(int n,int nz,int R,const float*restrict b,const float*restrict b2,fl
     #pragma omp for
     for(int k=0;k<nz;k++) for(int j=0;j<n;j++){                                             // le long de x : aller, retour
       float*l=d+V(k,j,0),g=R; const float*B=b+V(k,j,0),*C=b2+V(k,j,0);
-      for(int i=0;i<n;i++){ g=B[i]+C[i]>0?0:fminf(g+1,R); l[i]=g; } g=R;
+      for(int i=0;i<n;i++){ g=B[i]+C[i]>5e-5f?0:fminf(g+1,R); l[i]=g; } g=R;
       for(int i=n-1;i>=0;i--){ g=fminf(l[i],g+1); l[i]=g*g; }
     }
     #pragma omp for

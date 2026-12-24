@@ -343,7 +343,7 @@ class Rendu:
         x.averse = sol(qr, 14.16, 1.1364), sol(qg, 10, 1.125)
         x.R = np.where(qr + qg > 2e-5, pluie_opaque(qr) + 1.5 * qg / (400 * 7e-4), 0).astype(np.float32)
         for a, s in ((x.R, x.R2), (qg, x.G2)): self.lib.double_taille(ci(self.n), ci(self.nz), *ptr(f32(a), s))
-        B, R = self.elargi(x.b), self.elargi(x.R2); D = np.empty(B.shape, np.uint16); self.lib.ecarts(ci(B.shape[1]), ci(self.nz), ci(24), *ptr(B, R), cf(2.8), cf(self.dx), demi(D)); x.dist = self.coeur(D)
+        B, R = self.elargi(x.b), self.elargi(x.R2); D = np.empty(B.shape, np.uint16); self.lib.ecarts(ci(B.shape[1]), ci(self.nz), ci(24), *ptr(B, R), cf(0), cf(self.dx), demi(D)); x.dist = self.coeur(D)
         x.glisse, x.poids = self.glissement(i); x.moite = self.cadre(self.humide[int(i)], False).astype("f2")
         if lumiere and self.suit: x.ciel = self.prepare_ciel(*self.soleil_a(i))
         if lumiere: x.champ = self.eclaire(x.b, x.R2, x.ciel.s if self.suit else None)

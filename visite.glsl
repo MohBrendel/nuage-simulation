@@ -66,12 +66,15 @@ float entonnoir(vec3 p) {
 }
 
 // Extinction au point p. Le bruit ne fait que deplacer et ronger les bords : la quantite d'eau vient de la simulation.
-vec4 nuage(vec3 p, bool fin) {
+// saute : la ou le bruit ne mene a aucun nuage, saut dit a quelle distance est le plus proche.
+float saut;
+vec4 nuage(vec3 p, bool fin, bool saute) {
   vec3 lieu = p; vec4 G = phase_a ? texture(glisse_a, uv(p)) : texture(glisse_b, uv(p));
   vec3 o = (p - G.xyz)*67./cellule;                        // bruit emporte par le vent, a l'echelle de la grille
   float ampleur = detail*G.w;                              // plus fort la ou l'air se dechire
   vec4 a = texture(bruit, o/1100.), b = texture(bruit, o/290.+.37), c = fin ? texture(bruit, o/83.+.71) : vec4(.5);
   p += cellule*ampleur*((a.rgb-.5)*2.8 + (b.rgb-.5)*.95 + (c.rgb-.5)*.22);
+  saut = 0.; if (saute) { saut = texture(distance_, uv(p)).r - cellule; if (saut > 0.) return vec4(entonnoir(lieu), plafond > 0. ? texture(champ, uv(lieu)).gba : vec3(0)); }
   vec4 q = texture(champ, uv(p));
   float glace = smoothstep(6000., 8500., p.z);              // les cristaux donnent un voile lisse, pas des bourgeons
   float ronge = ampleur*(.55*b.a + .45*c.a)*(1. - .85*glace)*finesse;
@@ -87,9 +90,11 @@ vec3 flash(vec3 p, vec3 n) {
   return c_eclair*e;
 }
 
-vec3 eclaire(vec3 p, vec4 q, float cosinus) {
-  float t = 0., s = 0., pas = 5.;                         // ombre fine : bosses et creux proches
-  for (int i = 0; i < 5 && t < 90.; i++) { t += nuage(p + soleil*(s + pas*.5), false).r*pas; s += pas; pas *= 1.9; }
+// net : false la ou l'ombre fine ne se voit plus, derriere du nuage deja epais ou au loin. La grille seule y suffit, sans bruit.
+vec3 eclaire(vec3 p, vec4 q, float cosinus, bool net) {
+  float t = 0., s = 0., pas = 7.;                         // ombre fine : bosses et creux proches
+  if (net) for (int i = 0; i < 3 && t < 8.; i++) { t += nuage(p + soleil*(s + pas*.5), false, false).r*pas; s += pas; pas *= 2.7; }
+  else { s = 77.; t = q.r*8. + texture(champ, uv(p + soleil*44.)).r*epaissir*45.; }
   vec3 loin = p + soleil*s; float reste = 0., glace = clamp((p.z - cristaux.x)/(cristaux.y - cristaux.x), 0., 1.), k = mix(1., (1. - g_glace)/(1. - g), glace);
   if (all(lessThan(abs(loin.xy), boite.xy*.5*tuiles)) && loin.z < boite.z) reste = texture(champ, uv(loin)).g*epaissir;     // en gouttes equivalentes
   float couvert = voile(reste), a22 = degrees(acos(clamp(cosinus, -1., 1.))) - 22.;     // halo : bord interieur net, dehors flou
@@ -186,8 +191,7 @@ vec3 paysage(vec3 p, vec3 d, float dist) {
   return mix(lointain(d*vec3(1,1,0)), lum, brume);
 }
 
-vec3 fond(vec3 d, out float dist) {
-  dist = sol(oeil, d);
+vec3 fond(vec3 d, float dist) {
   return dist < 9.9e5 ? paysage(oeil + d*dist, d, dist) : assombri < 1. ? mix(lointain(d), ciel_soleil(d), smoothstep(.02, .15, d.z)) : ciel_soleil(d);
 }
 
@@ -224,8 +228,7 @@ vec3 electricite(vec3 o, vec3 d, float dist) {
 void main() {
   vec2 e = (gl_FragCoord.xy + decal - .5*ecran)/ecran.y;
   vec3 d = normalize(vue*vec3(e.x, e.y, focale));
-  float dist; vec3 loin = fond(d, dist);
-  loin += electricite(oeil, d, dist);
+  float dist = sol(oeil, d);
   vec3 demi = vec3(boite.xy*.5*tuiles, boite.z*.5), c0 = vec3(0,0,demi.z);
   vec3 a = (c0-demi-oeil)/d, b = (c0+demi-oeil)/d, mn = min(a,b), mx = max(a,b);
   float t = max(max(mn.x,mn.y), max(mn.z,0.)), fin = min(min(mx.x,mx.y), min(mx.z,dist));
@@ -233,21 +236,21 @@ void main() {
   float h = alea(gl_FragCoord.xy), pixel = 1./(ecran.y*focale);
   bool frais = true;
   phase_a = alea(gl_FragCoord.yx*1.37 + 11.) < poids_a;
-  for (int i = 0; i < 700 && t < fin && T > .004; i++) {
+  for (int i = 0; i < 700 && t < fin && T > .01; i++) {
     vec3 p = oeil + d*t;
-    float vide = texture(distance_, uv(p)).r;
+    float vide = texture(distance_, uv(p)).r - 2.8*cellule;
     if (plafond > 0. && p.z < plafond + 300.) { vec2 e = trompe(p); vide = min(vide, max(min(e.x - e.y*1.5, max(e.x - 420., p.z - 260.)), p.z - plafond - 120.)*.6 + cellule*.3); }
     if (vide > cellule*.5) { t += vide*.9; frais = true; continue; }
     float ds = max(3., t*pixel*.9);
     if (frais) { t += h*ds; p = oeil + d*t; frais = false; }
-    vec4 q = nuage(p, t*pixel < 12.);
+    vec4 q = nuage(p, t*pixel < 12. && T > .15, true);
     if (poudre > 0. && p.z < 260.) {                       // poussiere arrachee au sol autour du pied
       vec2 e = trompe(vec3(p.xy, 0.)); float P = .02*poudre*exp(-p.z/55. - pow(e.x/(e.y*2. + 90.), 2.))*(.3 + 1.4*texture(bruit, vec3(p.xy/160. + tourne*.05, p.z/120.)).a);
       if (P > 2e-5) { float dr = min(ds, 12.), op = 1. - exp(-P*dr); L += T*op*vec3(.20,.155,.105)*(gris() + c_soleil*.08*exp(-texture(champ, uv(p)).g*(1.-g))); T *= 1. - op; if (q.r <= 1e-4) { t += dr; continue; } }
     }
-    float filets = texture(bruit, vec3(p.xy/700., p.z/6000.)).a*.7 + texture(bruit, vec3(p.xy/190., p.z/3500.)).a*.5;
-    float R = texture(pluie, uv(p)).r*(.35 + filets);
+    float R = texture(pluie, uv(p)).r;
     if (R > 1e-6) {                                       // rideau de pluie : gris, traverse par la lumiere
+      R *= .35 + texture(bruit, vec3(p.xy/700., p.z/6000.)).a*.7 + texture(bruit, vec3(p.xy/190., p.z/3500.)).a*.5;
       float dr = q.r > 1e-4 ? min(ds, .6/q.r) : max(ds, 45.), op = 1. - exp(-R*dr);
       vec4 l = texture(champ, uv(p));
       vec3 J = c_soleil*(exp(-l.g*(1.-g)*2.)*hg(cosinus, .5)*.5 + l.b/(4.*PI)) + mix(gris(), mix(c_sol, c_ciel, max(l.a, .85)), assombri)      // un voile mince recoit aussi le ciel de cote
@@ -258,10 +261,10 @@ void main() {
     if (q.r > 1e-4) {
       ds = max(ds*.5, min(ds*3., .6/q.r));                // pas court ou le nuage est dense
       float op = 1. - exp(-q.r*ds);
-      vec3 J = eclaire(p, q, cosinus); if (plafond > 0. && entonnoir(p) >= q.r) J = mix(.75, .42, smoothstep(.4, 1., p.z/plafond))*vec3(1., .99, .96)*dot(J, vec3(.33));      // sous l'orage, pas de ciel bleu pour eclairer l'entonnoir
+      vec3 J = eclaire(p, q, cosinus, T > .3 && t*pixel < 25.); if (plafond > 0. && entonnoir(p) >= q.r) J = mix(.75, .42, smoothstep(.4, 1., p.z/plafond))*vec3(1., .99, .96)*dot(J, vec3(.33));      // sous l'orage, pas de ciel bleu pour eclairer l'entonnoir
       L += T*op*J;
       tm += T*op*t; pm += T*op; T *= 1. - op;
-    } else ds = max(ds*2.5, min(cellule*.13, t*.006));
+    } else ds = max(ds*2.5, max(min(cellule*.13, t*.006), saut*.4));
     t += ds;
   }
   if (pm > 0.) {                                          // voile bleute de l'air devant les nuages lointains
@@ -269,7 +272,9 @@ void main() {
     vec3 brume = exp(-air*vec3(.7,1.2,2.4)*1e-5);
     L = L*brume + (1.-brume)*(1.-T)*lointain(vec3(d.xy, max(d.z,.03)));
   }
-  T = max(T - .004, 0.)/.996;                             // le rayon s'arrete a 0,4 % : au-dela, le nuage est opaque
+  T = max(T - .01, 0.)/.99;                               // le rayon s'arrete a 1 % : au-dela, le nuage est opaque
+  L /= T > 0. ? 1. : .99;
+  vec3 loin = T > 0. ? fond(d, dist) + electricite(oeil, d, dist) : vec3(0);        // le paysage cache ne se calcule pas
   vec4 b1, b2; brume(d, pm > 0. ? tm/pm : dist, dist, b1, b2);
   L = L*b1.a + b1.rgb*(1. - T);
   sortie = vec4(L + T*(loin*b2.a + b2.rgb), 1.);
