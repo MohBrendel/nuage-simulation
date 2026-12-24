@@ -63,7 +63,7 @@ int2 p_pas;
 // Simulation du nuage sur la carte graphique. Un noyau par etape, choisi par NOYAU ; memes formules que nuage.c, qui sert de reference.
 // Grille decalee : u, v, w sur les p_faces ; temperature et b_eau au centre. Cotes periodiques, sol et plafond fermes, relief en escalier.
   
-static const float G = 9.81, CP = 1005., LV = 2.5e6, LF = 3.34e5;
+static const float G = 9.81; static const float CP = 1005.; static const float LV = 2.5e6; static const float LF = 3.34e5;      // une declaration par constante : Unreal efface les autres
 
 float r(int k) { return b_prof[k+1]; }
 #define PROFIL(nom, f) float nom(int k) { return b_prof[(f)*(p_nz+2) + k+1]; }
