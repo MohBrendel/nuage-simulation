@@ -11,6 +11,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/SkyLight.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/TextureRenderTargetVolume.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -133,7 +134,7 @@ struct FNuageSimu
 {
 	using FReglages = FNuageCS::FParameters;
 	enum { ETAT, ETAT_A, ETAT_B, EAU, PROF, PHI, RHS, NIV, SURF, COMPTE, VMAX, CHEMIN, CHEMIN_B, NB_TAMPONS };
-	static constexpr double Relais = 120.;      // s : les bourgeons suivent l'air, puis repartent avant d'etre trop etires. Deux jeux decales se relaient
+	static constexpr double Relais = 60.;      // s : les bourgeons suivent l'air, puis repartent avant d'etre trop etires. Deux jeux decales se relaient
 	struct FNiveau { int32 M, Mz, Ici, Prof, Sol; float HMax; };
 	struct FOperation { ENoyau Noyau; int32 Lu, Ecrit; FIntVector Groupes; double Cout; FReglages P; };
 	struct FHeures { FVector3f TrombeBas = FVector3f::ZeroVector, TrombeHaut = FVector3f::ZeroVector; double Avant = 0., Apres = 0.; int32 Cible = 0; bool bArret = false; FVector3f Sonde = FVector3f::ZeroVector; double Charge = 0.; FVector2D Foyer = FVector2D::ZeroVector; };      // instants des deux images ; Cible : celle d'Apres ; Sonde : vent, pluie, grele ; Charge : eclairs murs depuis le debut ; Foyer : ou (m) ; Trombe : axe du tourbillon (m) au sol et a 1500 m, z : circulation / 2 pi
@@ -526,6 +527,7 @@ void ANuages::BeginPlay()
 		VueNuit = UMaterialInstanceDynamic::Create(MatiereNuit, this);
 		Voute->SetStaticMesh(Sphere); Voute->SetMaterial(0, VueNuit); Voute->SetWorldScale3D(FVector(400000.));      // 200 km de rayon
 	}
+	for (TActorIterator<AStaticMeshActor> Sol(GetWorld()); Sol; ++Sol) if (Sol->ActorHasTag(TEXT("Sol"))) VueSol = Sol->GetStaticMeshComponent()->CreateDynamicMaterialInstance(0);
 	for (USoundBase* Fond : Fonds) Voix.Add(Fond ? UGameplayStatics::SpawnSound2D(this, Fond, .001f) : nullptr);
 	ChangeScene(Depart);
 	if (GEngine) GEngine->AddOnScreenDebugMessage(2, 8.f, FColor::White, TEXT("Tab : menu des nuages et du soleil"));
@@ -556,6 +558,7 @@ void ANuages::ChangeScene(const FString& Cle)
 	Vue = Pose(Matiere); Vue->SetScalarParameterValue(TEXT("Bourgeons"), Bourgeons * R.Bourgeons); Vue->SetScalarParameterValue(TEXT("Vapeur"), R.Vapeur); VueOmbre = MatiereOmbre ? Pose(MatiereOmbre) : nullptr;
 	Boite->SetStaticMesh(Cube); Boite->SetMaterial(0, Vue);
 	Boite->SetWorldScale3D(FVector(Cote * R.Tuiles, Cote * R.Tuiles, Haut)); Boite->SetWorldLocation(FVector(0., 0., (R.Base + Haut * .5) * 100.));      // le cube d'Unreal fait 1 m
+	if (VueSol) VueSol->SetScalarParameterValue(TEXT("Mer"), S->Mer ? 1.f : 0.f);
 	HautSoleil = R.Haut; CapSoleil = R.Azimut; Vitesse = R.Vitesse; TrombeBas = TrombeHaut = FVector::ZeroVector; bPlace = true;
 	Simu = S; Horloge = ChargeVue = 0.; Reserve = 0.f; Eclair = FNuageEclair(); EnRoute.Reset();
 }
@@ -630,6 +633,7 @@ void ANuages::Tick(float Duree)
 	const float Tour = FMath::Frac(Horloge / FNuageSimu::Relais);
 	Vue->SetScalarParameterValue(TEXT("Temps"), FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.));
 	Vue->SetScalarParameterValue(TEXT("Relais"), bDessin ? 0.f : FMath::Abs(2.f * Tour - 1.f));      // part du second jeu de bourgeons : nulle quand il repart de zero
+	if (VueSol) VueSol->SetScalarParameterValue(TEXT("Temps"), FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.));
 	if (GEngine && H.bArret) GEngine->AddOnScreenDebugMessage(1, 1.f, FColor::Red, TEXT("Nuages : calcul instable, arrete"));
 	else if (GEngine && bVite) GEngine->AddOnScreenDebugMessage(1, .5f, FColor::White, FString::Printf(TEXT("Le nuage se forme : %.0f min sur %.0f"), H.Apres / 60., R.Formation));
 
@@ -678,6 +682,9 @@ void ANuages::Frappe(const FVector& Oeil, FVector2D Foyer)
 	const float Gauss = FMath::Sqrt(-2.f * FMath::Loge(FMath::Max(FMath::FRand(), 1e-6f))) * FMath::Cos(2.f * UE_PI * FMath::FRand());
 	const float Courant = FMath::Clamp(30.f * FMath::Exp(.65f * Gauss) * (bPositif ? 2.5f : 1.f), 5.f, 300.f);
 	const FVector Origine(Foyer.X, Foyer.Y, FMath::FRandRange(4500.f, 7500.f));
+	// Dans le nuage le canal court surtout a plat, sur des kilometres ; vers le sol, il descend jusqu'a la base
+	const FVector Vise = Hasard().GetSafeNormal() * FMath::FRandRange(2500.f, 6500.f);
+	Eclair.Bout = (bSol ? FVector(Origine.X + Vise.X * .3, Origine.Y + Vise.Y * .3, 1500.) : Origine + FVector(Vise.X, Vise.Y, FMath::Clamp(Vise.Z, -1500., 2500.))) * 100.;
 	Eclair.Lieu = Origine * 100.; Eclair.Debut = Ici; Eclair.Force = FMath::Pow(Courant / 30.f, .8f);
 
 	// Couleur : plus le courant est fort, plus le canal est chaud, du blanc dore au bleu violet. L'air mange ensuite le bleu avec la distance
@@ -702,7 +709,8 @@ void ANuages::Foudre(bool bVite)
 	const double Ici = GetWorld()->GetTimeSeconds(); float Eclat = 0.f;
 	for (const FVector2f& C : Eclair.Coups) { const float T = Ici - Eclair.Debut - C.X; if (T >= 0.f) Eclat += C.Y * FMath::Exp(-T / .06f); }
 	Eclat = Eclat < .01f ? 0.f : Eclat * Eclair.Force;
-	const FVector M = Eclair.Lieu / 100.;
+	const FVector M = Eclair.Lieu / 100., B = Eclair.Bout / 100.;
+	Vue->SetVectorParameterValue(TEXT("EclairBout"), FLinearColor(B.X, B.Y, B.Z));
 	Vue->SetVectorParameterValue(TEXT("EclairLieu"), FLinearColor(M.X, M.Y, M.Z)); Vue->SetVectorParameterValue(TEXT("EclairCouleur"), Eclair.Couleur * (120.f * Eclat));
 	if (VueEclair) VueEclair->SetVectorParameterValue(TEXT("Couleur"), Eclair.Couleur * (400.f * Eclat));
 	Canal->SetVisibility(Eclat > 0.f);

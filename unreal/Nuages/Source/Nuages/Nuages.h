@@ -41,7 +41,7 @@ public:
 /** Un eclair en cours. */
 struct FNuageEclair
 {
-	FVector Lieu = FVector::ZeroVector;
+	FVector Lieu = FVector::ZeroVector, Bout = FVector::ZeroVector;      // deux extremites du canal dans le nuage
 	double Debut = -100.;
 	float Force = 1.f;      // 1 : 30 000 amperes, un coup ordinaire
 	FLinearColor Couleur = FLinearColor::White;
@@ -175,6 +175,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> VueNuit;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> VueSol;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UAudioComponent>> Voix;

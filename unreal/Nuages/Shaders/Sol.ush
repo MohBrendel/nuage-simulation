@@ -1,0 +1,18 @@
+// Le sol vu d'en haut, en attendant le monde procedural : champs, haies, bois ; ou la mer. rgb : couleur, a : rugosite. p en metres, pixel : taille d'un pixel au sol
+#pragma once
+float2 SolHasard(float2 c) { float3 q = frac(float3(c.xyx)*float3(.1031, .1030, .0973)); q += dot(q, q.yzx + 33.33); return frac((q.xx + q.yz)*q.zy); }
+float3 SolBruit(Texture3D Br, SamplerState BrS, float2 p, float z) { return Texture3DSampleLevel(Br, BrS, (frac(float3(p, z))*96. + .5)/97., 0).rgb; }
+
+float4 SolCouleur(Texture3D Br, SamplerState BrS, float2 p, float pixel, float mer, float temps) {
+  float3 a = SolBruit(Br, BrS, p/31000., .1), b = SolBruit(Br, BrS, p/7300., .6), c = SolBruit(Br, BrS, p/900., .3);
+  if (mer > .5) {                                                                    // la mer : profonde, avec des plaques lissees par le vent et de l'ecume rare
+    float3 v = SolBruit(Br, BrS, p/230. + temps*.004, .4); float plaque = smoothstep(.35, .65, b.r*.6 + c.g*.4), ecume = .5*smoothstep(.66, .80, v.r*.55 + b.b*.45)*smoothstep(40., 8., pixel);
+    return float4(lerp(float3(.006, .022, .040), float3(.010, .034, .052), plaque) + .35*ecume, lerp(.16, .30, plaque) + .3*ecume);
+  }
+  float2 q = p + 260.*(b.rg - .5); float tour = .5*floor(a.r*9.); q = float2(cos(tour)*q.x - sin(tour)*q.y, sin(tour)*q.x + cos(tour)*q.y); float2 g = q/float2(430., 260.), ici = 0.; float d1 = 9., d2 = 9.;
+  for (int k = 0; k < 9; k++) { float2 n = floor(g) + float2(k%3 - 1, k/3 - 1), h = SolHasard(n), e = abs(n + .15 + .7*h - g); float d = max(e.x, e.y); if (d < d1) { d2 = d1; d1 = d; ici = n; } else d2 = min(d2, d); }      // parcelles a peu pres rectangulaires
+  float2 h = SolHasard(ici + 17.); float3 champ = h.x < .42 ? lerp(float3(.055, .085, .022), float3(.085, .110, .030), h.y) : h.x < .66 ? lerp(float3(.17, .135, .060), float3(.21, .175, .085), h.y) : h.x < .82 ? lerp(float3(.085, .058, .036), float3(.115, .082, .052), h.y) : float3(.045, .075, .020);
+  float sens = h.y > .5 ? q.x : q.y; champ *= 1. + .10*sin(sens*.52)*smoothstep(4., 1.5, pixel) + .35*(c.r - .5);
+  float haie = smoothstep(.035, .012, d2 - d1)*step(.35, frac(h.x*7.3))*smoothstep(60., 14., pixel); float3 bois = float3(.020, .034, .012)*(.7 + 1.1*SolBruit(Br, BrS, p/75., .8).g*smoothstep(20., 5., pixel) + .3*(1. - smoothstep(5., 20., pixel)));
+  float foret = smoothstep(.52, .545, a.g*.45 + b.b*.4 + c.g*.15); return float4(lerp(lerp(champ, bois, haie*.85), bois, foret), .92);
+}
