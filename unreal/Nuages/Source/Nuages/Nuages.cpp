@@ -1,11 +1,21 @@
 #include "Nuages.h"
 
+#include "Components/AudioComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/TextureRenderTargetVolume.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/FloatingPawnMovement.h"
 #include "GameFramework/Pawn.h"
+#include "Camera/PlayerCameraManager.h"
+#include "GameFramework/PlayerController.h"
 #include "GlobalShader.h"
+#include "HAL/IConsoleManager.h"
+#include "InputCoreTypes.h"
 #include "Interfaces/IPluginManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -19,6 +29,7 @@
 #include "RenderingThread.h"
 #include "ShaderCore.h"
 #include "ShaderParameterStruct.h"
+#include "Sound/SoundBase.h"
 #include "TextureResource.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogNuages, Log, All);
@@ -33,7 +44,7 @@ class FNuagesModule : public IModuleInterface
 IMPLEMENT_MODULE(FNuagesModule, Nuages)
 
 // Meme ordre que dans Nuage.usf ; traduit.py --test le verifie
-enum class ENoyau : int32 { CONDENSE, ETAPE, DIVERGE, LISSE, DESCEND, MONTE, CORRIGE, ZERO, PLUIE, VITESSE, ECHANGES, FREINE, TOURNE, RENOUVELLE, DECALE, GLISSE, MOYENNE, AJOUTE, MONTRE, BRUIT, NOMBRE };
+enum class ENoyau : int32 { CONDENSE, ETAPE, DIVERGE, LISSE, DESCEND, MONTE, CORRIGE, ZERO, PLUIE, VITESSE, ECHANGES, FREINE, TOURNE, RENOUVELLE, DECALE, GLISSE, MOYENNE, AJOUTE, MONTRE, BRUIT, SONDE, NOMBRE };
 
 class FNuageCS : public FGlobalShader
 {
@@ -86,6 +97,7 @@ public:
 		SHADER_PARAMETER(FVector2f, p_repere)
 		SHADER_PARAMETER(FVector2f, p_saute)
 		SHADER_PARAMETER(FIntPoint, p_pas)
+		SHADER_PARAMETER(FIntVector, p_sonde)
 	END_SHADER_PARAMETER_STRUCT()
 
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
@@ -104,7 +116,7 @@ struct FNuageSimu
 	enum { ETAT, ETAT_A, ETAT_B, EAU, PROF, PHI, RHS, NIV, SURF, COMPTE, VMAX, NB_TAMPONS };
 	struct FNiveau { int32 M, Mz, Ici, Prof, Sol; float HMax; };
 	struct FOperation { ENoyau Noyau; int32 Lu, Ecrit; FIntVector Groupes; double Cout; FReglages P; };
-	struct FHeures { double Avant = 0., Apres = 0.; int32 Cible = 0; bool bArret = false; };      // instants des deux images ; Cible : celle d'Apres
+	struct FHeures { double Avant = 0., Apres = 0.; int32 Cible = 0; bool bArret = false; FVector3f Sonde = FVector3f::ZeroVector; double Charge = 0.; FVector2D Foyer = FVector2D::ZeroVector; };      // instants des deux images ; Cible : celle d'Apres ; Sonde : vent, pluie, grele ; Charge : eclairs murs depuis le debut ; Foyer : ou (m)
 
 	int32 N = 0, Nz = 0, Mer = 0, Frotte = 0, TaillePression = 0;
 	float Dx = 0.f, Corio = 0.f, Vmax = 0.f;
@@ -139,16 +151,19 @@ struct FNuageSimu
 	FHeures Lis() const { FScopeLock Verrou(&Acces); return Heures; }
 
 	/** Une image du jeu : montre l'etat calcule si son heure est venue, puis avance le suivant juste assez pour qu'il soit pret a temps. */
-	void Avance(FRHICommandListImmediate& RHICmdList, double Horloge, bool bVite)
+	void Avance(FRHICommandListImmediate& RHICmdList, double Horloge, bool bVite, FIntVector Camera)
 	{
 		if (Heures.bArret) return;
+		Base.p_sonde = Camera;
 		FRDGBuilder G(RHICmdList);
 		if (!Tampons[ETAT]) Prepare(G);
 		if (bAttend && Lecture->IsReady())
 		{
-			Vmax = *static_cast<const float*>(Lecture->Lock(sizeof(float))); Lecture->Unlock(); bAttend = false;
+			const float* V = static_cast<const float*>(Lecture->Lock(4 * sizeof(float))); Vmax = V[0]; const FVector3f Sonde(V[1], V[2], V[3]); Lecture->Unlock(); bAttend = false;
+			{ FScopeLock Verrou(&Acces); Heures.Sonde = Sonde; }
 			if (!FMath::IsFinite(Vmax)) { UE_LOG(LogNuages, Error, TEXT("Calcul instable a %.0f s : nuages figes."), Heure); FScopeLock Verrou(&Acces); Heures.bArret = true; }
 		}
+		if (bAttendCharge && LectureCharge->IsReady()) LitCharge();
 		if (Fait == Operations.Num() && !Heures.bArret && (bVite || Horloge >= Heures.Apres))
 		{
 			if (Heure > Heures.Apres)
@@ -169,14 +184,27 @@ struct FNuageSimu
 private:
 	FReglages Base;
 	TRefCountPtr<FRDGPooledBuffer> Tampons[NB_TAMPONS];
-	TUniquePtr<FRHIGPUBufferReadback> Lecture;
+	TUniquePtr<FRHIGPUBufferReadback> Lecture, LectureCharge;
+	TArray<float> ChargeAvant;
 	TArray<FOperation> Operations;
 	int32 Fait = 0;
 	double CoutTotal = 0., CoutFait = 0., Heure = 0.;
 	float Pression = 0.f;
-	bool bAttend = false;
+	bool bAttend = false, bAttendCharge = false;
 	FHeures Heures;
 	mutable FCriticalSection Acces;
+
+	/** Chocs entre gresil et cristaux, colonne par colonne : combien d'eclairs sont murs, et d'ou part le prochain. */
+	void LitCharge()
+	{
+		const float* Q = static_cast<const float*>(LectureCharge->Lock(2 * N * N * sizeof(float))) + N * N;
+		double Somme = 0.; TArray<float> Neuf; Neuf.SetNumZeroed(N * N);
+		for (int32 I = 0; I < N * N; ++I) { Neuf[I] = FMath::Max(Q[I] - ChargeAvant[I], 0.f); ChargeAvant[I] = Q[I]; Somme += Neuf[I]; }
+		LectureCharge->Unlock(); bAttendCharge = false;
+		if (Somme <= 0.) return;
+		double Tirage = FMath::FRand() * Somme; int32 I = 0; while (I < N * N - 1 && (Tirage -= Neuf[I]) > 0.) ++I;
+		FScopeLock Verrou(&Acces); Heures.Charge += Somme * Dx * Dx / 3.5e4; Heures.Foyer = FVector2D((I % N + .5 - N / 2) * Dx, (N / 2 - I / N - .5) * Dx);      // CHARGE_PAR_ECLAIR de nuage.py ; y s'inverse dans Unreal
+	}
 
 	void Prepare(FRDGBuilder& G)
 	{
@@ -190,8 +218,8 @@ private:
 		};
 		Cree(ETAT, Etat0.Num(), &Etat0); Cree(ETAT_A, Etat0.Num(), nullptr); Cree(ETAT_B, Etat0.Num(), nullptr);
 		Cree(PROF, Prof0.Num(), &Prof0); Cree(NIV, Niv0.Num(), &Niv0); Cree(SURF, Surf0.Num(), &Surf0);
-		Cree(EAU, 2 * N * N * Nz, nullptr); Cree(PHI, TaillePression, nullptr); Cree(RHS, TaillePression, nullptr); Cree(COMPTE, 4 * N * N, nullptr); Cree(VMAX, 1, nullptr);
-		Lecture = MakeUnique<FRHIGPUBufferReadback>(TEXT("NuagesVent"));
+		Cree(EAU, 2 * N * N * Nz, nullptr); Cree(PHI, TaillePression, nullptr); Cree(RHS, TaillePression, nullptr); Cree(COMPTE, 4 * N * N, nullptr); Cree(VMAX, 4, nullptr);
+		Lecture = MakeUnique<FRHIGPUBufferReadback>(TEXT("NuagesVent")); LectureCharge = MakeUnique<FRHIGPUBufferReadback>(TEXT("NuagesCharge")); ChargeAvant.SetNumZeroed(N * N);
 
 		FRDGBufferRef B = G.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(float), Bruit0.Num()), TEXT("NuagesBruit"));
 		G.QueueBufferUpload(B, Bruit0.GetData(), 4ull * Bruit0.Num());
@@ -226,9 +254,10 @@ private:
 		FReglages* P = G.AllocParameters<FReglages>(); *P = O.P;
 		P->b_s = Ouvre(O.Lu); P->b_avant = O.Lu == ETAT ? P->b_s : Ouvre(ETAT); P->b_sortie = Ouvre(O.Ecrit);
 		P->b_eau = Ouvre(EAU); P->b_prof = Ouvre(PROF); P->b_phi = Ouvre(PHI); P->b_rhs = Ouvre(RHS); P->b_niv = Ouvre(NIV); P->b_surf = Ouvre(SURF); P->b_compte = Ouvre(COMPTE); P->b_vmax = Ouvre(VMAX);
-		if (O.Noyau == ENoyau::VITESSE) AddClearUAVPass(G, P->b_vmax, 0u);
+		if (O.Noyau == ENoyau::SONDE) { AddClearUAVPass(G, P->b_vmax, 0u); P->p_sonde = Base.p_sonde; }
 		Lance(G, O.Noyau, P, O.Groupes);
-		if (O.Noyau == ENoyau::VITESSE && !bAttend) { AddEnqueueCopyPass(G, Lecture.Get(), G.RegisterExternalBuffer(Tampons[VMAX]), sizeof(float)); bAttend = true; }
+		if (O.Noyau == ENoyau::VITESSE && !bAttend) { AddEnqueueCopyPass(G, Lecture.Get(), G.RegisterExternalBuffer(Tampons[VMAX]), 4 * sizeof(float)); bAttend = true; }
+		if (O.Noyau == ENoyau::VITESSE && !bAttendCharge) { AddEnqueueCopyPass(G, LectureCharge.Get(), G.RegisterExternalBuffer(Tampons[COMPTE]), 2 * N * N * sizeof(float)); bAttendCharge = true; }
 	}
 
 	// ------------ Le pas de temps, comme Carte.pas dans carte.py ------------
@@ -274,15 +303,48 @@ private:
 			Place(Ajoute(ENoyau::CORRIGE, E.Sortie), Niveaux[0]);
 		}
 		// Le nouvel etat est dans ETAT_A : Avance() echange les deux quand tout est fait
-		Ajoute(ENoyau::CONDENSE, ETAT_A); Ajoute(ENoyau::PLUIE, ETAT_A); Ajoute(ENoyau::CONDENSE, ETAT_A); Ajoute(ENoyau::VITESSE, ETAT_A);
+		Ajoute(ENoyau::CONDENSE, ETAT_A); Ajoute(ENoyau::PLUIE, ETAT_A); Ajoute(ENoyau::CONDENSE, ETAT_A); Ajoute(ENoyau::SONDE, ETAT_A, FIntVector(1, 1, 1)); Ajoute(ENoyau::VITESSE, ETAT_A);
 	}
 };
+
+ANuagesJeu::ANuagesJeu() { DefaultPawnClass = ANuagesJoueur::StaticClass(); }
+
+ANuagesJoueur::ANuagesJoueur()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	bAddDefaultMovementBindings = false;      // celles d'Unreal sont faites pour un clavier QWERTY
+}
+
+void ANuagesJoueur::Tick(float Duree)
+{
+	Super::Tick(Duree);
+	const APlayerController* C = Cast<APlayerController>(GetController());
+	if (!C) return;
+	auto Appuie = [C](std::initializer_list<FKey> Touches) { for (const FKey& T : Touches) if (C->IsInputKeyDown(T)) return 1.f; return 0.f; };
+	AddMovementInput(GetControlRotation().Vector(), Appuie({ EKeys::Z, EKeys::Up }) - Appuie({ EKeys::S, EKeys::Down }));
+	AddMovementInput(FRotationMatrix(GetControlRotation()).GetScaledAxis(EAxis::Y), Appuie({ EKeys::D, EKeys::Right }) - Appuie({ EKeys::Q, EKeys::Left }));
+	AddMovementInput(FVector::UpVector, Appuie({ EKeys::E, EKeys::SpaceBar }) - Appuie({ EKeys::A, EKeys::LeftControl }));
+	float X = 0.f, Y = 0.f; C->GetInputMouseDelta(X, Y);
+	AddControllerYawInput(X); AddControllerPitchInput(-Y);
+
+	for (TActorIterator<ANuages> Nuage(GetWorld()); Nuage; ++Nuage)
+		if (UFloatingPawnMovement* Vol = FindComponentByClass<UFloatingPawnMovement>())
+		{
+			Vol->MaxSpeed = Nuage->VitesseVol * 100.f * (Appuie({ EKeys::LeftShift, EKeys::RightShift }) > 0.f ? 6.f : 1.f);
+			Vol->Acceleration = Vol->Deceleration = Vol->MaxSpeed * 2.f;
+		}
+}
 
 ANuages::ANuages()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	Ciel = CreateDefaultSubobject<UVolumetricCloudComponent>(TEXT("Ciel"));
 	RootComponent = Ciel;
+	Canal = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Canal"));
+	Canal->SetupAttachment(RootComponent); Canal->SetCollisionEnabled(ECollisionEnabled::NoCollision); Canal->SetCastShadow(false);
+	Canal->SetMobility(EComponentMobility::Movable);
+	Lueur = CreateDefaultSubobject<UPointLightComponent>(TEXT("Lueur"));
+	Lueur->SetupAttachment(RootComponent); Lueur->IntensityUnits = ELightUnits::Candelas; Lueur->Intensity = 0.f; Lueur->AttenuationRadius = 3000000.f; Lueur->SetCastShadow(false); Lueur->SetMobility(EComponentMobility::Movable);
 }
 
 void ANuages::BeginPlay()
@@ -301,14 +363,22 @@ void ANuages::BeginPlay()
 
 	const float Haut = S->Nz * S->Dx;
 	Vue = UMaterialInstanceDynamic::Create(Matiere, this);
-	Vue->SetScalarParameterValue(TEXT("Cote"), S->N * S->Dx); Vue->SetScalarParameterValue(TEXT("Haut"), Haut); Vue->SetScalarParameterValue(TEXT("Maille"), S->Dx);
-	Ciel->SetLayerBottomAltitude(0.f); Ciel->SetLayerHeight(Haut / 1000.f); Ciel->SetTracingMaxDistance(60.f); Ciel->SetViewSampleCountScale(2.f); Ciel->SetShadowTracingDistance(5.f);
+	Vue->SetScalarParameterValue(TEXT("Cote"), S->N * S->Dx); Vue->SetScalarParameterValue(TEXT("Haut"), Haut); Vue->SetScalarParameterValue(TEXT("Bourgeons"), Bourgeons);
+	Ciel->SetLayerBottomAltitude(0.f); Ciel->SetLayerHeight(Haut / 1000.f); Ciel->SetViewSampleCountScale(10.f); Ciel->SetShadowViewSampleCountScale(1.5f); Ciel->SetShadowTracingDistance(5.f);
 	Ciel->SetMaterial(Vue);
-	Simu = S; Horloge = 0.;
+	// Un nuage est opaque en 10 m : a grands pas, sa surface se brouille et fait de la fumee
+	auto Regle = [](const TCHAR* Nom, float Valeur) { if (IConsoleVariable* R = IConsoleManager::Get().FindConsoleVariable(Nom)) R->Set(Valeur, ECVF_SetByCode); };
+	Regle(TEXT("r.VolumetricCloud.ViewRaySampleMaxCount"), 768.f); Regle(TEXT("r.VolumetricCloud.DistanceToSampleMaxCount"), 10.f);
+	Canal->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder")));
+	if (MatiereEclair) { VueEclair = UMaterialInstanceDynamic::Create(MatiereEclair, this); Canal->SetMaterial(0, VueEclair); }
+	for (USoundBase* Fond : Fonds) Voix.Add(Fond ? UGameplayStatics::SpawnSound2D(this, Fond, .001f) : nullptr);
+	Simu = S; Horloge = ChargeVue = 0.; Reserve = Loin = 0.f; Eclair = FNuageEclair(); EnRoute.Reset();
 }
 
 void ANuages::EndPlay(const EEndPlayReason::Type Raison)
 {
+	for (UAudioComponent* V : Voix) if (V) V->Stop();
+	Voix.Reset();
 	if (Simu) { ENQUEUE_RENDER_COMMAND(NuagesFin)([S = MoveTemp(Simu)](FRHICommandListImmediate&) {}); }      // la memoire de la carte se libere sur le fil de rendu
 	Simu.Reset();
 	Super::EndPlay(Raison);
@@ -317,8 +387,6 @@ void ANuages::EndPlay(const EEndPlayReason::Type Raison)
 void ANuages::Tick(float Duree)
 {
 	Super::Tick(Duree);
-	if (APawn* Joueur = UGameplayStatics::GetPlayerPawn(this, 0))
-		if (UFloatingPawnMovement* Vol = Joueur->FindComponentByClass<UFloatingPawnMovement>()) { Vol->MaxSpeed = VitesseVol * 100.f; Vol->Acceleration = Vol->Deceleration = VitesseVol * 200.f; }
 	if (!Simu) return;
 
 	const FNuageSimu::FHeures H = Simu->Lis();
@@ -328,5 +396,94 @@ void ANuages::Tick(float Duree)
 	Vue->SetScalarParameterValue(TEXT("PartB"), H.Cible ? F : 1.f - F);
 	if (GEngine && H.bArret) GEngine->AddOnScreenDebugMessage(1, 1.f, FColor::Red, TEXT("Nuages : calcul instable, arrete"));
 	else if (GEngine && bVite) GEngine->AddOnScreenDebugMessage(1, .5f, FColor::White, FString::Printf(TEXT("Le nuage se forme : %.0f min sur %.0f"), H.Apres / 60., Formation));
-	ENQUEUE_RENDER_COMMAND(NuagesAvance)([S = Simu, Heure = Horloge, bVite](FRHICommandListImmediate& RHICmdList) { S->Avance(RHICmdList, Heure, bVite); });
+
+	const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	const FVector Oeil = Camera ? Camera->GetCameraLocation() : FVector::ZeroVector;
+	// Les pas du rendu se partagent la distance : on ne la donne que la ou il y a du nuage
+	const float Demi = .71f * Simu->N * Simu->Dx, Ecart = Oeil.Size2D() / 100.f;
+	if (FMath::Abs(Ecart + Demi - Loin) > .05f * Loin) { Loin = Ecart + Demi; Ciel->SetTracingMaxDistance(Loin * 1.15f / 1000.f); Ciel->SetTracingStartDistanceFromCamera(FMath::Max(Ecart - Demi, 0.f) / 1000.f); }
+
+	const double Eclos = H.Charge - ChargeVue; ChargeVue = H.Charge;
+	Reserve = bVite ? 0.f : FMath::Min(Reserve + float(Eclos) * Eclairs / FMath::Max(Vitesse, 1.f), 3.f);      // meme rythme qu'un vrai orage, meme quand le temps est accelere
+	if (Reserve >= 1.f && GetWorld()->GetTimeSeconds() - Eclair.Debut > .8) { Reserve -= 1.f; Frappe(Oeil, H.Foyer); }
+	Foudre(bVite);
+	Ecoute(Oeil, H.Sonde, Duree);
+
+	const double Dx = Simu->Dx * 100.; const int32 N = Simu->N;
+	const FIntVector Maille(FMath::FloorToInt32(Oeil.X / Dx) + N / 2, FMath::FloorToInt32(-Oeil.Y / Dx) + N / 2, FMath::Max(FMath::FloorToInt32(Oeil.Z / Dx), 0));
+	ENQUEUE_RENDER_COMMAND(NuagesAvance)([S = Simu, Heure = Horloge, bVite, Maille](FRHICommandListImmediate& RHICmdList) { S->Avance(RHICmdList, Heure, bVite, Maille); });
+}
+
+// ------------ Eclairs, comme dans visite.py. Longueurs en metres jusqu'aux derniers appels ------------
+static FVector Hasard() { return FMath::VRand() * FMath::FRandRange(.5f, 2.2f); }
+
+void ANuages::Branche(FVector P, const FVector& Vise, float Force, int32 Niveau, const FVector& Oeil, TArray<FTransform>& Segments) const
+{
+	const double Long = (Vise - P).Size(), Pas = FMath::Max(35., Long / 90.);
+	for (int32 I = 0; I < 3. * Long / Pas && Segments.Num() < 1500; ++I)
+	{
+		const FVector Reste = Vise - P; const double L = Reste.Size();
+		if (P.Z <= 0. || L < 1.) return;
+		FVector D = (Reste / L + Hasard() * .55).GetSafeNormal(); FVector Q = L < Pas ? Vise : P + D * Pas; Q.Z = FMath::Max(Q.Z, 0.);
+		const double Rayon = FMath::Max(.5, .0006 * ((P + Q) * .5 - Oeil / 100.).Size()) * FMath::Sqrt(Force);      // un vrai canal fait quelques centimetres : il doit rester visible de loin
+		Segments.Emplace(FRotationMatrix::MakeFromZ(Q - P).ToQuat(), (P + Q) * 50., FVector(Rayon * 2., Rayon * 2., (Q - P).Size() * 1.03));
+		P = Q;
+		if (Niveau < 3 && FMath::FRand() < (Niveau ? .05f : .075f)) Branche(P, P + (D + Hasard() * .6).GetSafeNormal() * L * FMath::FRandRange(.12f, .4f), Force * .4f, Niveau + 1, Oeil, Segments);
+	}
+}
+
+void ANuages::Frappe(const FVector& Oeil, FVector2D Foyer)
+{
+	const double Ici = GetWorld()->GetTimeSeconds();
+	const bool bSol = FMath::FRand() < .4f, bPositif = bSol && FMath::FRand() < .1f;
+	// Courant : 30 000 amperes en general, beaucoup plus parfois
+	const float Gauss = FMath::Sqrt(-2.f * FMath::Loge(FMath::Max(FMath::FRand(), 1e-6f))) * FMath::Cos(2.f * UE_PI * FMath::FRand());
+	const float Courant = FMath::Clamp(30.f * FMath::Exp(.65f * Gauss) * (bPositif ? 2.5f : 1.f), 5.f, 300.f);
+	const FVector Origine(Foyer.X, Foyer.Y, FMath::FRandRange(4500.f, 7500.f));
+	Eclair.Lieu = Origine * 100.; Eclair.Debut = Ici; Eclair.Force = FMath::Pow(Courant / 30.f, .8f);
+
+	// Couleur : plus le courant est fort, plus le canal est chaud, du blanc dore au bleu violet. L'air mange ensuite le bleu avec la distance
+	const float Chaud = FMath::Clamp(FMath::Loge(Courant / 8.f) / FMath::Loge(150.f / 8.f), 0.f, 1.f), Km = (Origine - Oeil / 100.).Size() / 1000.;
+	const FLinearColor Teinte = Chaud < .45f ? FMath::Lerp(FLinearColor(1.f, .68f, .38f), FLinearColor(1.f, .93f, .90f), Chaud / .45f) : FMath::Lerp(FLinearColor(1.f, .93f, .90f), FLinearColor(.42f, .46f, 1.f), (Chaud - .45f) / .55f);
+	Eclair.Couleur = Teinte * FLinearColor(FMath::Exp(-.004f * Km), FMath::Exp(-.008f * Km), FMath::Exp(-.015f * Km));
+
+	Eclair.Coups.Reset(); float Quand = 0.f;
+	for (int32 I = bPositif ? 1 : FMath::RandRange(2, 5); I > 0; --I) { Eclair.Coups.Add(FVector2f(Quand, FMath::FRandRange(.45f, 1.f))); Quand += FMath::FRandRange(.05f, .13f); }
+	Canal->ClearInstances();
+	if (bSol) { TArray<FTransform> Segments; Branche(Origine, FVector(Origine.X + FMath::FRandRange(-1500.f, 1500.f), Origine.Y + FMath::FRandRange(-1500.f, 1500.f), 0.), 1.f, 0, Oeil, Segments); Canal->AddInstances(Segments, false); }
+
+	// Le tonnerre part du point le plus proche du canal et court a 340 m/s
+	const FVector Proche(Origine.X, Origine.Y, bSol ? FMath::Clamp(Oeil.Z / 100., 0., Origine.Z) : Origine.Z);
+	const float Distance = (Proche - Oeil / 100.).Size();
+	FNuageTonnerre& T = EnRoute.AddDefaulted_GetRef(); T.Quand = Ici + Distance / 340.f; T.Lequel = Distance < 1200.f ? 0 : Distance < 5000.f ? 1 : 2; T.Ton = FMath::FRandRange(.85f, 1.12f);
+	T.Volume = FMath::Clamp(Eclair.Force * 2500.f / (Distance + 1000.f), 0.f, 1.5f) * FMath::Clamp((25000.f - Distance) / 10000.f, 0.f, 1.f);      // au-dela de 25 km on ne l'entend plus
+}
+
+void ANuages::Foudre(bool bVite)
+{
+	const double Ici = GetWorld()->GetTimeSeconds(); float Eclat = 0.f;
+	for (const FVector2f& C : Eclair.Coups) { const float T = Ici - Eclair.Debut - C.X; if (T >= 0.f) Eclat += C.Y * FMath::Exp(-T / .06f); }
+	Eclat = Eclat < .01f ? 0.f : Eclat * Eclair.Force;
+	const FVector M = Eclair.Lieu / 100.;
+	Vue->SetVectorParameterValue(TEXT("EclairLieu"), FLinearColor(M.X, M.Y, M.Z)); Vue->SetVectorParameterValue(TEXT("EclairCouleur"), Eclair.Couleur * (120.f * Eclat));
+	if (VueEclair) VueEclair->SetVectorParameterValue(TEXT("Couleur"), Eclair.Couleur * (400.f * Eclat));
+	Canal->SetVisibility(Eclat > 0.f);
+	Lueur->SetWorldLocation(FVector(Eclair.Lieu.X, Eclair.Lieu.Y, Eclair.Lieu.Z * .5)); Lueur->SetLightColor(Eclair.Couleur); Lueur->SetIntensity(4e7f * Eclat);
+	for (int32 I = EnRoute.Num() - 1; I >= 0; --I)
+	{
+		if (Ici < EnRoute[I].Quand) continue;
+		if (!bVite && Son > 0.f && Tonnerres.IsValidIndex(EnRoute[I].Lequel) && EnRoute[I].Volume > .01f) UGameplayStatics::PlaySound2D(this, Tonnerres[EnRoute[I].Lequel], EnRoute[I].Volume * Son, EnRoute[I].Ton);
+		EnRoute.RemoveAt(I);
+	}
+}
+
+/** Les boucles ont ete enregistrees a 20 m/s et 20 mm/h : on ne fait que doser. */
+void ANuages::Ecoute(const FVector& Oeil, const FVector3f& Sonde, float Duree)
+{
+	const APawn* Joueur = UGameplayStatics::GetPlayerPawn(this, 0);
+	const float Haut = FMath::Max(Oeil.Z / 100., 0.), Sol = 1.f / (1.f + FMath::Square(Haut / 250.f));      // on entend la pluie depuis le sol
+	const float Vent = Sonde.X + (Joueur ? FMath::Min(float(Joueur->GetVelocity().Size()) * .0003f, 12.f) : 0.f);
+	const float Cibles[4] = { FMath::Min(FMath::Pow(Vent / 20.f, 1.5f), 1.4f), FMath::Min(FMath::Pow(Sonde.Y / 20.f, .55f), 1.6f) * Sol, FMath::Min(FMath::Pow(Sonde.Z / 20.f, .6f), 1.6f) * Sol, FMath::Clamp((Vent - 25.f) / 25.f, 0.f, 1.f) };
+	for (int32 I = 0; I < Voix.Num() && I < 4; ++I)
+		if (Voix[I]) Voix[I]->SetVolumeMultiplier(FMath::Max(FMath::FInterpTo(Voix[I]->VolumeMultiplier, Cibles[I] * Son, Duree, 1.5f), .001f));
 }

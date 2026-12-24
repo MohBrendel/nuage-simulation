@@ -3,10 +3,10 @@
 
   python3 unreal/installe.py                              projet et moteur aux endroits habituels
   python3 unreal/installe.py chemin/Nuage.uproject        autre projet (moteur ailleurs : UE=chemin python3 ...)
-  python3 unreal/installe.py --scene                      recree aussi la carte Ciel, en perdant ce que tu y as change
+  python3 unreal/installe.py --scene                      recree la carte Ciel (fait d'office si scene.py a change ; l'ancienne va dans Saved)
 
 A relancer apres chaque git pull. Le plugin reste dans ce depot : rien n'est copie dans ton projet."""
-import glob, json, os, shutil, subprocess, sys
+import glob, hashlib, json, os, shutil, subprocess, sys, time
 ICI = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, ICI)
 
 
@@ -64,13 +64,18 @@ def main():
     if subprocess.run(["pgrep", "-x", "UnrealEditor"], capture_output=True).returncode == 0: sys.exit("Unreal est ouvert : enregistre, ferme-le, puis relance.")
 
     change(projet, lambda a: inscrit(a, ICI), "Plugin inscrit"); change(os.path.join(os.path.dirname(projet), "Config/DefaultEngine.ini"), sm5, "Niveau graphique SM5")
-    import exporte; [exporte.exporte(nom) for nom in ("orage", "nuage", "tornade", "cyclone")]
+    import exporte; exporte.sons(); [exporte.exporte(nom) for nom in ("orage", "nuage", "tornade", "cyclone")]
     lance("Compilation du plugin (quelques minutes la premiere fois)", f"{ue}/Engine/Build/BatchFiles/Linux/Build.sh", os.path.basename(cibles[0])[:-len(".Target.cs")], "Linux", "Development", f"-project={projet}", "-waitmutex")
     carte = os.path.join(os.path.dirname(projet), "Content/Nuages/Ciel.umap")
-    if "--scene" in sys.argv or not os.path.isfile(carte):
+    # La carte est refaite quand scene.py a change ; l'ancienne est gardee dans Saved
+    marque, version = os.path.join(os.path.dirname(projet), "Saved/nuages_scene.txt"), hashlib.sha1(open(f"{ICI}/scene.py", "rb").read()).hexdigest()
+    if "--scene" in sys.argv or not os.path.isfile(carte) or not os.path.isfile(marque) or open(marque).read() != version:
+        os.makedirs(os.path.dirname(marque), exist_ok=True); os.environ["NUAGES_ICI"] = ICI
+        if os.path.isfile(carte): shutil.move(carte, os.path.join(os.path.dirname(marque), time.strftime("Ciel_%Y%m%d_%H%M%S.umap")))
         lance("Creation de la scene (Unreal s'ouvre puis se referme ; long la premiere fois)", editeur, projet, f"-ExecutePythonScript={ICI}/scene.py", "-stdout", "-FullStdOutLogOutput", "-nosplash")
         if not os.path.isfile(carte): sys.exit("La scene n'a pas ete creee. Envoie-moi les lignes contenant « Python » ou « Nuages » ci-dessus.")
-    print("\n== Ouverture d'Unreal : appuie sur Play (Alt+P). Fleches et souris pour voler, E et Q pour monter et descendre, Echap pour quitter.", flush=True)
+        open(marque, "w").write(version)
+    print("\n== Ouverture d'Unreal : appuie sur Play (Alt+P). ZQSD et souris pour voler, Maj pour aller vite, E et A pour monter et descendre, Echap pour quitter.", flush=True)
     subprocess.Popen([editeur, projet, "/Game/Nuages/Ciel"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 

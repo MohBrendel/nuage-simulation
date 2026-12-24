@@ -1,13 +1,24 @@
-// Ce que la simulation donne a voir : une texture 3D lue par le materiau des nuages d'Unreal.
-// r : opacite du nuage (1/m), g : opacite de la pluie et de la grele (1/m), b : part de glace
+// Ce que la simulation donne a voir et a entendre, propre a Unreal.
+#if NOYAU == SONDE                                          // autour de la camera : vent (m/s), pluie et grele au sol dessous (mm/h). Pour le son
+int3 p_sonde;
+[numthreads(1, 1, 1)] void Calcule(uint3 fil : SV_DispatchThreadID) {
+  int3 c = p_sonde; if (any(c.xy < 0) || any(c.xy >= p_n)) return;
+  int k = clamp(c.z, 0, p_nz-1), t = T(); float2 e = 0.;
+  if (c.z < p_nz) b_vmax[1] = asuint(length(float3(champ(0,k,c.y,c.x) + champ(0,k,c.y,c.x+1), champ(1,k,c.y,c.x) + champ(1,k,c.y+1,c.x), champ(2,k,c.y,c.x) + champ(2,k+1,c.y,c.x)))*.5);
+  for (int a = 0; a < 9; a++) { int j = tour(c.y + a/3 - 1), i = tour(c.x + a%3 - 1), o = I(sol(j, i), j, i); float2 q = r(sol(j, i))*max(float2(b_s[5*t+o], b_s[6*t+o]), 1e-12); e += q*float2(14.16*pow(q.x, .1364), 10.*pow(q.y, .125)); }
+  b_vmax[2] = asuint(e.x*400.); b_vmax[3] = asuint(e.y*400.);
+}
+#else
+// r : opacite du nuage (1/m), g : opacite de la pluie (1/m), b : part de glace
 RWTexture3D<float4> image;
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
 #if NOYAU == BRUIT                                          // bruit de detail prepare par visite.py, avec une maille recopiee au bord pour qu'il se repete sans couture
   int o = 4*((int(fil.z)*97 + int(fil.y))*97 + int(fil.x)); if (all(fil < 97u)) image[fil] = float4(b_s[o], b_s[o+1], b_s[o+2], b_s[o+3]);
 #else
   int i = int(fil.x), j = int(fil.y), k = int(fil.z); if (i >= p_n || j >= p_n || k >= p_nz) return;
-  int o = I(k, j, i), t = T(); float f = liquide((b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(k)), x = r(k)*b_eau[o], g = r(k)*max(b_s[6*t+o], 0.);
-  // Comme visite.py : 150 gouttes par cm3, cristaux de 35 microns, grelons de 0,7 mm
-  image[fil] = float4(11.67*pow(max(x*f, 1e-12), .6667) + 1.5*x*(1. - f)/.0321, 1.2e-4*pow(51000.*pow(max(r(k)*b_s[5*t+o], 1e-9), 1.1364), .81) + 1.5*g/.28, 1. - f, 0.);
+  int o = I(k, j, i), t = T(); float T_ = (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(k), f = liquide(T_), x = r(k)*b_eau[o], g = 1.5*r(k)*max(b_s[6*t+o], 0.)/.28, gel = saturate((283. - T_)/10.);
+  // Comme visite.py : 150 gouttes par cm3, cristaux de 35 microns, grelons de 0,7 mm. En altitude la grele est melee de neige : elle fait corps avec le nuage
+  image[fil] = float4(11.67*pow(max(x*f, 1e-12), .6667) + 1.5*x*(1. - f)/.0321 + 5.*g*gel, (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(k)*b_s[5*t+o], 1e-9), 1.1364), .81) + .2*g), 1. - f, 0.);
 #endif
 }
+#endif
