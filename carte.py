@@ -3,7 +3,7 @@ import os
 import numpy as np
 
 ICI = os.path.dirname(os.path.abspath(__file__))
-NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE".split()
+NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE GLISSE MOYENNE AJOUTE".split()
 f32 = lambda a: np.ascontiguousarray(a, np.float32)
 
 
@@ -22,19 +22,40 @@ class Carte:
         self.ctx, self.n, self.nz, self.H, self.N = ctx, n, nz, H, n * n * nz; code = open(os.path.join(ICI, "nuage.comp"), encoding="utf-8").read()
         noms = "".join(f"#define {k} {i}\n" for i, k in enumerate(NOYAUX)) + ("#define MER\n" if mer else "")
         self.p = {k: ctx.compute_shader(f"#version 430\n{noms}#define NOYAU {k}\n{code}") for k in NOYAUX}
-        # Niveaux de la multigrille : on divise par deux tant que c'est possible
-        self.niveaux, m, mz, place, r, rf, h = [], n, nz, 0, f32(profils[0]), f32(profils[1]), f32(relief); niv = []; o = 0
+        place = self.multigrille(profils, relief)
+        vide = lambda taille: ctx.buffer(np.zeros(taille, np.float32))
+        self.etat = ctx.buffer(np.concatenate([self.coeur(a).ravel() for a in etat])); self.A, self.B = (ctx.buffer(reserve=self.etat.size) for _ in range(2))
+        self.eau, self.phi, self.rhs, self.compte = vide(2 * self.N), vide(place), vide(place), vide(4 * n * n); self.profils = ctx.buffer(self.colonnes(profils))
+        self.surf = ctx.buffer(np.stack([f32(a) for a in surface])); self.vmax = ctx.buffer(np.zeros(1, np.uint32))
+        for i, b in ((3, self.eau), (4, self.profils), (5, self.phi), (6, self.rhs), (7, self.niv), (8, self.surf), (9, self.compte), (10, self.vmax)): b.bind_to_storage_buffer(i)
+        self.dx = constantes["dx"]; self.u = dict(n=n, nz=nz, **self.niveaux[0], **constantes); self.pression = 0.; self.restes = []
+        for p in self.p.values(): self.regle(p, self.u)
+
+    def multigrille(self, profils, relief):
+        """Niveaux de la multigrille : on divise par deux tant que c'est possible. Rend la taille totale."""
+        self.niveaux, m, mz, place, r, rf, h, niv, o = [], self.n, self.nz, 0, f32(profils[0]), f32(profils[1]), f32(relief), [], 0
         while True:
             self.niveaux.append(dict(m=m, mz=mz, o_ici=place, o_prof=o, o_sol=o + 2 * mz + 1)); niv += [r[:mz], rf[:mz + 1], h.ravel()]; o += 2 * mz + 1 + m * m; place += m * m * mz
             if m % 2 or mz % 2 or min(m, mz) <= 4: break
             m, mz, r, rf, h = m // 2, mz // 2, r[:mz].reshape(-1, 2).mean(1), rf[:mz + 1:2], h.reshape(m // 2, 2, m // 2, 2).mean((1, 3)) / 2
-        plein = lambda a: np.pad(f32(a), (1, nz + 1 - len(a)), mode="edge"); vide = lambda taille: ctx.buffer(np.zeros(taille, np.float32))
-        self.etat = ctx.buffer(np.concatenate([self.coeur(a).ravel() for a in etat])); self.A, self.B = (ctx.buffer(reserve=self.etat.size) for _ in range(2))
-        self.eau, self.phi, self.rhs, self.compte = vide(2 * self.N), vide(place), vide(place), vide(4 * n * n); self.profils = ctx.buffer(np.concatenate([plein(a) for a in profils]))
-        self.surf = ctx.buffer(np.stack([f32(a) for a in surface])); self.vmax = ctx.buffer(np.zeros(1, np.uint32))
-        for i, b in ((3, self.eau), (4, self.profils), (5, self.phi), (6, self.rhs), (7, ctx.buffer(np.concatenate(niv))), (8, self.surf), (9, self.compte), (10, self.vmax)): b.bind_to_storage_buffer(i)
-        self.dx = constantes["dx"]; self.u = dict(n=n, nz=nz, **self.niveaux[0], **constantes); self.pression = 0.; self.restes = []
-        for p in self.p.values(): self.regle(p, self.u)
+        niv = np.concatenate(niv)
+        if hasattr(self, "niv"): self.niv.write(niv)
+        else: self.niv = self.ctx.buffer(niv)
+        return place
+
+    colonnes = lambda self, profils: np.concatenate([np.pad(f32(a), (1, self.nz + 1 - len(a)), mode="edge") for a in profils])
+
+    def decor(self, profils, relief):
+        """Change l'air de reference et le relief sans toucher a l'etat."""
+        self.profils.write(self.colonnes(profils)); self.multigrille(profils, relief)
+
+    def glisse(self, pas):
+        self.A.bind_to_storage_buffer(2); self.va("GLISSE", self.etat, pas=tuple(map(int, pas))); self.etat, self.A = self.A, self.etat; self.pression = 0.
+
+    def moyennes(self):
+        """u, v, th, q moyens a chaque hauteur, hors de la roche."""
+        y, z = self.n, self.nz; p = self.p["MOYENNE"]; self.etat.bind_to_storage_buffer(0); p.run(1, (y + 7) // 8, (z + 3) // 4); self.ctx.memory_barrier()
+        a = np.frombuffer(self.rhs.read(20 * y * z), np.float32).reshape(z, y, 5).sum(1, dtype=np.float64); return (a[:, :4] / np.maximum(a[:, 4:], 1)).T
 
     coeur = lambda self, a: f32(a[self.H:self.H + self.nz, self.H:-self.H, self.H:-self.H])
 

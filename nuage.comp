@@ -218,6 +218,26 @@ void main() {
   compte[2*n*n + l] += gagne;
 }
 
+#elif NOYAU == GLISSE                                       // le domaine avance de pas mailles sur la planete : l'air qui sort d'un cote rentre de l'autre
+uniform ivec2 pas; TAILLE(8, 8, 4);
+void main() {
+  CELLULE; ivec2 a = (c.xy + pas + 4*n)%n; int H = sol(j, i), t = T();
+  for (int f = 0; f < 7; f++) sortie[f*t + o] = f == 0 && k < max(H, sol(j, tour(i-1))) || f == 1 && k < max(H, sol(tour(j-1), i)) || f == 2 && k <= H ? 0. : s[f*t + I(k, a.y, a.x)];
+}
+
+#elif NOYAU == MOYENNE                                      // sommes par rangee de u v th q, hors de la roche, et nombre de mailles : 5 valeurs dans rhs
+TAILLE(1, 8, 4);
+void main() {
+  int j = int(gl_GlobalInvocationID.y), k = int(gl_GlobalInvocationID.z), t = T(); if (j >= n || k >= nz) return; float x[5] = float[5](0.,0.,0.,0.,0.);
+  for (int i = 0; i < n; i++) if (k >= sol(j, i)) { int o = I(k,j,i); x[0] += s[o]; x[1] += s[t+o]; x[2] += s[3*t+o]; x[3] += s[4*t+o]; x[4] += 1.; }
+  for (int a = 0; a < 5; a++) rhs[(k*n + j)*5 + a] = x[a];
+}
+
+#elif NOYAU == AJOUTE                                       // rapproche ces moyennes de l'air de la planete : ecarts dans les profils 11 a 14, en proportion pour l'eau
+PROFIL(du, 11) PROFIL(dv, 12) PROFIL(dth, 13) PROFIL(dq, 14)
+TAILLE(8, 8, 4);
+void main() { CELLULE; int t = T(); if (k < sol(j,i)) return; s[o] += du(k); s[t+o] += dv(k); s[3*t+o] += dth(k); s[4*t+o] *= dq(k); }
+
 #elif NOYAU == DECALE                                       // on change de point de vue pour suivre l'orage
 TAILLE(8, 8, 4);
 void main() { CELLULE; s[o] -= saute.x; s[T()+o] -= saute.y; }

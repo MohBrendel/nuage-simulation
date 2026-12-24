@@ -40,6 +40,20 @@ Ils ne sont pas dessinés d'avance : change les conditions et ils n'apparaissent
   L'entonnoir est plus fin que la grille : sa place et sa largeur sont tirées du tourbillon simulé, là où la pression baisse assez pour que l'air se condense.
 - **Supercellule** : l'orage entier, avec le vent qui change en montant. Il tourne, mais une tornade y reste rare, comme en vrai.
 
+## Un monde entier
+
+```bash
+python3 monde.py             # deux heures au-dessus d'une terre chaude, puis : python3 visite.py
+python3 monde.py 12 45       # ailleurs : latitude, longitude
+python3 planete.py           # la météo de toute la planète, dans rendu/planete.png
+```
+
+- **La planète** est une vraie sphère, sans pôle ni couture. L'air et l'eau y passent d'une maille à l'autre sans perte : pluie, évaporation, sol, rivières, mer.
+- **Autour de toi**, un domaine fin fait naître les nuages d'après cette météo. Il te suit et rend sa pluie à la planète, qui tient les comptes.
+- Elle est dix fois plus petite que la Terre (4 000 km de tour) et tourne dix fois plus vite sur elle-même, pour garder les mêmes tempêtes. Le jour dure 24 h.
+  `RAYON`, `ROTATION`, `JOUR`, `SAISON` et `MERS` se règlent en tête de `planete.py`.
+- Le relief est provisoire. Pour mettre le tien, il suffit d'une fonction `altitude` qui rend toujours la même hauteur au même endroit.
+
 ## En ligne de commande
 
 ```bash
@@ -97,6 +111,7 @@ python3 nuage.py --equilibre # à la longue, pluie = évaporation (quelques minu
 python3 visite.py --test     # lumière renvoyée par une couche nuageuse
 python3 atlas.py --test      # noms admis et refusés
 python3 scenes.py --test ; python3 son.py
+python3 planete.py --test ; python3 monde.py --test   # conservation, tour du monde
 python3 carte.py             # la carte graphique trouve-t-elle le meme resultat que le processeur, et combien de fois plus vite
 ```
 
@@ -108,6 +123,7 @@ python3 carte.py             # la carte graphique trouve-t-elle le meme resultat
 - `atlas.py` : dessin des nuages de l'atlas ; `electrique.py` : phénomènes électriques
 - `scenes.py` : scènes prêtes à observer ; `son.py` : vent, pluie, grêle
 - `carte.py`, `nuage.comp` : la même simulation sur la carte graphique (OpenGL 4.3), utilisée d'office si elle est là ; `CARTE = 0` garde le processeur
+- `planete.py`, `planete.c` : la planète ; `monde.py` : le domaine fin qui suit le joueur
 - `visite.py`, `visite.glsl` : rendu sur la carte graphique
 - `vdb.py` : export VDB facultatif pour Unreal, Blender ou Houdini
   (`sudo apt install python3-openvdb`, puis `/usr/bin/python3 vdb.py`)
