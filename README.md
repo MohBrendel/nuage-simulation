@@ -115,6 +115,11 @@ puis vit à 20 fois la vitesse réelle. ZQSD et souris pour voler, Maj pour alle
 L'acteur `Nuages` règle la vitesse du temps, le temps de formation, la vitesse de vol, le son, le nombre d'éclairs, la taille des bourgeons et le départ (`orage`, `nuage`, `tornade`, `cyclone`).
 Les éclairs suivent la charge calculée dans le nuage ; leur couleur va du blanc doré (courant faible) au bleu violet (courant fort), et le tonnerre arrive à 340 m/s.
 Le projet passe en niveau graphique SM5 sous Linux, car SM6 exige une carte plus récente que les RX 5000 (sans SM6, pas de Nanite).
+
+Le rendu est le nôtre (`Nuages/Shaders/Rendu.ush`), d'après *Nubis Cubed* (Schneider, SIGGRAPH 2023) : grands pas dans le vide, petits pas près de la surface, lumière calculée d'avance dans la grille.
+`python3 unreal/apercu.py` montre un orage sans Unreal, avec exactement ces shaders, et mesure le grain.
+Pour remplacer un son par un vrai enregistrement, pose un `.wav` du même nom dans `unreal/sons/` (`tonnerre0` à `2` proches, `3` à `5` moyens, `6` à `8` lointains, `vent`, `pluie`, `grele`, `tempete`) et relance `installe.py`.
+
 Pour l'instant : sol plat, pas de vent de fond ni de cycle du jour.
 
 ## Vérifier

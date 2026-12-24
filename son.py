@@ -42,6 +42,39 @@ class Ambiance:
         return np.tanh(2.5 * (x + large[:n])).astype(np.float32)
 
 
+def tonnerre(D, graine=0, taux=44100):
+    """Coup de tonnerre entendu a D metres, stereo. Le canal, sinueux et ramifie, claque sur toute sa longueur ; le son arrive dans le desordre, l'air mange les aigus, le relief
+    renvoie des echos. Reperes mesures : claquements vers 100 Hz, roulement vers 50 Hz, 5 a 30 s (Few 1969 ; Bhartendu ; Zhu et Stensrud 2019). Compression et souffle : Fineberg 2022."""
+    from scipy.signal import butter, sosfilt, fftconvolve
+    a = np.random.default_rng(graine); passe = lambda x, bas, haut: sosfilt(butter(2, [bas, min(haut, taux * .45)], "band", fs=taux, output="sos"), x, axis=0)
+    def marche(p, vise, pas, tord):                               # le canal avance vers son but en zigzaguant, a deux echelles
+        pts, derive = [p], np.zeros(3)
+        while np.linalg.norm(vise - pts[-1]) > pas and len(pts) < 4000:
+            u = vise - pts[-1]; derive = .93 * derive + a.normal(0, .22, 3) * tord; u = u / np.linalg.norm(u) + derive + a.normal(0, .5, 3) * tord; pts.append(pts[-1] + pas * u / np.linalg.norm(u))
+        return np.array(pts)
+    pied, haut = np.array([D, 0., 0.]), np.array([D + a.normal(0, 900), a.normal(0, 900), a.uniform(4500, 6500)]); o = a.uniform(-1, 1, 2); canaux = [(marche(haut, pied, 9., 1.), 1.)]
+    for _ in range(2): canaux.append((marche(haut, haut + [*(a.normal(0, 1, 2) * 4500), a.normal(0, 700)], 14., 1.), .5))      # la partie cachee dans le nuage fait durer le roulement
+    for _ in range(5): c = canaux[0][0]; q = c[a.integers(len(c) // 4, len(c) - 5)]; canaux.append((marche(q, q + [*a.normal(0, 700, 2), -a.uniform(200, 900)], 9., 1.), .3))
+    P = np.concatenate([(c[1:] + c[:-1]) / 2 for c, _ in canaux]); A = np.concatenate([np.diff(c, axis=0) for c, _ in canaux]); F = np.concatenate([np.full(len(c) - 1, f) for c, f in canaux])
+    r = np.maximum(np.linalg.norm(P, axis=1), 40.); l = np.linalg.norm(A, axis=1); cote = np.sqrt(np.maximum(1 - ((A * P).sum(1) / (l * r))**2, 0)); force = F * l * (.05 + cote**10) / r      # un segment vu de cote claque bien plus fort
+    t0 = r.min() / 340; duree = min(np.ptp(r) / 340 + 6, 28); n = int(duree * taux); x = np.zeros((n, 2)); quand = r / 340 - t0
+    for coup, puissance in zip(np.cumsum([0, *a.uniform(.04, .16, a.integers(1, 4))]), (1., .6, .5, .4)):
+        ii = ((quand + coup) * taux).astype(int); ok = ii < n - 1; g = force * puissance * np.repeat(a.lognormal(0, 1.1, len(r) // 22 + 1), 22)[:len(r)] * a.lognormal(0, .4, len(r)); pan = .5 + .35 * np.clip(P[:, 1] / r + a.normal(0, .15, len(r)), -1, 1)
+        for v in (0, 1): x[:, v] += np.bincount(ii[ok], (g * (pan if v else 1 - pan))[ok], n)
+    m = int((.0075 if D < 1500 else .0095) * taux); u = np.linspace(0, 1, m); onde = (1 - 2 * u) * np.minimum(1, np.minimum(u, 1 - u) * 25); x = fftconvolve(x, onde[:, None], axes=0)[:n]      # onde de choc en N, 8 a 10 ms : un pic vers 100 Hz
+    brut = x / abs(x).max(); souffle = a.standard_normal((n, 2)); env = np.sqrt(fftconvolve(brut**2, np.exp(-np.arange(int(.12 * taux)) / (.03 * taux))[:, None], axes=0)[:n].clip(0)); env /= env.max()
+    f = np.fft.rfftfreq(2 * n, 1 / taux)[:, None]; air = np.exp(-(D + 300) * (f / 1000)**1.4 * 6e-4 - (f / (300 + 1.6e6 / (D + 250)))**1.5 * .5); perd = lambda s: np.fft.irfft(np.fft.rfft(s, 2 * n, axis=0) * air, 2 * n, axis=0)[:n]
+    s = brut + .55 * env * passe(souffle, 120, 900) + .35 * env**1.5 * passe(souffle, 900, 7000)                   # le front de choc, froisse par la turbulence, siffle et craque
+    if D < 1500:                                                  # tout pres : l'air se dechire juste avant le coup
+        k = int(.22 * taux); d = passe(a.standard_normal((n, 2)) * (a.random((n, 1)) < .06) * 5, 1500, 9000); rampe = np.zeros((n, 1)); rampe[:k, 0] = np.linspace(.05, 1, k)**2; s = np.concatenate([.5 * d[:k] * rampe[:k], s[:-k]])
+    s = perd(s); s = s + .8 * passe(s, 150, 900); echo = np.zeros((int(5 * taux), 2)); tt = np.arange(len(echo)) / taux; echo[:] = passe(a.standard_normal(echo.shape), 40, 700) * np.exp(-tt / (.9 + D / 9000))[:, None]
+    for _ in range(6): k = int(a.uniform(.35, 3.2) * taux); echo[k:k + 400] += a.normal(0, 6, 2) * np.hanning(400)[:, None]                 # collines et nuages renvoient le son
+    mouille = np.stack([fftconvolve(s[:, v], echo[:, v])[:n] for v in (0, 1)], 1); s = s / abs(s).max() + (.12 + .28 * min(D / 6000, 1)) * mouille / abs(mouille).max()
+    gronde = passe(a.standard_normal((n, 2)), 35, 110); e2 = fftconvolve(env.mean(1), np.exp(-np.arange(3 * taux) / (1.1 * taux)))[:n]; e2 /= e2.max(); lent = np.interp(np.arange(n) / taux, np.arange(0, duree + 1, .23), a.uniform(.25, 1, len(np.arange(0, duree + 1, .23))))
+    s = s + .28 * (gronde / gronde.std() * .33) * (e2 * lent)[:, None]; s /= abs(s).max(); s = np.sign(s) * abs(s)**.8                         # nos enceintes n'ont pas la dynamique du ciel
+    s = sosfilt(butter(2, 32, "high", fs=taux, output="sos"), s, axis=0); s *= np.minimum(1, (n - np.arange(n)) / (2.5 * taux))[:, None]; return (s / abs(s).max() * .95).astype(np.float32)
+
+
 def diffuse(ecoute, volume, fini):
     """Joue l'ambiance en continu dans un fil a part. ecoute() rend les niveaux du moment ; fini() dit quand s'arreter."""
     for nom, options in (("pacat", ["--playback", "--raw", "--format=s16le", f"--rate={TAUX}", "--channels=2", "--latency-msec=200"]), ("aplay", ["-q", "-t", "raw", "-f", "S16_LE", "-r", str(TAUX), "-c", "2", "-B", "300000", "-"])):
@@ -65,6 +98,9 @@ def tests():
     v = [niveau(vent=x) for x in (0, 5, 15, 35)]; print("Vent 0, 5, 15, 35 m/s :", np.round(v, 3)); assert v[0] == 0 and v[0] < v[1] < v[2] < v[3] < .8
     print(f"Hauteur du son (Hz) : tornade {aigu(tornade=60):.0f}, vent {aigu(vent=15):.0f}, grele {aigu(grele=20):.0f}, pluie {aigu(pluie=20):.0f}"); assert aigu(tornade=60) < aigu(vent=15) < aigu(grele=20) < aigu(pluie=20)
     a = Ambiance(2); x = np.concatenate([a.morceau(4410, vent=20, pluie=10, grele=5) for _ in range(6)]); s = abs(np.diff(x, axis=0)); assert s[4408::4410].max() <= s.max()       # pas de claquement entre les morceaux
+    for D, haut in ((500, 260), (8000, 130)):                      # le tonnerre : audible sur de petites enceintes, plus grave et plus long au loin
+        x = tonnerre(D, 1).mean(1); F = abs(np.fft.rfft(x))**2; f = np.fft.rfftfreq(len(x), 1 / 44100); p = lambda a, b: F[(f >= a) & (f < b)].sum() / F.sum(); c = f[np.cumsum(F).searchsorted(F.sum() / 2)]
+        print(f"Tonnerre a {D} m : {len(x) / 44100:.0f} s, moitie de l'energie sous {c:.0f} Hz, {100 * p(100, 1000):.0f} % entre 100 et 1000 Hz, {100 * p(1000, 9000):.1f} % au-dessus"); e = np.sqrt(np.convolve(x**2, np.ones(8820) / 8820)[::4410]); assert 45 < c < haut and p(100, 1000) > .15 and e.max() > 3 * np.median(e)
     print("Tout est bon.")
 
 

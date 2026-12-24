@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare l'etat de depart d'une scene pour le plugin Unreal : python3 unreal/exporte.py orage [resolution]  ->  Nuages/Donnees/orage.bin
 Meme fonction de depart que nuage.py : on l'arrete juste avant le premier pas de temps."""
-import os, sys
+import glob, os, shutil, sys
 import numpy as np
 ICI = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(ICI))
 import carte, nuage
@@ -34,16 +34,14 @@ def domes(n=96):
 
 
 def sons():
-    """Fonds sonores en boucle (son.py) et coups de tonnerre a trois distances (visite.py), en .wav pour scene.py."""
-    from son import Ambiance, TAUX
-    from visite import Eclair, ecrit_son
+    """Fonds sonores en boucle (son.py) et coups de tonnerre a trois distances, en .wav pour scene.py."""
+    from son import Ambiance, TAUX, tonnerre
+    from visite import ecrit_son
     d = os.path.join(ICI, "Nuages/Donnees"); os.makedirs(d, exist_ok=True); n, f = 12 * TAUX, TAUX
     for nom, k in (("vent", dict(vent=20)), ("pluie", dict(pluie=20)), ("grele", dict(grele=20)), ("tempete", dict(vent=25, tornade=45))):
         a = Ambiance(4); a.morceau(TAUX, **k); x = a.morceau(n + f, **k); r = np.linspace(0, 1, f)[:, None]; x[:f] = x[:f] * np.sqrt(r) + x[n:] * np.sqrt(1 - r); ecrit_son(x[:n], os.path.join(d, f"son_{nom}.wav"))      # la fin se fond dans le debut
-    alea = np.random.default_rng(5)
-    for i, D in enumerate((400, 2500, 8000)):
-        e = object.__new__(Eclair); z = np.linspace(0, 6000, 90); p = np.stack([np.cumsum(alea.normal(0, 45, 90)), np.cumsum(alea.normal(0, 45, 90)), z], 1); e.coups, e.forces = np.array([0., .07, .16]), np.array([1., .6, .5])
-        e.segments = np.concatenate([p[:-1], p[1:], np.ones((89, 1))], 1).astype(np.float32); x = e.tonnerre((D, 0, 5), (0, 1, 0))[1]; ecrit_son(x / max(abs(x).max(), 1e-6) * .9, os.path.join(d, f"son_tonnerre{i}.wav"))
+    for i in range(9): ecrit_son(tonnerre((500, 3000, 9000)[i // 3], 10 * (i // 3) + i % 3), os.path.join(d, f"son_tonnerre{i}.wav"), 44100)      # 0 a 2 proches, 3 a 5 moyens, 6 a 8 lointains
+    for f in glob.glob(os.path.join(ICI, "sons/*.wav")): shutil.copy2(f, os.path.join(d, "son_" + os.path.basename(f)))      # un vrai enregistrement du meme nom passe devant : tonnerre0.wav, pluie.wav...
 
 
 def exporte(nom, n=None):

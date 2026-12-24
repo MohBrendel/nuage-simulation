@@ -10,7 +10,7 @@ import carte
 
 SORTIE = os.path.join(ICI, "Nuages/Shaders/Nuage.usf")
 TAMPONS = "s avant sortie eau prof phi rhs niv surf compte vmax".split()
-NOYAUX = carte.NOYAUX + ["MONTRE", "BRUIT", "SONDE", "COUVRE"]    # ceux-la, propres a Unreal, sont dans Montre.ush
+NOYAUX = carte.NOYAUX + ["MONTRE", "BRUIT", "SONDE", "COUVRE", "SUIT", "DEPLACE", "MELANGE"]    # ceux-la, propres a Unreal, sont dans Montre.ush
 
 
 def traduit():
@@ -47,7 +47,7 @@ def verifie():
         a, b = f"{d}/{noyau}{mer}.comp", f"{d}/{noyau}{mer}.spv"; open(a, "w").write(f"#define NOYAU {noyau}\n#define MER {int(mer)}\n" + source)
         r = subprocess.run(["glslangValidator", "-D", "-V", "-S", "comp", "-e", "Calcule", "--auto-map-bindings", "--auto-map-locations", "-o", b, a], capture_output=True, text=True); assert not r.returncode, noyau + r.stdout
         return subprocess.run(["spirv-cross", b, "--version", "430", "--no-es", "--glsl-emit-ubo-as-plain-uniforms"], capture_output=True, text=True, check=True).stdout
-    for n in ("MONTRE", "BRUIT", "SONDE", "COUVRE"): glsl(n, False)
+    for n in NOYAUX[NOYAUX.index("MONTRE"):]: glsl(n, False)
     class Programme:                                              # memes noms de reglages que nuage.comp, pour que carte.py s'en serve sans rien savoir
         def __init__(self, p): self.p, self.glo = p, p.glo; self.noms = {k.split(".")[-1]: k for k in p}
         def nom(self, k): return self.noms.get("p_" + ("gros_" + k.lower() if k.isupper() else k))

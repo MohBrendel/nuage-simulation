@@ -22,6 +22,9 @@
 #define BRUIT 19
 #define SONDE 20
 #define COUVRE 21
+#define SUIT 22
+#define DEPLACE 23
+#define MELANGE 24
 RWStructuredBuffer<float> b_s;
 RWStructuredBuffer<float> b_avant;
 RWStructuredBuffer<float> b_sortie;

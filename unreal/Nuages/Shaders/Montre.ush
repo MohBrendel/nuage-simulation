@@ -19,18 +19,49 @@ float2 opaque(int o, int k) {
   int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
   int o = I(c.z, c.y, c.x); float2 q = opaque(o, c.z); b_rhs[o] = c.z >= p_nz-3 ? 0. : saturate(q.x/(.02 - .012*q.y));
 }
+#elif NOYAU == SUIT                                         // chemin parcouru par l'air (m), sur une grille deux fois plus grossiere : deux jeux, remis a zero a tour de role. Les bourgeons le suivent
+float3 chemin(int a, int3 c) { int m = p_n/2, o = a + 6*((clamp(c.z, 0, p_nz/2-1)*m + (c.y + m)%m)*m + (c.x + m)%m); return float3(b_avant[o], b_avant[o+1], b_avant[o+2]); }
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
+  int m = p_n/2; int3 c = int3(fil); if (any(c.xy >= m) || c.z >= p_nz/2) return;
+  int k = 2*c.z, j = 2*c.y, i = 2*c.x; float3 u = 0.;
+  for (int a = 0; a < 8; a++) { int z = k + (a>>2), y = j + (a>>1&1), x = i + (a&1); u += .125*float3(.5*(champ(0,z,y,x) + champ(0,z,y,x+1)), .5*(champ(1,z,y,x) + champ(1,z,y+1,x)), .5*(champ(2,z,y,x) + champ(2,z+1,y,x))); }
+  float3 pas = u*p_dt, f = float3(c) - pas/(2.*p_dx), b = floor(f), w = f - b;
+  for (int s = 0; s < 2; s++) {
+    float3 q = 0.; for (int n = 0; n < 8; n++) { int3 g = int3(n&1, n>>1&1, n>>2); float3 v = lerp(1. - w, w, float3(g)); q += v.x*v.y*v.z*chemin(3*s, int3(b) + g); }
+    if (((p_couleur>>s) & 1) != 0) q = 0.; else q += pas;
+    int o = 3*s + 6*((c.z*m + c.y)*m + c.x); b_sortie[o] = q.x; b_sortie[o+1] = q.y; b_sortie[o+2] = q.z;
+  }
+}
 #else
 RWTexture3D<float4> image;
+#if NOYAU == MELANGE                                        // entre deux etats calcules, l'image du moment
+Texture3D<float4> ima, imb;
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) { image[fil] = lerp(ima.Load(int4(fil, 0)), imb.Load(int4(fil, 0)), p_h_); }
+#elif NOYAU == DEPLACE                                      // les deux jeux l'un sur l'autre. y s'inverse dans Unreal
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
+  int m = p_n/2, z = p_nz/2; int3 c = int3(fil); if (any(c.xy >= m) || c.z >= 2*z) return;
+  int o = (c.z >= z ? 3 : 0) + 6*(((c.z%z)*m + c.y)*m + c.x); image[fil] = float4(b_s[o], -b_s[o+1], b_s[o+2], 0.);
+}
+#else
+float3 p_soleil;
+float couvre(float3 f) {                                    // couverture en un point quelconque de la grille
+  float3 b = floor(f), w = f - b; float s = 0.; if (f.z >= float(p_nz)) return 0.;
+  for (int a = 0; a < 8; a++) { int3 g = int3(a&1, a>>1&1, a>>2), c = int3(b) + g; float3 v = lerp(1. - w, w, float3(g)); s += v.x*v.y*v.z*b_rhs[I(clamp(c.z, 0, p_nz-1), (c.y%p_n + p_n)%p_n, (c.x%p_n + p_n)%p_n)]; }
+  return s;
+}
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
 #if NOYAU == BRUIT                                          // bruit prepare par exporte.py, avec une maille recopiee au bord pour qu'il se repete sans couture
   int o = 4*((int(fil.z)*97 + int(fil.y))*97 + int(fil.x)); if (all(fil < 97u)) image[fil] = float4(b_s[o], b_s[o+1], b_s[o+2], b_s[o+3]);
 #else
-  // r : opacite du nuage, g : opacite de la pluie, b : part de glace, a : couverture adoucie sur deux mailles, qui dit a quelle distance est la surface
+  // r : epaisseur du nuage vers le soleil, en log2(1 + x) ; g : opacite de la pluie ; b : part de ciel visible ; a : couverture adoucie sur deux mailles, qui dit a quelle distance est la surface
   int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
   int o = I(c.z, c.y, c.x), t = T(); float2 q = opaque(o, c.z); float gel = saturate((283. - (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(c.z))/10.), S = 0.;
   for (int e = 1; e < 3; e++) for (int a = 0; a < 27; a++) { int3 d = int3(a%3, a/3%3, a/9) - 1; S += b_rhs[I(clamp(c.z + e*d.z, 0, p_nz-1), tour(c.y + e*d.y), tour(c.x + e*d.x))]/float(2 << (3 + abs(d.x) + abs(d.y) + abs(d.z))); }
-  image[fil] = float4(q.x, (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(c.z)*b_s[5*t+o], 1e-9), 1.1364), .81) + .3*r(c.z)*max(b_s[6*t+o], 0.)/.28), q.y, S);
+  float tau = 0., dessus = 0., long_ = 120., x = 0.; for (int n = 0; n < 12; n++) { tau += .06*long_*couvre(float3(c) + p_soleil*(x + .5*long_)/p_dx); x += long_; long_ *= 1.32; }
+  for (int h = 1; h < 6; h++) dessus += couvre(float3(c) + float3(0., 0., float(h*h)*90./p_dx));
+  image[fil] = float4(log2(1. + tau), (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(c.z)*b_s[5*t+o], 1e-9), 1.1364), .81) + .3*r(c.z)*max(b_s[6*t+o], 0.)/.28), exp(-.42*dessus), S);
 #endif
 }
+#endif
 #endif
 #endif

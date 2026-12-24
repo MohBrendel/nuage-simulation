@@ -12,6 +12,7 @@ class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UPointLightComponent;
 class USoundBase;
+class UStaticMeshComponent;
 class UTextureRenderTargetVolume;
 class UVolumetricCloudComponent;
 struct FNuageSimu;
@@ -95,16 +96,20 @@ public:
 	float Bourgeons = 1.f;
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
-	TObjectPtr<UTextureRenderTargetVolume> ImageA;
+	TObjectPtr<UTextureRenderTargetVolume> Image;
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
-	TObjectPtr<UTextureRenderTargetVolume> ImageB;
+	TObjectPtr<UTextureRenderTargetVolume> Glisse;
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UTextureRenderTargetVolume> Bruit;
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UMaterialInterface> Matiere;
+
+	/** Nuage simplifie, invisible : il fait l'ombre au sol et assombrit le ciel. */
+	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
+	TObjectPtr<UMaterialInterface> MatiereOmbre;
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UMaterialInterface> MatiereEclair;
@@ -113,12 +118,16 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TArray<TObjectPtr<USoundBase>> Fonds;
 
-	/** Tonnerre proche, moyen, lointain. */
+	/** Tonnerres : trois proches, trois moyens, trois lointains. */
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TArray<TObjectPtr<USoundBase>> Tonnerres;
 
 	UPROPERTY(VisibleAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UVolumetricCloudComponent> Ciel;
+
+	/** Boite dans laquelle les nuages sont dessines. */
+	UPROPERTY(VisibleAnywhere, Category = "Nuages|Rendu")
+	TObjectPtr<UStaticMeshComponent> Boite;
 
 	UPROPERTY(VisibleAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UInstancedStaticMeshComponent> Canal;
@@ -143,7 +152,7 @@ private:
 
 	TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> Simu;
 	double Horloge = 0., ChargeVue = 0.;
-	float Reserve = 0.f, Loin = 0.f;
+	float Reserve = 0.f;
 	FNuageEclair Eclair;
 	TArray<FNuageTonnerre> EnRoute;
 };
