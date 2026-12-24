@@ -346,7 +346,7 @@ ANuages::ANuages()
 	Canal->SetupAttachment(RootComponent); Canal->SetCollisionEnabled(ECollisionEnabled::NoCollision); Canal->SetCastShadow(false);
 	Canal->SetMobility(EComponentMobility::Movable);
 	Lueur = CreateDefaultSubobject<UPointLightComponent>(TEXT("Lueur"));
-	Lueur->SetupAttachment(RootComponent); Lueur->IntensityUnits = ELightUnits::Candelas; Lueur->Intensity = 0.f; Lueur->AttenuationRadius = 3000000.f; Lueur->SetCastShadow(false); Lueur->SetMobility(EComponentMobility::Movable);
+	Lueur->SetupAttachment(RootComponent); Lueur->IntensityUnits = ELightUnits::Candelas; Lueur->Intensity = 0.f; Lueur->AttenuationRadius = 3000000.f; Lueur->CastShadows = false; Lueur->SetMobility(EComponentMobility::Movable);
 }
 
 void ANuages::BeginPlay()
