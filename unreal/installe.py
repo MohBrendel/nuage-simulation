@@ -29,6 +29,8 @@ def sm5(texte):
 
 def accueil(texte):
     """DefaultEngine.ini : le jeu compile s'ouvre sur notre carte."""
+    # Unreal 5.8 prepare d'avance un shader que le pilote AMD de Linux ne sait pas compiler, et le jeu s'arrete (ACO ERROR store_deref) : forums.unrealengine.com/t/2771073
+    texte = ini(texte, "[ConsoleVariables]", "r.PSOPrecaching", ["r.PSOPrecaching=0"])
     return ini(texte, "[/Script/EngineSettings.GameMapsSettings]", "GameDefaultMap=", ["GameDefaultMap=/Game/Nuages/Ciel.Ciel"])
 
 
@@ -64,7 +66,7 @@ def lance(quoi, *commande):
 
 def jeu(projet, ue):
     """Compile le jeu dans le dossier Jeu du projet, y pose les scenes, puis le lance."""
-    d = os.path.dirname(projet); change(os.path.join(d, "Config/DefaultEngine.ini"), accueil, "Carte de depart du jeu"); sortie = os.path.join(d, "Jeu")
+    d = os.path.dirname(projet); change(os.path.join(d, "Config/DefaultEngine.ini"), accueil, "Reglages du jeu"); sortie = os.path.join(d, "Jeu")
     lance("Compilation du jeu (10 a 30 minutes la premiere fois)", f"{ue}/Engine/Build/BatchFiles/RunUAT.sh", "BuildCookRun", f"-project={projet}", "-noP4", "-utf8output", "-platform=Linux", "-clientconfig=Development", "-build", "-cook", "-map=/Game/Nuages/Ciel", "-stage", "-pak", "-archive", f"-archivedirectory={sortie}")
     lanceur = sorted(glob.glob(f"{sortie}/Linux*/*.sh")); contenu = glob.glob(f"{sortie}/Linux*/*/Content")
     if not lanceur or not contenu: sys.exit(f"Le jeu compile est introuvable dans {sortie}. Envoie-moi les 40 dernieres lignes ci-dessus.")
@@ -106,6 +108,6 @@ if __name__ == "__main__":
         a = inscrit('{"FileVersion": 3, "Modules": [{"Name": "Nuage"}], "Plugins": [{"Name": "ModelingToolsEditorMode", "Enabled": true}]}', "/x"); assert inscrit(a, "/x") == a and '"Name": "Nuage"' in a and a.count("Enabled") == 4
         for x in ("", "[A]\nb=1\n", "[/Script/LinuxTargetPlatform.LinuxTargetSettings]\n+TargetedRHIs=SF_VULKAN_SM6\nc=2\n[/Script/WindowsTargetPlatform.WindowsTargetSettings]\n+TargetedRHIs=PCD3D_SM6\n"):
             b = sm5(x); assert sm5(b) == b and b.count("+TargetedRHIs=SF_VULKAN_SM5") == 1 and "+TargetedRHIs=SF_VULKAN_SM6" not in b and all(l in b for l in x.splitlines() if "VULKAN" not in l)
-        for x in ("", "[/Script/EngineSettings.GameMapsSettings]\nGameDefaultMap=/Engine/Maps/X\nEditorStartupMap=/Game/Y\n"): b = accueil(x); assert accueil(b) == b and b.count("GameDefaultMap=") == 1 and ("EditorStartupMap=/Game/Y" in b) == ("Editor" in x)
+        for x in ("", "[/Script/EngineSettings.GameMapsSettings]\nGameDefaultMap=/Engine/Maps/X\nEditorStartupMap=/Game/Y\n"): b = accueil(x); assert accueil(b) == b and b.count("GameDefaultMap=") == b.count("r.PSOPrecaching=0") == 1 and ("EditorStartupMap=/Game/Y" in b) == ("Editor" in x)
         print("Tout est bon.")
     else: main()
