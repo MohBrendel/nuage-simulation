@@ -10,7 +10,7 @@ import carte
 
 SORTIE = os.path.join(ICI, "Nuages/Shaders/Nuage.usf")
 TAMPONS = "s avant sortie eau prof phi rhs niv surf compte vmax".split()
-NOYAUX = carte.NOYAUX + ["MONTRE", "BRUIT"]                       # ces deux-la, propres a Unreal, sont dans Montre.ush
+NOYAUX = carte.NOYAUX + ["MONTRE", "BRUIT", "SONDE", "COUVRE"]    # ceux-la, propres a Unreal, sont dans Montre.ush
 
 
 def traduit():
@@ -30,7 +30,7 @@ def traduit():
     fin = t.rstrip(); assert fin.endswith("#endif")
     return "\n".join(["// Ecrit par unreal/traduit.py a partir de nuage.comp : ne pas modifier ici.", '#include "/Engine/Public/Platform.ush"',
         *(f"#define {n} {i}" for i, n in enumerate(NOYAUX)), *(f"RWStructuredBuffer<{'uint' if n == 'vmax' else 'float'}> b_{n};" for n in TAMPONS),
-        *(f"{types.get(ty, ty)} {noms[n]};" for ty, n in reglages), fin[:-6] + '#elif NOYAU == MONTRE || NOYAU == BRUIT\n#include "/Plugin/Nuages/Montre.ush"\n#endif', ""])
+        *(f"{types.get(ty, ty)} {noms[n]};" for ty, n in reglages), fin[:-6] + '#elif NOYAU >= MONTRE\n#include "/Plugin/Nuages/Montre.ush"\n#endif', ""])
 
 
 def verifie():
@@ -47,7 +47,7 @@ def verifie():
         a, b = f"{d}/{noyau}{mer}.comp", f"{d}/{noyau}{mer}.spv"; open(a, "w").write(f"#define NOYAU {noyau}\n#define MER {int(mer)}\n" + source)
         r = subprocess.run(["glslangValidator", "-D", "-V", "-S", "comp", "-e", "Calcule", "--auto-map-bindings", "--auto-map-locations", "-o", b, a], capture_output=True, text=True); assert not r.returncode, noyau + r.stdout
         return subprocess.run(["spirv-cross", b, "--version", "430", "--no-es", "--glsl-emit-ubo-as-plain-uniforms"], capture_output=True, text=True, check=True).stdout
-    for n in ("MONTRE", "BRUIT"): glsl(n, False)
+    for n in ("MONTRE", "BRUIT", "SONDE", "COUVRE"): glsl(n, False)
     class Programme:                                              # memes noms de reglages que nuage.comp, pour que carte.py s'en serve sans rien savoir
         def __init__(self, p): self.p, self.glo = p, p.glo; self.noms = {k.split(".")[-1]: k for k in p}
         def nom(self, k): return self.noms.get("p_" + ("gros_" + k.lower() if k.isupper() else k))

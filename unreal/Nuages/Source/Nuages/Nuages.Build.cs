@@ -6,6 +6,6 @@ public class Nuages : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine" });
-		PrivateDependencyModuleNames.AddRange(new string[] { "Projects", "RenderCore", "RHI" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "InputCore", "Projects", "RenderCore", "RHI" });
 	}
 }

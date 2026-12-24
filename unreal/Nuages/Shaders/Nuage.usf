@@ -20,6 +20,8 @@
 #define AJOUTE 17
 #define MONTRE 18
 #define BRUIT 19
+#define SONDE 20
+#define COUVRE 21
 RWStructuredBuffer<float> b_s;
 RWStructuredBuffer<float> b_avant;
 RWStructuredBuffer<float> b_sortie;
@@ -321,6 +323,6 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) { 
 #define FILS [numthreads(8, 8, 4)]
 
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) { CELLULE; b_s[o] -= p_saute.x; b_s[T()+o] -= p_saute.y; }
-#elif NOYAU == MONTRE || NOYAU == BRUIT
+#elif NOYAU >= MONTRE
 #include "/Plugin/Nuages/Montre.ush"
 #endif
