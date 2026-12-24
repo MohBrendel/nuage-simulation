@@ -18,7 +18,7 @@ layout(std430, binding=8) buffer B8 { float surf[]; };      // au sol : chaleur,
 layout(std430, binding=9) buffer B9 { float compte[]; };    // par colonne : pluie tombee, charge, eau neuve, vapeur recue
 layout(std430, binding=10) buffer B10 { uint vmax; };
 uniform int n, nz, faces, couleur, m, mz, o_ici, o_bas, o_prof, o_sol, M, MZ, quatre; uniform float dx, dt, a0, t00, eponge, h_, echelle, force, seuil, diffus, Tmer, corio; uniform vec2 repere, saute;
-const float G = 9.81, CP = 1005., LV = 2.5e6, LF = 3.34e5;
+const float G = 9.81; const float CP = 1005.; const float LV = 2.5e6; const float LF = 3.34e5;      // une declaration par constante : Unreal efface les autres
 
 float r(int k) { return prof[k+1]; }
 #define PROFIL(nom, f) float nom(int k) { return prof[(f)*(nz+2) + k+1]; }
