@@ -21,6 +21,26 @@ def inscrit(texte, dossier):
     return json.dumps(p, indent="\t", ensure_ascii=False) + "\n"
 
 
+def sm5(texte):
+    """DefaultEngine.ini, en niveau graphique SM5 sous Linux : SM6 exige les « mesh shaders », absents des cartes RX 5000."""
+    section, regle = "[/Script/LinuxTargetPlatform.LinuxTargetSettings]", ["-TargetedRHIs=SF_VULKAN_SM6", "+TargetedRHIs=SF_VULKAN_SM5"]
+    dedans, lignes = False, []
+    for l in texte.splitlines():
+        if l.strip().startswith("["): dedans = l.strip() == section
+        if not (dedans and "TargetedRHIs=" in l): lignes.append(l)
+    if section not in map(str.strip, lignes): lignes += ["", section]
+    i = [l.strip() for l in lignes].index(section) + 1
+    return "\n".join(lignes[:i] + regle + lignes[i:]) + "\n"
+
+
+def change(chemin, fonction, quoi):
+    """Modifie un fichier du projet, en gardant l'original a cote la premiere fois."""
+    avant = open(chemin, encoding="utf-8-sig").read(); apres = fonction(avant)
+    if avant == apres: return
+    if not os.path.exists(chemin + ".avant-nuages"): shutil.copy2(chemin, chemin + ".avant-nuages")
+    open(chemin, "w", encoding="utf-8").write(apres); print(quoi, ":", chemin)
+
+
 def moteur(maison):
     """Le dossier qui contient Engine : celui de UE s'il est donne, sinon le plus recent des endroits habituels."""
     choix = os.environ.get("UE"); lieux = [os.path.expanduser(choix), os.path.dirname(os.path.expanduser(choix).rstrip("/"))] if choix else [d for r in (maison, "") for m in ("UnrealEngine", "UnrealEngine/*") for d in sorted(glob.glob(f"{r}/{m}"), reverse=True)]
@@ -43,8 +63,7 @@ def main():
     if not cibles: sys.exit("Ce projet n'a pas de code C++ : dans Unreal, Tools > New C++ Class, puis relance.")
     if subprocess.run(["pgrep", "-x", "UnrealEditor"], capture_output=True).returncode == 0: sys.exit("Unreal est ouvert : enregistre, ferme-le, puis relance.")
 
-    avant = open(projet, encoding="utf-8-sig").read(); apres = inscrit(avant, ICI)
-    if json.loads(avant) != json.loads(apres): shutil.copy2(projet, projet + ".avant-nuages"); open(projet, "w", encoding="utf-8").write(apres); print("Plugin inscrit dans", projet)
+    change(projet, lambda a: inscrit(a, ICI), "Plugin inscrit"); change(os.path.join(os.path.dirname(projet), "Config/DefaultEngine.ini"), sm5, "Niveau graphique SM5")
     import exporte; [exporte.exporte(nom) for nom in ("orage", "nuage", "tornade", "cyclone")]
     lance("Compilation du plugin (quelques minutes la premiere fois)", f"{ue}/Engine/Build/BatchFiles/Linux/Build.sh", os.path.basename(cibles[0])[:-len(".Target.cs")], "Linux", "Development", f"-project={projet}", "-waitmutex")
     carte = os.path.join(os.path.dirname(projet), "Content/Nuages/Ciel.umap")
@@ -58,5 +77,7 @@ def main():
 if __name__ == "__main__":
     if "--test" in sys.argv:
         a = inscrit('{"FileVersion": 3, "Modules": [{"Name": "Nuage"}], "Plugins": [{"Name": "ModelingToolsEditorMode", "Enabled": true}]}', "/x"); assert inscrit(a, "/x") == a and '"Name": "Nuage"' in a and a.count("Enabled") == 4
+        for x in ("", "[A]\nb=1\n", "[/Script/LinuxTargetPlatform.LinuxTargetSettings]\n+TargetedRHIs=SF_VULKAN_SM6\nc=2\n[/Script/WindowsTargetPlatform.WindowsTargetSettings]\n+TargetedRHIs=PCD3D_SM6\n"):
+            b = sm5(x); assert sm5(b) == b and b.count("+TargetedRHIs=SF_VULKAN_SM5") == 1 and "+TargetedRHIs=SF_VULKAN_SM6" not in b and all(l in b for l in x.splitlines() if "VULKAN" not in l)
         print("Tout est bon.")
     else: main()

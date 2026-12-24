@@ -112,6 +112,7 @@ python3 unreal/installe.py "chemin/Nuage.uproject" # si le projet n'est pas trou
 
 Le script inscrit le plugin dans ton projet C++, le compile, crée la carte `Nuages/Ciel` et ouvre l'éditeur. Appuie sur Play : l'orage se forme pendant une minute environ,
 puis vit à 20 fois la vitesse réelle. L'acteur `Nuages` règle la vitesse du temps, le temps de formation, la vitesse de vol et le départ (`orage`, `nuage`, `tornade`, `cyclone`).
+Le projet passe en niveau graphique SM5 sous Linux, car SM6 exige une carte plus récente que les RX 5000 (sans SM6, pas de Nanite).
 Pour l'instant : sol plat, pas de vent de fond ni de cycle du jour.
 
 ## Vérifier
