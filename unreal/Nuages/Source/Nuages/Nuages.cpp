@@ -309,7 +309,7 @@ void ANuages::BeginPlay()
 
 void ANuages::EndPlay(const EEndPlayReason::Type Raison)
 {
-	if (Simu) ENQUEUE_RENDER_COMMAND(NuagesFin)([S = MoveTemp(Simu)](FRHICommandListImmediate&) {});      // la memoire de la carte se libere sur le fil de rendu
+	if (Simu) { ENQUEUE_RENDER_COMMAND(NuagesFin)([S = MoveTemp(Simu)](FRHICommandListImmediate&) {}); }      // la memoire de la carte se libere sur le fil de rendu
 	Simu.Reset();
 	Super::EndPlay(Raison);
 }
