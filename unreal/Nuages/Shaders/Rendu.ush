@@ -49,8 +49,9 @@ float NuageDomes(N_TEX, FNuageVue v, float3 p, float pixel) {
 float NuagePhase(float c, float g) { return (1. - g*g)/(12.566*pow(1. + g*g - 2.*g*c, 1.5)); }
 
 // Ou le rayon sort de la boite : le materiau est calcule sur sa face arriere seulement, une fois par pixel, meme quand on est dedans
+float3 NuageInverse(float3 d) { return 1./(d + float3(abs(d) < 1e-6)*2e-6); }      // jamais de division par zero ; pas de « ? : » sur un vecteur, le compilateur d'Unreal le refuse
 float NuageBas(FNuageVue v) { return v.Base < 3000. ? 0. : v.Base; }      // sous une couche basse, on dessine aussi l'air jusqu'au sol, pour ses rayons de soleil
-float NuageSortie(FNuageVue v, float3 oeil, float3 d) { float3 inv = 1./(abs(d) < 1e-6 ? 1e-6 : d), h = max((float3(-.5*v.Taille.xy*v.Tuiles, NuageBas(v)) - oeil)*inv, (float3(.5*v.Taille.xy*v.Tuiles, v.Base + v.Taille.z) - oeil)*inv); return min(h.x, min(h.y, h.z)); }
+float NuageSortie(FNuageVue v, float3 oeil, float3 d) { float3 inv = NuageInverse(d), h = max((float3(-.5*v.Taille.xy*v.Tuiles, NuageBas(v)) - oeil)*inv, (float3(.5*v.Taille.xy*v.Tuiles, v.Base + v.Taille.z) - oeil)*inv); return min(h.x, min(h.y, h.z)); }
 
 // Distance sous la surface (m, negatif dehors), relief des domes a part
 float NuageFond(N_TEX, FNuageVue v, float3 p, float a, float pixel, out float domes) { domes = v.Relief > 0. ? NuageDomes(N_ARG, v, p, pixel)*v.Relief : 0.; return (a - .5)*v.Epaisseur + domes*(v.Relief > .9 ? 1. - .35*smoothstep(6500., 9000., p.z) : 1.)*smoothstep(.02, .34, a); }
@@ -114,7 +115,7 @@ float4 NuageDevant(N_TEX, FNuageVue v, float3 oeil, float3 d) {
 
 // rgb : lumiere, a : opacite. t1 : distance du decor derriere ; loin : distance moyenne de ce qu'on voit
 float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float loin) {
-  float3 inv = 1./(abs(d) < 1e-6 ? 1e-6 : d), h0 = (float3(-.5*v.Taille.xy*v.Tuiles, v.Base) - oeil)*inv, h1 = (float3(.5*v.Taille.xy*v.Tuiles, v.Base + v.Taille.z) - oeil)*inv, lo = min(h0, h1), hi = max(h0, h1);
+  float3 inv = NuageInverse(d), h0 = (float3(-.5*v.Taille.xy*v.Tuiles, v.Base) - oeil)*inv, h1 = (float3(.5*v.Taille.xy*v.Tuiles, v.Base + v.Taille.z) - oeil)*inv, lo = min(h0, h1), hi = max(h0, h1);
   float t = max(max(lo.x, max(lo.y, lo.z)), 0.), fond = min(min(hi.x, min(hi.y, hi.z)), t1), T = 1., avant = -1., tavant = t, plein = 0.; loin = 0.; float3 C = 0., halo = 1.;
   float mu = dot(d, v.Soleil), ph[3]; { float g = 1., k = 1.; for (int o = 0; o < 3; o++) { ph[o] = k*lerp(NuagePhase(mu, .8*g), NuagePhase(mu, -.2*g), .3) + (o < 1 ? .05*NuagePhase(mu, .965) : 0.); k *= .72; g *= .45; } }
   // Arc-en-ciel : 42 degres autour du point oppose au soleil, rouge dehors ; un second, plus pale, a 51, couleurs inversees
