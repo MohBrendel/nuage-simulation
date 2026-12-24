@@ -1,0 +1,13 @@
+// Ce que la simulation donne a voir : une texture 3D lue par le materiau des nuages d'Unreal.
+// r : opacite du nuage (1/m), g : opacite de la pluie et de la grele (1/m), b : part de glace
+RWTexture3D<float4> image;
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
+#if NOYAU == BRUIT                                          // bruit de detail prepare par visite.py, avec une maille recopiee au bord pour qu'il se repete sans couture
+  int o = 4*((int(fil.z)*97 + int(fil.y))*97 + int(fil.x)); if (all(fil < 97u)) image[fil] = float4(b_s[o], b_s[o+1], b_s[o+2], b_s[o+3]);
+#else
+  int i = int(fil.x), j = int(fil.y), k = int(fil.z); if (i >= p_n || j >= p_n || k >= p_nz) return;
+  int o = I(k, j, i), t = T(); float f = liquide((b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(k)), x = r(k)*b_eau[o], g = r(k)*max(b_s[6*t+o], 0.);
+  // Comme visite.py : 150 gouttes par cm3, cristaux de 35 microns, grelons de 0,7 mm
+  image[fil] = float4(11.67*pow(max(x*f, 1e-12), .6667) + 1.5*x*(1. - f)/.0321, 1.2e-4*pow(51000.*pow(max(r(k)*b_s[5*t+o], 1e-9), 1.1364), .81) + 1.5*g/.28, 1. - f, 0.);
+#endif
+}

@@ -103,6 +103,17 @@ Un nom que l'OMM n'admet pas est refusé. Un nuage né d'un autre (`Stratocumulu
 par ciel bleu), ascendant, araignée, en chapelet, en nappe, de chaleur, de panache, en boule, feu de Saint-Elme, et au-dessus des orages :
 farfadets, halo, elfe, jet bleu, jet géant. Un elfe dure 1 ms et un farfadet 10 ms : ils sont étirés pour être visibles.
 
+## Dans Unreal Engine 5.8
+
+```bash
+python3 unreal/installe.py                         # Unreal fermé ; à relancer après chaque git pull
+python3 unreal/installe.py "chemin/Nuage.uproject" # si le projet n'est pas trouvé tout seul
+```
+
+Le script inscrit le plugin dans ton projet C++, le compile, crée la carte `Nuages/Ciel` et ouvre l'éditeur. Appuie sur Play : l'orage se forme pendant une minute environ,
+puis vit à 20 fois la vitesse réelle. L'acteur `Nuages` règle la vitesse du temps, le temps de formation, la vitesse de vol et le départ (`orage`, `nuage`, `tornade`, `cyclone`).
+Pour l'instant : sol plat, pas de vent de fond ni de cycle du jour.
+
 ## Vérifier
 
 ```bash
@@ -112,6 +123,7 @@ python3 visite.py --test     # lumière renvoyée par une couche nuageuse
 python3 atlas.py --test      # noms admis et refusés
 python3 scenes.py --test ; python3 son.py
 python3 planete.py --test ; python3 monde.py --test   # conservation, tour du monde
+python3 unreal/traduit.py --test ; python3 unreal/installe.py --test   # shaders d'Unreal comparés au processeur
 python3 carte.py             # la carte graphique trouve-t-elle le meme resultat que le processeur, et combien de fois plus vite
 ```
 
@@ -124,6 +136,7 @@ python3 carte.py             # la carte graphique trouve-t-elle le meme resultat
 - `scenes.py` : scènes prêtes à observer ; `son.py` : vent, pluie, grêle
 - `carte.py`, `nuage.comp` : la même simulation sur la carte graphique (OpenGL 4.3), utilisée d'office si elle est là ; `CARTE = 0` garde le processeur
 - `planete.py`, `planete.c` : la planète ; `monde.py` : le domaine fin qui suit le joueur
+- `unreal/` : plugin Unreal ; `traduit.py` tire ses shaders de `nuage.comp`, `exporte.py` prépare les départs, `scene.py` crée la carte
 - `visite.py`, `visite.glsl` : rendu sur la carte graphique
 - `vdb.py` : export VDB facultatif pour Unreal, Blender ou Houdini
   (`sudo apt install python3-openvdb`, puis `/usr/bin/python3 vdb.py`)

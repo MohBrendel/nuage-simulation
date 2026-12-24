@@ -8,3 +8,6 @@ vdb/
 rendu/
 .venv/
 planete.npz
+unreal/Nuages/Donnees/
+unreal/Nuages/Binaries/
+unreal/Nuages/Intermediate/
