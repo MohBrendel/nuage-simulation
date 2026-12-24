@@ -85,9 +85,16 @@ void main() {
 TAILLE(8, 8, 4);
 void main() { CELLULE; rhs[o] = k < sol(j,i) ? 0. : dx*(r(k)*(champ(0,k,j,i+1) - champ(0,k,j,i) + champ(1,k,j+1,i) - champ(1,k,j,i)) + rf(k+1)*champ(2,k+1,j,i) - rf(k)*champ(2,k,j,i)); }
 
-#elif NOYAU == LISSE || NOYAU == DESCEND || NOYAU == MONTE || NOYAU == CORRIGE || NOYAU == ZERO
+#elif NOYAU == LISSE || NOYAU == DESCEND || NOYAU == MONTE || NOYAU == CORRIGE || NOYAU == ZERO || NOYAU == FOND
 // Multigrille : meme equation sur des grilles de plus en plus grossieres. m, mz : taille du niveau ; M, MZ : du niveau plus grossier.
+#if NOYAU == FOND                                           // la grille la plus grossiere, resolue d'un coup dans la memoire du groupe : des centaines de petites passes en moins
+TAILLE(64, 1, 1);
+shared float fond[4096];
+#define PHI(x) fond[(x) - o_ici]
+#else
 TAILLE(8, 8, 4);
+#define PHI(x) phi[x]
+#endif
 int J(int k, int j, int i) { return o_ici + (k*m + j)*m + i; }
 int tm(int i) { return i < 0 ? i + m : i >= m ? i - m : i; }
 float haut(int j, int i) { return niv[o_sol + j*m + i]; }
@@ -96,17 +103,26 @@ uniform float h_max;                                        // au-dessus du reli
 vec2 voisins(int k, int j, int i) {
   float R = niv[o_prof + k];
   if (float(k) >= h_max + 1.) { int o = J(k,j,0), p = o_ici + k*m*m + i; float b = niv[o_prof + mz + k], c = k < mz-1 ? niv[o_prof + mz + k+1] : 0.;
-    return vec2(4.*R + b + c, R*(phi[o + tm(i-1)] + phi[o + tm(i+1)] + phi[p + tm(j-1)*m] + phi[p + tm(j+1)*m]) + b*phi[o+i-m*m] + (k < mz-1 ? c*phi[o+i+m*m] : 0.)); }
+    return vec2(4.*R + b + c, R*(PHI(o + tm(i-1)) + PHI(o + tm(i+1)) + PHI(p + tm(j-1)*m) + PHI(p + tm(j+1)*m)) + b*PHI(o+i-m*m) + (k < mz-1 ? c*PHI(o+i+m*m) : 0.)); }
   float H = haut(j, i), a; vec2 q = vec2(0); int b;
-  b = tm(i-1); a = R*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*vec2(1., phi[J(k,j,b)]);
-  b = tm(i+1); a = R*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*vec2(1., phi[J(k,j,b)]);
-  b = tm(j-1); a = R*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*vec2(1., phi[J(k,b,i)]);
-  b = tm(j+1); a = R*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*vec2(1., phi[J(k,b,i)]);
-  if (k > 0) { a = niv[o_prof + mz + k]*clamp(float(k) - H, 0., 1.); q += a*vec2(1., phi[J(k-1,j,i)]); }
-  if (k < mz-1) { a = niv[o_prof + mz + k+1]*clamp(float(k+1) - H, 0., 1.); q += a*vec2(1., phi[J(k+1,j,i)]); }
+  b = tm(i-1); a = R*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*vec2(1., PHI(J(k,j,b)));
+  b = tm(i+1); a = R*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*vec2(1., PHI(J(k,j,b)));
+  b = tm(j-1); a = R*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*vec2(1., PHI(J(k,b,i)));
+  b = tm(j+1); a = R*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*vec2(1., PHI(J(k,b,i)));
+  if (k > 0) { a = niv[o_prof + mz + k]*clamp(float(k) - H, 0., 1.); q += a*vec2(1., PHI(J(k-1,j,i))); }
+  if (k < mz-1) { a = niv[o_prof + mz + k+1]*clamp(float(k+1) - H, 0., 1.); q += a*vec2(1., PHI(J(k+1,j,i))); }
   return q;
 }
 void main() {
+#if NOYAU == FOND
+  int total = m*m*mz, a = int(gl_LocalInvocationIndex); for (int o = a; o < total; o += 64) fond[o] = phi[o_ici + o];
+  barrier();
+  for (int tour_ = 0; tour_ < couleur; tour_++) {
+    for (int o = a; o < total; o += 64) { int k = o/(m*m), j = o/m%m, i = o%m; if (((i + j + k + tour_) & 1) != 0) continue; vec2 q = voisins(k, j, i); if (q.x > 1e-9) fond[o] += h_*((q.y - rhs[o_ici + o])/q.x - fond[o]); }
+    barrier();
+  }
+  for (int o = a; o < total; o += 64) phi[o_ici + o] = fond[o];
+#else
   ivec3 c = ivec3(gl_GlobalInvocationID); int i = c.x, j = c.y, k = c.z;
 #if NOYAU == LISSE                                          // une cellule sur deux, en damier, avec une legere surcorrection
   i = 2*i + ((j + k + couleur) & 1); if (i >= m || j >= m || k >= mz) return;
@@ -126,6 +142,7 @@ void main() {
   if (float(k) >= max(H, haut(j,tm(i-1)))) s[o] -= (f - phi[I(k,j,tm(i-1))])/dx;
   if (float(k) >= max(H, haut(tm(j-1),i))) s[t+o] -= (f - phi[I(k,tm(j-1),i)])/dx;
   if (k > 0 && float(k) > H) s[2*t+o] -= (f - phi[o-n*n])/dx;
+#endif
 #endif
 }
 

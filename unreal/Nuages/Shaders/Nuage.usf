@@ -18,15 +18,15 @@
 #define GLISSE 15
 #define MOYENNE 16
 #define AJOUTE 17
-#define MONTRE 18
-#define BRUIT 19
-#define SONDE 20
-#define COUVRE 21
-#define SUIT 22
-#define DEPLACE 23
-#define MELANGE 24
-#define POSE 25
-#define RECOPIE 26
+#define FOND 18
+#define MONTRE 19
+#define BRUIT 20
+#define SONDE 21
+#define COUVRE 22
+#define SUIT 23
+#define DEPLACE 24
+#define MELANGE 25
+#define POSE 26
 #define AXE 27
 RWStructuredBuffer<float> b_s;
 RWStructuredBuffer<float> b_avant;
@@ -143,11 +143,20 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
 
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) { CELLULE; b_rhs[o] = k < sol(j,i) ? 0. : p_dx*(r(k)*(champ(0,k,j,i+1) - champ(0,k,j,i) + champ(1,k,j+1,i) - champ(1,k,j,i)) + rf(k+1)*champ(2,k+1,j,i) - rf(k)*champ(2,k,j,i)); }
 
-#elif NOYAU == LISSE || NOYAU == DESCEND || NOYAU == MONTE || NOYAU == CORRIGE || NOYAU == ZERO
+#elif NOYAU == LISSE || NOYAU == DESCEND || NOYAU == MONTE || NOYAU == CORRIGE || NOYAU == ZERO || NOYAU == FOND
 // Multigrille : meme equation sur des grilles de plus en plus grossieres. p_m, p_mz : taille du niveau ; p_gros_m, p_gros_mz : du niveau plus grossier.
+#if NOYAU == FOND                                           // la grille la plus grossiere, resolue d'un coup dans la memoire du groupe : des centaines de petites passes en moins
+
+#define FILS [numthreads(64, 1, 1)]
+
+groupshared float fond[4096];
+#define PHI(x) fond[(x) - p_o_ici]
+#else
 
 #define FILS [numthreads(8, 8, 4)]
 
+#define PHI(x) b_phi[x]
+#endif
 int J(int k, int j, int i) { return p_o_ici + (k*p_m + j)*p_m + i; }
 int tm(int i) { return i < 0 ? i + p_m : i >= p_m ? i - p_m : i; }
 float haut(int j, int i) { return b_niv[p_o_sol + j*p_m + i]; }
@@ -156,17 +165,26 @@ float haut(int j, int i) { return b_niv[p_o_sol + j*p_m + i]; }
 float2 voisins(int k, int j, int i) {
   float R = b_niv[p_o_prof + k];
   if (float(k) >= p_h_max + 1.) { int o = J(k,j,0), p = p_o_ici + k*p_m*p_m + i; float b = b_niv[p_o_prof + p_mz + k], c = k < p_mz-1 ? b_niv[p_o_prof + p_mz + k+1] : 0.;
-    return float2(4.*R + b + c, R*(b_phi[o + tm(i-1)] + b_phi[o + tm(i+1)] + b_phi[p + tm(j-1)*p_m] + b_phi[p + tm(j+1)*p_m]) + b*b_phi[o+i-p_m*p_m] + (k < p_mz-1 ? c*b_phi[o+i+p_m*p_m] : 0.)); }
+    return float2(4.*R + b + c, R*(PHI(o + tm(i-1)) + PHI(o + tm(i+1)) + PHI(p + tm(j-1)*p_m) + PHI(p + tm(j+1)*p_m)) + b*PHI(o+i-p_m*p_m) + (k < p_mz-1 ? c*PHI(o+i+p_m*p_m) : 0.)); }
   float H = haut(j, i), a; float2 q = float2(0., 0.); int b;
-  b = tm(i-1); a = R*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*float2(1., b_phi[J(k,j,b)]);
-  b = tm(i+1); a = R*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*float2(1., b_phi[J(k,j,b)]);
-  b = tm(j-1); a = R*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*float2(1., b_phi[J(k,b,i)]);
-  b = tm(j+1); a = R*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*float2(1., b_phi[J(k,b,i)]);
-  if (k > 0) { a = b_niv[p_o_prof + p_mz + k]*clamp(float(k) - H, 0., 1.); q += a*float2(1., b_phi[J(k-1,j,i)]); }
-  if (k < p_mz-1) { a = b_niv[p_o_prof + p_mz + k+1]*clamp(float(k+1) - H, 0., 1.); q += a*float2(1., b_phi[J(k+1,j,i)]); }
+  b = tm(i-1); a = R*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*float2(1., PHI(J(k,j,b)));
+  b = tm(i+1); a = R*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*float2(1., PHI(J(k,j,b)));
+  b = tm(j-1); a = R*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*float2(1., PHI(J(k,b,i)));
+  b = tm(j+1); a = R*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*float2(1., PHI(J(k,b,i)));
+  if (k > 0) { a = b_niv[p_o_prof + p_mz + k]*clamp(float(k) - H, 0., 1.); q += a*float2(1., PHI(J(k-1,j,i))); }
+  if (k < p_mz-1) { a = b_niv[p_o_prof + p_mz + k+1]*clamp(float(k+1) - H, 0., 1.); q += a*float2(1., PHI(J(k+1,j,i))); }
   return q;
 }
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
+#if NOYAU == FOND
+  int total = p_m*p_m*p_mz, a = int(rang); for (int o = a; o < total; o += 64) fond[o] = b_phi[p_o_ici + o];
+  GroupMemoryBarrierWithGroupSync();
+  for (int tour_ = 0; tour_ < p_couleur; tour_++) {
+    for (int o = a; o < total; o += 64) { int k = o/(p_m*p_m), j = o/p_m%p_m, i = o%p_m; if (((i + j + k + tour_) & 1) != 0) continue; float2 q = voisins(k, j, i); if (q.x > 1e-9) fond[o] += p_h_*((q.y - b_rhs[p_o_ici + o])/q.x - fond[o]); }
+    GroupMemoryBarrierWithGroupSync();
+  }
+  for (int o = a; o < total; o += 64) b_phi[p_o_ici + o] = fond[o];
+#else
   int3 c = int3(fil); int i = c.x, j = c.y, k = c.z;
 #if NOYAU == LISSE                                          // une cellule sur deux, en damier, avec une legere surcorrection
   i = 2*i + ((j + k + p_couleur) & 1); if (i >= p_m || j >= p_m || k >= p_mz) return;
@@ -186,6 +204,7 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   if (float(k) >= max(H, haut(j,tm(i-1)))) b_s[o] -= (f - b_phi[I(k,j,tm(i-1))])/p_dx;
   if (float(k) >= max(H, haut(tm(j-1),i))) b_s[t+o] -= (f - b_phi[I(k,tm(j-1),i)])/p_dx;
   if (k > 0 && float(k) > H) b_s[2*t+o] -= (f - b_phi[o-p_n*p_n])/p_dx;
+#endif
 #endif
 }
 

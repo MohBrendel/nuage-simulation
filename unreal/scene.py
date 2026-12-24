@@ -22,7 +22,7 @@ def actif(nom, classe, fabrique=None):
 # Le rendu est dans Nuages/Shaders/Rendu.ush ; ici on ne fait que lui donner ses textures et ses reglages. « Fond » : ce qu'il y a derriere, pour s'arreter au sol
 VUE = """
 FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = Vapeur; v.Soleil = Soleil;
-v.Trombe = float4(TrombeBas.xy, TrombeHaut.xy); v.Tourbillon = float2(TrombeHaut.z > 0. ? TrombeBas.z : 0., TrombeHaut.z); v.CoulSoleil = CoulSoleil; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps;
+v.Trombe = float4(TrombeBas.xy, TrombeHaut.xy); v.Tourbillon = float2(TrombeHaut.z > 0. ? TrombeBas.z : 0., TrombeHaut.z); v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps;
 """
 RENDU = VUE + """
 float3 d = (WP - Oeil)/100.; float l = length(d); d /= l;
@@ -64,7 +64,7 @@ def cree_materiau():
     noeud = lambda classe, y, x=-800: dessin.create_material_expression(m, classe, x, y)
     e = {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Fond": noeud(unreal.MaterialExpressionSceneDepth, 160), "Prof": noeud(unreal.MaterialExpressionPixelDepth, 240),
          "Im": image(noeud, images["Image"], 320), "Gl": image(noeud, images["Glisse"], 480), "Br": image(noeud, images["Bruit"], 640), "Relais": nombre(noeud, "Relais", 800, 0.), "Bourgeons": nombre(noeud, "Bourgeons", 880, 1.), "Vapeur": nombre(noeud, "Vapeur", 900, 0.), "Temps": nombre(noeud, "Temps", 920, 0.)}
-    for i, (nom, v) in enumerate({**FORME, "TrombeBas": (0, 0, 0), "TrombeHaut": (0, 0, 0), "CoulSoleil": (13., 12.2, 11.), "CoulCiel": (.2, .27, .4), "EclairLieu": (0, 0, 0), "EclairBout": (1, 0, 0), "EclairCouleur": (0, 0, 0)}.items()): e[nom] = couleur(noeud, nom, 960 + 200 * i, v)
+    for i, (nom, v) in enumerate({**FORME, "TrombeBas": (0, 0, 0), "TrombeHaut": (0, 0, 0), "CoulSoleil": (13., 12.2, 11.), "CoulHaut": (13.4, 13.3, 13.2), "CoulCiel": (.2, .27, .4), "EclairLieu": (0, 0, 0), "EclairBout": (1, 0, 0), "EclairCouleur": (0, 0, 0)}.items()): e[nom] = couleur(noeud, nom, 960 + 200 * i, v)
     c = calcule(noeud, RENDU, unreal.CustomMaterialOutputType.CMOT_FLOAT4, 300, e, ["/Plugin/Nuages/Rendu.ush"])
     for canaux, propriete, y in (("rgb", unreal.MaterialProperty.MP_EMISSIVE_COLOR, 250), ("a", unreal.MaterialProperty.MP_OPACITY, 400)):
         x = noeud(unreal.MaterialExpressionComponentMask, y, -200); [x.set_editor_property(k, k in canaux) for k in "rgba"]

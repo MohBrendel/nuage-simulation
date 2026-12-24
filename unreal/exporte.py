@@ -139,7 +139,7 @@ def dessine(cle, nb=4, minutes=6):
     for k in range(nb): g.t = float(minutes * k); atlas.peint(g, m, np.zeros((n, n))); im.append(np.stack([g.ql, g.qr, g.qg]) * 1e-3 / rho[:, None, None])
     im = np.stack(im); plein = np.flatnonzero(im.max((0, 1, 3, 4)) > 1e-7); a, b = max(plein[0] - 4, 0), min(plein[-1] + 5, nz); b -= (b - a) % 2; im, rho, T = im[:, :, a:b].astype(np.float32), rho[a:b], T[a:b]
     f = np.clip((T - 238.15) / 30, 0, 1)[:, None, None]; x = im[:, 0] * rho[:, None, None]; e = 11.67 * (x * f)**.6667 + 1.5 * x * (1 - f) / .0321 + 5 * 1.5 * im[:, 2] * rho[:, None, None] / .28
-    return im, rho, T, dict(dx=dx, base=a * dx, intervalle=60. * minutes, seuil_vue=.4 * float(np.percentile(e[e > 1e-7], 75)), eclairs=0., t00=273.15, plafond=0., couvert=float((im[0, 0].max(0) > 1e-7).mean()) * min(v["opacite"] / .01, 1), **vue({"tuiles": 2 * int(np.ceil(max(60000, 26 * a * dx) / (n * dx))) + 1, "vitesse": 6, **v}, dx))
+    return im, rho, T, dict(dx=dx, base=a * dx, intervalle=60. * minutes, seuil_vue=.4 * v.get("trous", 1) * float(np.percentile(e[e > 1e-7], 75)), eclairs=0., t00=273.15, plafond=0., couvert=float((im[0, 0].max(0) > 1e-7).mean()) * min(v["opacite"] / .01, 1), **vue({"tuiles": 2 * int(np.ceil(max(60000, 26 * a * dx) / (n * dx))) + 1, "vitesse": 6, **v}, dx))
 
 
 def exporte_dessinee(cle):

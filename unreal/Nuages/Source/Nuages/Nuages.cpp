@@ -54,7 +54,7 @@ class FNuagesModule : public IModuleInterface
 IMPLEMENT_MODULE(FNuagesModule, Nuages)
 
 // Meme ordre que dans Nuage.usf ; traduit.py --test le verifie
-enum class ENoyau : int32 { CONDENSE, ETAPE, DIVERGE, LISSE, DESCEND, MONTE, CORRIGE, ZERO, PLUIE, VITESSE, ECHANGES, FREINE, TOURNE, RENOUVELLE, DECALE, GLISSE, MOYENNE, AJOUTE, MONTRE, BRUIT, SONDE, COUVRE, SUIT, DEPLACE, MELANGE, POSE, RECOPIE, AXE, NOMBRE };
+enum class ENoyau : int32 { CONDENSE, ETAPE, DIVERGE, LISSE, DESCEND, MONTE, CORRIGE, ZERO, PLUIE, VITESSE, ECHANGES, FREINE, TOURNE, RENOUVELLE, DECALE, GLISSE, MOYENNE, AJOUTE, FOND, MONTRE, BRUIT, SONDE, COUVRE, SUIT, DEPLACE, MELANGE, POSE, AXE, NOMBRE };
 
 class FNuageCS : public FGlobalShader
 {
@@ -394,8 +394,7 @@ private:
 	{
 		const bool bColonne = Noyau == ENoyau::PLUIE || Noyau == ENoyau::ECHANGES || Noyau == ENoyau::FREINE || Noyau == ENoyau::RENOUVELLE;
 		FOperation& O = Operations.AddDefaulted_GetRef(); O.Noyau = Noyau; O.Lu = Lu; O.Ecrit = Ecrit; O.P = Base;
-		const int32 Par = Noyau == ENoyau::RECOPIE ? 4 : 8;
-		O.Groupes = FIntVector(FMath::DivideAndRoundUp(Taille.X, Par), FMath::DivideAndRoundUp(Taille.Y, Par), bColonne ? 1 : FMath::DivideAndRoundUp(Taille.Z, 4));
+		O.Groupes = FIntVector(FMath::DivideAndRoundUp(Taille.X, 8), FMath::DivideAndRoundUp(Taille.Y, 8), bColonne ? 1 : FMath::DivideAndRoundUp(Taille.Z, 4));
 		O.Cout = double(Taille.X) * Taille.Y * Taille.Z * (Noyau == ENoyau::ETAPE ? 10. : 1.); CoutTotal += O.Cout;      // le transport prend les deux tiers du temps
 		return O.P;
 	}
@@ -409,7 +408,11 @@ private:
 	void Cycle(int32 I)
 	{
 		const FNiveau& A = Niveaux[I];
-		if (I == Niveaux.Num() - 1) { Lisse(A, 2 * FMath::Max(A.M, A.Mz), 1.6f); return; }
+		if (I == Niveaux.Num() - 1)
+		{
+			if (A.M * A.M * A.Mz > 4096) { Lisse(A, 2 * FMath::Max(A.M, A.Mz), 1.6f); return; }
+			FReglages& P = Ajoute(ENoyau::FOND, ETAT, FIntVector(1)); Place(P, A); P.p_couleur = 4 * FMath::Max(A.M, A.Mz); P.p_h_ = 1.6f; return;
+		}
 		const FNiveau& B = Niveaux[I + 1];
 		auto Entre = [&](ENoyau Noyau, const FNiveau& Sur) { FReglages& P = Ajoute(Noyau, ETAT, FIntVector(Sur.M, Sur.M, Sur.Mz)); Place(P, A); P.p_gros_m = B.M; P.p_gros_mz = B.Mz; P.p_o_bas = B.Ici; };
 		Lisse(A, 2); Entre(ENoyau::DESCEND, B); Cycle(I + 1); Entre(ENoyau::MONTE, A); Lisse(A, 2);
@@ -420,25 +423,22 @@ private:
 		Operations.Reset(); Fait = 0; CoutTotal = CoutFait = 0.; Base.p_dt = Dt;
 		if (Saute.X != 0.f || Saute.Y != 0.f) { Ajoute(ENoyau::DECALE, ETAT).p_saute = Saute; Base.p_repere = FVector2f(Base.p_repere.X + Saute.X, Base.p_repere.Y + Saute.Y); Saute = FVector2f(0.f, 0.f); }
 		if (Mer) { Ajoute(ENoyau::CONDENSE, ETAT); Ajoute(ENoyau::ECHANGES, ETAT); }
+		if (Bords) Ajoute(ENoyau::RENOUVELLE, ETAT).p_quatre = Bords - 1;      // avant le pas : sa projection remet aussi les bords d'accord
 		if (Frotte) Ajoute(ENoyau::FREINE, ETAT);
 		if (Corio != 0.f) for (int32 C = 0; C < 2; ++C) { FReglages& P = Ajoute(ENoyau::TOURNE, ETAT); P.p_couleur = C; P.p_corio = Corio * Dt; }
-		const struct { int32 Depart, Sortie; float A0, Part; int32 Cycles; } Etapes[3] = { { ETAT, ETAT_A, 0.f, 1.f, 1 }, { ETAT_A, ETAT_B, .75f, .25f, 1 }, { ETAT_B, ETAT_A, 1.f / 3.f, 2.f / 3.f, 2 } };
+		const struct { int32 Depart, Sortie; float A0, Part; } Etapes[3] = { { ETAT, ETAT_A, 0.f, 1.f }, { ETAT_A, ETAT_B, .75f, .25f }, { ETAT_B, ETAT_A, 1.f / 3.f, 2.f / 3.f } };
 		for (const auto& E : Etapes)
 		{
 			Ajoute(ENoyau::CONDENSE, E.Depart);
-			{ FReglages& P = Ajoute(ENoyau::ETAPE, E.Depart, E.Sortie); P.p_a0 = E.A0; P.p_eponge = E.Cycles == 2 ? Dt : 0.f; }
+			{ FReglages& P = Ajoute(ENoyau::ETAPE, E.Depart, E.Sortie); P.p_a0 = E.A0; P.p_eponge = E.Depart == ETAT_B ? Dt : 0.f; }
 			Ajoute(ENoyau::DIVERGE, E.Sortie);
+			const int32 Cycles = Pression <= 0.f || (Corio != 0.f && E.Depart == ETAT_B) ? 2 : 1;      // en repartant de la pression precedente, un cycle suffit
 			{ FReglages& P = Ajoute(ENoyau::ZERO, ETAT); Place(P, Niveaux[0]); P.p_h_ = Pression > 0.f ? E.Part * Dt / Pression : 0.f; } Pression = E.Part * Dt;      // repart de la pression precedente
-			for (int32 C = 0; C < E.Cycles; ++C) Cycle(0);
+			for (int32 C = 0; C < Cycles; ++C) Cycle(0);
 			Place(Ajoute(ENoyau::CORRIGE, E.Sortie), Niveaux[0]);
 		}
 		// Le nouvel etat est dans ETAT_A : Avance() echange les deux quand tout est fait
 		Ajoute(ENoyau::CONDENSE, ETAT_A); Ajoute(ENoyau::PLUIE, ETAT_A);
-		if (Bords)                                                      // l'air des bords se renouvelle ; la pression du pas est mise de cote, elle servira de depart au suivant
-		{
-			Ajoute(ENoyau::RENOUVELLE, ETAT_A).p_quatre = Bords - 1; Ajoute(ENoyau::RECOPIE, PHI, ETAT_B); Ajoute(ENoyau::DIVERGE, ETAT_A);
-			Place(Ajoute(ENoyau::ZERO, ETAT), Niveaux[0]); Cycle(0); Cycle(0); Place(Ajoute(ENoyau::CORRIGE, ETAT_A), Niveaux[0]); Ajoute(ENoyau::RECOPIE, ETAT_B, PHI);
-		}
 		Ajoute(ENoyau::CONDENSE, ETAT_A); if (Bords || Scene.Plafond > 0.f) Ajoute(ENoyau::AXE, ETAT_A, FIntVector(N, N, 1)); Ajoute(ENoyau::SONDE, ETAT_A, FIntVector(1, 1, 1)); Ajoute(ENoyau::VITESSE, ETAT_A);
 		int32 Zero = 0; for (int32 J = 0; J < 2; ++J) if (FMath::FloorToInt32((Heure + J * Relais / 2.) / Relais) != FMath::FloorToInt32((Heure + Dt + J * Relais / 2.) / Relais)) Zero |= 1 << J;
 		Ajoute(ENoyau::SUIT, ETAT_A, FIntVector(N, N, Nz / 2)).p_couleur = Zero;
@@ -557,7 +557,8 @@ void ANuages::ChangeScene(const FString& Cle)
 	};
 	Vue = Pose(Matiere); Vue->SetScalarParameterValue(TEXT("Bourgeons"), Bourgeons * R.Bourgeons); Vue->SetScalarParameterValue(TEXT("Vapeur"), R.Vapeur); VueOmbre = MatiereOmbre ? Pose(MatiereOmbre) : nullptr;
 	Boite->SetStaticMesh(Cube); Boite->SetMaterial(0, Vue);
-	Boite->SetWorldScale3D(FVector(Cote * R.Tuiles, Cote * R.Tuiles, Haut)); Boite->SetWorldLocation(FVector(0., 0., (R.Base + Haut * .5) * 100.));      // le cube d'Unreal fait 1 m
+	const float Bas = R.Base < 3000.f ? 0.f : R.Base, Dessus = R.Base + Haut;      // comme NuageBas dans Rendu.ush
+	Boite->SetWorldScale3D(FVector(Cote * R.Tuiles, Cote * R.Tuiles, Dessus - Bas)); Boite->SetWorldLocation(FVector(0., 0., (Bas + Dessus) * 50.));      // le cube d'Unreal fait 1 m
 	if (VueSol) VueSol->SetScalarParameterValue(TEXT("Mer"), S->Mer ? 1.f : 0.f);
 	HautSoleil = R.Haut; CapSoleil = R.Azimut; Vitesse = R.Vitesse; TrombeBas = TrombeHaut = FVector::ZeroVector; bPlace = true;
 	Simu = S; Horloge = ChargeVue = 0.; Reserve = 0.f; Eclair = FNuageEclair(); EnRoute.Reset();
@@ -609,11 +610,12 @@ FVector ANuages::Eclaire(const FVector& Oeil)
 	}
 	const FNuageScene& R = Simu->Scene;
 	for (TActorIterator<ASkyLight> L(GetWorld()); L; ++L) if (USkyLightComponent* C = L->GetLightComponent()) C->SetIntensity(1.f - .55f * R.Couvert);
-	const FLinearColor Direct = bLune ? FLinearColor(.055f, .062f, .075f) * Nuit : Traverse(h, R.Base + .5f * Simu->Nz * Simu->Dx) * FLinearColor(14.f, 14.2f, 14.4f);
+	// Deux teintes : les bases voient le soleil a travers plus d'air que les sommets
+	auto Direct = [&](float z) { return bLune ? FLinearColor(.055f, .062f, .075f) * Nuit : Traverse(h, z) * FLinearColor(14.f, 14.2f, 14.4f); };
 	const FLinearColor Voile = FMath::Lerp(FLinearColor(.0012f, .0017f, .0030f), FMath::Lerp(FLinearColor(.115f, .125f, .21f), FLinearColor(.20f, .27f, .40f), FMath::SmoothStep(2.f, 25.f, h)), Jour);
 	const FVector Vers = bLune ? Lune : Soleil;
 	for (UMaterialInstanceDynamic* V : { Vue.Get(), VueOmbre.Get() }) if (V) { V->SetVectorParameterValue(TEXT("Soleil"), FLinearColor(Vers.X, Vers.Y, Vers.Z)); V->SetVectorParameterValue(TEXT("Derive"), FLinearColor(Horloge * R.Vent, 0.f, 0.f)); }
-	Vue->SetVectorParameterValue(TEXT("CoulSoleil"), Direct); Vue->SetVectorParameterValue(TEXT("CoulCiel"), Voile);
+	Vue->SetVectorParameterValue(TEXT("CoulSoleil"), Direct(800.f)); Vue->SetVectorParameterValue(TEXT("CoulHaut"), Direct(11000.f)); Vue->SetVectorParameterValue(TEXT("CoulCiel"), Voile);
 	if (VueNuit) { Voute->SetVisibility(Nuit > 0.f); Voute->SetWorldLocation(Oeil); VueNuit->SetScalarParameterValue(TEXT("Nuit"), Nuit); VueNuit->SetVectorParameterValue(TEXT("Lune"), FLinearColor(Lune.X, Lune.Y, Lune.Z)); }
 	return Vers;
 }

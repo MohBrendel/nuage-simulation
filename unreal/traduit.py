@@ -10,7 +10,7 @@ import carte
 
 SORTIE = os.path.join(ICI, "Nuages/Shaders/Nuage.usf")
 TAMPONS = "s avant sortie eau prof phi rhs niv surf compte vmax".split()
-NOYAUX = carte.NOYAUX + ["MONTRE", "BRUIT", "SONDE", "COUVRE", "SUIT", "DEPLACE", "MELANGE", "POSE", "RECOPIE", "AXE"]    # ceux-la, propres a Unreal, sont dans Montre.ush
+NOYAUX = carte.NOYAUX + ["MONTRE", "BRUIT", "SONDE", "COUVRE", "SUIT", "DEPLACE", "MELANGE", "POSE", "AXE"]    # ceux-la, propres a Unreal, sont dans Montre.ush
 
 
 def traduit():

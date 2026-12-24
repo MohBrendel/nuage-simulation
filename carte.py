@@ -3,7 +3,7 @@ import os
 import numpy as np
 
 ICI = os.path.dirname(os.path.abspath(__file__))
-NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE GLISSE MOYENNE AJOUTE".split()
+NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE GLISSE MOYENNE AJOUTE FOND".split()
 f32 = lambda a: np.ascontiguousarray(a, np.float32)
 
 
@@ -74,9 +74,9 @@ class Carte:
             self.chrono.setdefault(nom, []).append(q)
         self.ctx.memory_barrier()
 
-    def projette(self, s, duree=0., cycles=2):
-        """Retire la partie du vent qui comprimerait l'air. duree : du sous-pas, pour repartir de la pression precedente."""
-        self.va("DIVERGE", s); a = self.niveaux[0]; self.va("ZERO", h_=duree / self.pression if duree and self.pression else 0., **a); self.pression = duree
+    def projette(self, s, duree=0., cycles=1):
+        """Retire la partie du vent qui comprimerait l'air. duree : du sous-pas, pour repartir de la pression precedente : un seul cycle suffit alors."""
+        self.va("DIVERGE", s); a = self.niveaux[0]; self.va("ZERO", h_=duree / self.pression if self.pression else 0., **a); cycles = cycles if self.pression else 2; self.pression = duree
         for _ in range(cycles): self.cycle(0)
         self.va("CORRIGE", s, **a)
 
@@ -85,7 +85,7 @@ class Carte:
 
     def cycle(self, i):
         a = self.niveaux[i]
-        if i == len(self.niveaux) - 1: return self.lisse(a, 2 * max(a["m"], a["mz"]), 1.6)
+        if i == len(self.niveaux) - 1: return self.va("FOND", forme=(1, 1, 1), couleur=4 * max(a["m"], a["mz"]), h_=1.6, **a) if a["m"]**2 * a["mz"] <= 4096 else self.lisse(a, 2 * max(a["m"], a["mz"]), 1.6)
         b = self.niveaux[i + 1]; bas = dict(M=b["m"], MZ=b["mz"], o_bas=b["o_ici"])
         self.lisse(a, 2); self.va("DESCEND", forme=(b["m"], b["m"], b["mz"]), **a, **bas); self.cycle(i + 1)
         self.va("MONTE", forme=(a["m"], a["m"], a["mz"]), **a, **bas); self.lisse(a, 2)
@@ -99,13 +99,13 @@ class Carte:
         """Un pas de temps. terre : le sol a sa propre temperature ; bords : 1 l'air se renouvelle a gauche et a droite, 2 des quatre cotes."""
         va, e = self.va, self.etat; pose = lambda **v: [self.regle(p, v) for p in self.p.values()]; pose(dt=dt)
         if terre or self.u["Tmer"]: self.condense(); va("ECHANGES", e)
+        if bords: va("RENOUVELLE", e, quatre=bords - 1)              # avant le pas : sa projection remet aussi les bords d'accord
         if frotte: va("FREINE", e, repere=tuple(map(float, repere)))
         if corio: va("TOURNE", e, couleur=0, corio=corio * dt); va("TOURNE", e, couleur=1, corio=corio * dt)
         for depart, sortie, a0, part in ((e, self.A, 0., 1.), (self.A, self.B, .75, .25), (self.B, self.A, 1 / 3, 2 / 3)):
             va("CONDENSE", depart); e.bind_to_storage_buffer(1); sortie.bind_to_storage_buffer(2)
-            va("ETAPE", depart, a0=a0, eponge=dt if a0 == 1 / 3 else 0.); self.projette(sortie, part * dt, 1 if a0 != 1 / 3 else 2)
+            va("ETAPE", depart, a0=a0, eponge=dt if a0 == 1 / 3 else 0.); self.projette(sortie, part * dt, 2 if corio and a0 == 1 / 3 else 1)
         self.etat, self.A = self.A, self.etat; va("CONDENSE", self.etat); va("PLUIE", self.etat)
-        if bords: garde = self.pression; va("RENOUVELLE", self.etat, quatre=bords - 1); self.ctx.copy_buffer(self.B, self.phi, 4 * self.N); self.projette(self.etat); self.ctx.copy_buffer(self.phi, self.B, 4 * self.N); self.pression = garde
 
     def decale(self, dF): self.va("DECALE", self.etat, saute=tuple(map(float, dF)))
 

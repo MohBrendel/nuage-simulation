@@ -8,8 +8,6 @@ int3 p_sonde;
   for (int a = 0; a < 9; a++) { int j = tour(c.y + a/3 - 1), i = tour(c.x + a%3 - 1), o = I(sol(j, i), j, i); float2 q = r(sol(j, i))*max(float2(b_s[5*t+o], b_s[6*t+o]), 1e-12); e += q*float2(14.16*pow(q.x, .1364), 10.*pow(q.y, .125)); }
   b_vmax[2] = asuint(e.x*400.); b_vmax[3] = asuint(e.y*400.);
 }
-#elif NOYAU == RECOPIE                                      // met de cote la pression, le premier champ d'un tampon
-[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) { int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return; int o = I(c.z, c.y, c.x); b_sortie[o] = b_s[o]; }
 #elif NOYAU == AXE                                          // rotation de l'air pres du sol et a 1500 m, colonne par colonne : ou est la tornade ? Et l'ascendance qui tourne a 4 km, que le domaine suit. Range dans des comptes qui ne servent pas ici
 [numthreads(8, 8, 1)] void Calcule(uint3 fil : SV_DispatchThreadID) {
   int j = int(fil.y), i = int(fil.x), n = p_n; if (i >= n || j >= n) return;

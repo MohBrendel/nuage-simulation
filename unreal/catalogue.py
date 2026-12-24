@@ -1,6 +1,6 @@
 """Les scenes du menu d'Unreal, une par type de nuage. Simulees : le nuage nait des conditions, sous tes yeux. Dessinees par atlas.py : les couches, qui s'etendent jusqu'a l'horizon et evoluent.
 
-Vue commune : camera (x, y, altitude en m), regard (cap, site en degres), soleil (hauteur, azimut en degres), vitesse (secondes de meteo par seconde), relief (0 lisse, 1 choux-fleurs), opacite (1/m), flou du bord (m), vapeur (0 bourgeons nets, 1 meches effilochees)."""
+Vue commune : camera (x, y, altitude en m), regard (cap, site en degres), soleil (hauteur, azimut en degres), vitesse (secondes de meteo par seconde), relief (0 lisse, 1 choux-fleurs), opacite (1/m), flou du bord (m), vapeur (0 bourgeons nets, 1 meches effilochees), trous (1 couche telle quelle, plus : des trouees)."""
 COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=10, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0.)
 
 SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
@@ -10,13 +10,13 @@ SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
     "averse": ("Cumulus congestus", "Il grandit d'un coup, puis se vide en rideaux de pluie", "orage",
                dict(LARGEUR=24000, RESOLUTION=160, HAUTEUR=9600, STABILITE=4.3, INVERSION=1, BULLE=1.6, RAYON_CHAUD=6000, CHALEUR_SOL=200, EVAPORATION_SOL=130, CISAILLEMENT=8), dict(vapeur=0.3, formation=11, camera=(-11000, -2000, 300), regard=(8, 14), soleil=(24, 130))),
     "orage": ("Cumulonimbus", "Une tour, une enclume, la foudre et la grêle", "orage",
-              dict(LARGEUR=38400, RESOLUTION=192, HAUTEUR=12800, BULLE=2, RAYON_CHAUD=9000, CHALEUR_SOL=200, EVAPORATION_SOL=120, CISAILLEMENT=7), dict(formation=20, decale=-.1, camera=(-3000, -27000, 500), regard=(86, 12), soleil=(26, 215))),
+              dict(LARGEUR=38400, RESOLUTION=224, HAUTEUR=13700, BULLE=2, RAYON_CHAUD=9000, CHALEUR_SOL=200, EVAPORATION_SOL=120, CISAILLEMENT=7), dict(formation=20, decale=-.1, camera=(-3000, -27000, 500), regard=(86, 12), soleil=(26, 215))),
     "supercellule": ("Supercellule", "L'orage entier tourne sur lui-même", "supercellule", dict(LARGEUR=38400, RESOLUTION=192), dict(formation=25, decale=-.1, camera=(-6000, -31000, 500), regard=(80, 13), soleil=(16, 205))),
-    "tornade": ("Tornade", "L'air se resserre sous l'orage et l'entonnoir descend", "tornade", {}, dict(formation=9, vitesse=6, camera=(-3400, -1200, 250), regard=(19, 12), soleil=(18, 150), bourgeons=.7)),
+    "tornade": ("Tornade", "L'air se resserre sous l'orage et l'entonnoir descend", "tornade", dict(RESOLUTION=144), dict(formation=9, vitesse=6, camera=(-3400, -1200, 250), regard=(19, 12), soleil=(18, 150), bourgeons=.7)),
     "cyclone": ("Cyclone", "Vu de haut, des orages s'assemblent et s'enroulent sur une mer chaude", "cyclone", {}, dict(vapeur=0.3, formation=300, vitesse=120, camera=(-46000, 0, 30000), regard=(0, -24), soleil=(34, 130), bourgeons=2.2, relief=.8)),
 }
 DESSINEES = {   # cle : (titre, phrase, nom pour atlas.py, vue). vent en m/s, minutes entre deux images
-    "stratocumulus": ("Stratocumulus", "Un plafond de galets, troué de bleu", "stratocumulus", dict(vapeur=0.9, camera=(0, 0, 250), regard=(30, 13), soleil=(26, 215), relief=.55, opacite=.06, flou=30, vent=7)),
+    "stratocumulus": ("Stratocumulus", "Un plafond de galets, troué de bleu", "stratocumulus", dict(trous=3, vapeur=0.9, camera=(0, 0, 250), regard=(30, 13), soleil=(26, 215), relief=.55, opacite=.06, flou=30, vent=7)),
     "mer": ("Mer de nuages", "Le même plafond, vu d'au-dessus au petit matin", "mer de nuages", dict(vapeur=0.25, camera=(0, 0, 2300), regard=(30, -7), soleil=(9, 215), relief=0.55, opacite=.06, flou=40, vent=5)),
     "stratus": ("Stratus", "Un brouillard décollé du sol", "stratus", dict(vapeur=1, camera=(0, 0, 60), regard=(30, 8), soleil=(24, 215), relief=0.5, opacite=.02, flou=120, vent=5)),
     "nimbostratus": ("Nimbostratus", "La pluie grise qui dure toute la journée", "nimbostratus", dict(vapeur=1, camera=(0, 0, 300), regard=(30, 10), soleil=(35, 215), relief=.35, opacite=.03, flou=200, vent=8)),
