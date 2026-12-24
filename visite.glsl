@@ -29,6 +29,8 @@ layout(location=1) out float profondeur;
 bool phase_a;                 // le bruit suit l'air pendant 4 minutes puis repart : deux jeux decales se relaient
 const float PI = 3.14159265;
 
+uniform vec4 axe[12]; uniform float pas_axe, plafond, poudre, tourne;    // tourbillon : x, y, circulation/2pi tous les pas_axe metres ; base des nuages ; poussiere levee ; temps
+
 float hg(float c, float g) { return (1.-g*g) / (4.*PI*pow(1.+g*g-2.*g*c, 1.5)); }
 // Premier rebond. Gouttes : melange ajuste sur la theorie de Mie. Cristaux : la moitie de la lumiere passe tout droit, le reste s'etale sans halo.
 float phase(float c, float glace) {
@@ -49,9 +51,23 @@ vec3 gris() { return vec3(dot(c_ciel + c_soleil*max(soleil.z, 0.)/PI, vec3(.33))
 // Couleur de l'air au loin, grise et sombre sous une couche epaisse
 vec3 lointain(vec3 d) { vec3 c = ciel(normalize(vec3(d.xy, max(d.z, .015)))); return tuiles > 1. ? mix(gris(), c, assombri) : c; }
 
+// Entonnoir d'une tornade, trop fin pour la grille. Le tourbillon vient de la simulation : sa place, sa force. L'air s'y condense la ou
+// la pression a autant baisse qu'a la base des nuages, d'ou ce rayon. Rend la distance a l'axe et ce rayon.
+vec2 trompe(vec3 p) {
+  float j = clamp(p.z/pas_axe, 0., 10.99); vec3 a = mix(axe[int(j)].xyz, axe[int(j)+1].xyz, fract(j));
+  return vec2(length(p.xy - a.xy), min(a.z/sqrt(19.6*max(plafond - p.z, 1.)), 180.));
+}
+float entonnoir(vec3 p) {
+  if (plafond <= 0. || p.z > plafond + 120.) return 0.;
+  vec2 e = trompe(p); if (e.x > e.y*1.5 + 40.) return 0.;
+  float j = clamp(p.z/pas_axe, 0., 10.99), w = -tourne*1.4 + p.z*.006; vec2 c = p.xy - mix(axe[int(j)].xy, axe[int(j)+1].xy, fract(j)); c = mat2(cos(w), sin(w), -sin(w), cos(w))*c;
+  float b = texture(bruit, vec3(c/190., p.z/420.)).a*.7 + texture(bruit, vec3(c/60., p.z/150.)).a*.35, x = e.x/e.y + (b - .45)*.9;
+  return .07*smoothstep(1.05, .7, x)*smoothstep(7., 16., e.y)*smoothstep(plafond + 120., plafond, p.z)*epaissir;
+}
+
 // Extinction au point p. Le bruit ne fait que deplacer et ronger les bords : la quantite d'eau vient de la simulation.
 vec4 nuage(vec3 p, bool fin) {
-  vec4 G = phase_a ? texture(glisse_a, uv(p)) : texture(glisse_b, uv(p));
+  vec3 lieu = p; vec4 G = phase_a ? texture(glisse_a, uv(p)) : texture(glisse_b, uv(p));
   vec3 o = (p - G.xyz)*67./cellule;                        // bruit emporte par le vent, a l'echelle de la grille
   float ampleur = detail*G.w;                              // plus fort la ou l'air se dechire
   vec4 a = texture(bruit, o/1100.), b = texture(bruit, o/290.+.37), c = fin ? texture(bruit, o/83.+.71) : vec4(.5);
@@ -59,7 +75,7 @@ vec4 nuage(vec3 p, bool fin) {
   vec4 q = texture(champ, uv(p));
   float glace = smoothstep(6000., 8500., p.z);              // les cristaux donnent un voile lisse, pas des bourgeons
   float ronge = ampleur*(.55*b.a + .45*c.a)*(1. - .85*glace)*finesse;
-  q.r *= smoothstep(ronge*.045, ronge*.045 + mix(.02, .004, glace)*finesse, q.r) * epaissir;
+  q.r *= smoothstep(ronge*.045, ronge*.045 + mix(.02, .004, glace)*finesse, q.r) * epaissir; q.r = max(q.r, entonnoir(lieu));
   return q;
 }
 
@@ -220,10 +236,15 @@ void main() {
   for (int i = 0; i < 700 && t < fin && T > .004; i++) {
     vec3 p = oeil + d*t;
     float vide = texture(distance_, uv(p)).r;
+    if (plafond > 0. && p.z < plafond + 300.) { vec2 e = trompe(p); vide = min(vide, max(min(e.x - e.y*1.5, max(e.x - 420., p.z - 260.)), p.z - plafond - 120.)*.6 + cellule*.3); }
     if (vide > cellule*.5) { t += vide*.9; frais = true; continue; }
     float ds = max(3., t*pixel*.9);
     if (frais) { t += h*ds; p = oeil + d*t; frais = false; }
     vec4 q = nuage(p, t*pixel < 12.);
+    if (poudre > 0. && p.z < 260.) {                       // poussiere arrachee au sol autour du pied
+      vec2 e = trompe(vec3(p.xy, 0.)); float P = .02*poudre*exp(-p.z/55. - pow(e.x/(e.y*2. + 90.), 2.))*(.3 + 1.4*texture(bruit, vec3(p.xy/160. + tourne*.05, p.z/120.)).a);
+      if (P > 2e-5) { float dr = min(ds, 12.), op = 1. - exp(-P*dr); L += T*op*vec3(.20,.155,.105)*(gris() + c_soleil*.08*exp(-texture(champ, uv(p)).g*(1.-g))); T *= 1. - op; if (q.r <= 1e-4) { t += dr; continue; } }
+    }
     float filets = texture(bruit, vec3(p.xy/700., p.z/6000.)).a*.7 + texture(bruit, vec3(p.xy/190., p.z/3500.)).a*.5;
     float R = texture(pluie, uv(p)).r*(.35 + filets);
     if (R > 1e-6) {                                       // rideau de pluie : gris, traverse par la lumiere
@@ -237,7 +258,8 @@ void main() {
     if (q.r > 1e-4) {
       ds = max(ds*.5, min(ds*3., .6/q.r));                // pas court ou le nuage est dense
       float op = 1. - exp(-q.r*ds);
-      L += T*op*eclaire(p, q, cosinus);
+      vec3 J = eclaire(p, q, cosinus); if (plafond > 0. && entonnoir(p) >= q.r) J = mix(.75*vec3(1., .99, .97)*dot(J, vec3(.33)), J, smoothstep(.55, 1., p.z/plafond));      // sous l'orage, pas de ciel bleu pour eclairer l'entonnoir
+      L += T*op*J;
       tm += T*op*t; pm += T*op; T *= 1. - op;
     } else ds = max(ds*2.5, min(cellule*.13, t*.006));
     t += ds;

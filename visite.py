@@ -15,7 +15,7 @@ Besoin de : pip install moderngl glfw numpy scipy pillow
 import ctypes, json, os, shutil, subprocess, sys, tempfile, threading, time, wave
 from types import SimpleNamespace
 import numpy as np
-import electrique
+import electrique, son
 from nuage import ICI, charge_c, options, position_soleil, ptr, recentre
 
 # ============================ REGLAGES ============================
@@ -32,7 +32,7 @@ VITESSE        = 1.      # du temps. 2 = deux fois plus vite, .25 = ralenti, -1 
 FOUDRE_SOL     = .4      # part des eclairs qui frappent le sol, les autres restent dans le nuage
 EXPOSITION     = 1.      # luminosite generale
 BRUME          = 2.      # poussieres dans l'air. 0 = air pur, 2 = ordinaire, 6 = voile epais, rayons de soleil tres marques
-SON            = 1.      # volume du tonnerre. 0 = muet
+SON            = 1.      # volume du vent, de la pluie, de la grele et du tonnerre. 0 = muet
 ANIME          = True    # video : le nuage se forme (sinon il reste fige a son maximum)
 TOUR           = 50      # degres parcourus autour du nuage pendant la video
 SECONDES       = 15      # duree de la video
@@ -191,8 +191,19 @@ class Rendu:
         self.qr, self.qg, self.vent, self.taux, self.T = d["pluie_g_kg"], d["glace_g_kg"], d["vent_m_s"], d["eclairs_par_min"], d["temperature_K"]; self.relief, self.humide = d["relief_m"], d["humidite"]; self.face = 40 if d["chaine"] else 0        # devant une chaine, on se place de biais
         masse, maxi = d["resume"].T
         if not maxi.max(): sys.exit("Aucun nuage dans nuage.npz : augmente l'humidite ou la chaleur du sol.")
-        self.meilleur, self.cadre = recentre(self.ql, 1e-9 if self.tuiles > 1 else .08, bouge=not self.relief.any() and "scene" not in d, masse=masse)        # sur un relief, le nuage garde sa place
+        self.meilleur, self.cadre = recentre(self.ql, 1e-9 if self.tuiles > 1 else .08, bouge=not self.relief.any() and "scene" not in d and not ("suivi" in d and d["suivi"].size), masse=masse)        # sur un relief, le nuage garde sa place
         self.debut = int(np.argmax(maxi > .05))
+        # Scene prete a observer (scenes.py) : ou se placer, quand, sous quel soleil. Les tempetes gardent la trace de leur tourbillon
+        self.scene.update(json.loads(str(d["vue"])) if "vue" in d else {}); self.suivi = d["suivi"] if "suivi" in d and d["suivi"].size else None
+        if self.suivi is not None:
+            from scipy.ndimage import gaussian_filter1d
+            self.meilleur = int(self.suivi[:, 1].argmin()); self.piste = gaussian_filter1d(self.suivi[:, 3:5], 4, axis=0, mode="nearest")
+        self.axes = d["axes"] if "axes" in d and len(d["axes"]) else None
+        if self.axes is not None:
+            self.axes = np.concatenate([gaussian_filter1d(self.axes[..., :2], 1.5, axis=0), gaussian_filter1d(self.axes[..., 2:], 3, axis=0)], -1); self.bases = d["bases"]; self.piste = gaussian_filter1d(self.axes[:, 0, :2], 3, axis=0)
+        t = np.asarray(d["minutes"]) - d["minutes"][self.meilleur]
+        if "avant" in self.scene: self.debut = max(self.debut, int(np.searchsorted(t, -self.scene["avant"])))
+        self.fin = min(len(t) - 1, int(np.searchsorted(t, self.scene.get("apres", 1e9))))
         self.nz, self.n = self.ql.shape[1:3]
         self.lib = charge_c("lumiere")
         quad = "#version 330\nvoid main(){gl_Position=vec4(vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.,0,1);}"
@@ -220,7 +231,8 @@ class Rendu:
         self.vole, self.horloge = float(self.scene.get("vent", 0)), 0.; self.cadence = 4 if "scene" in d else 24     # images calculees par seconde, a vitesse 1
         self.verrou = threading.Lock(); self.air = {}; quart = tuple(x // 4 for x in taille)
         self.glisse = [ctx.texture3d(quart, 4, dtype="f2") for _ in range(2)]; self.moite = ctx.texture3d(quart, 1, dtype="f2"); self.prog["trouble"] = 9e-6 * BRUME
-        self.terrain()
+        self.terrain(); c = (np.arange(self.n // 2) + .5) * 2 * self.dx - self.n * self.dx / 2
+        self.pied = np.array([[min(int(self.altitude((x, y)) / (2 * self.dx) + .5), self.nz // 2 - 1) for x in c] for y in c])          # premiere maille au-dessus du sol
         self.melange = ctx.program(vertex_shader=quad, fragment_shader=FUSION); self.v4 = ctx.vertex_array(self.melange, [])
         self.melange["image"], self.melange["profondeur"], self.melange["ancien"] = 7, 9, 10
         for t in (*self.glisse, self.moite, self.champ, self.dist, self.pluie, self.lueur): t.repeat_x = t.repeat_y = self.tuiles > 1; t.repeat_z = False
@@ -246,6 +258,7 @@ class Rendu:
         self.image(self.meilleur, lumiere=False)
         z = (self.b.sum((1, 2)) * np.arange(self.nz)).sum() / self.b.sum()
         self.cible = np.array([0, 0, (z + .5) * self.dx])
+        if "PHENOMENE" not in options(): globals()["PHENOMENE"] = self.scene.get("phenomene", PHENOMENE)
         self.haut, self.cote = self.scene.get("soleil", (SOLEIL_HAUTEUR, SOLEIL_COTE))
         for nom, v in (("SOLEIL_HAUTEUR", "haut"), ("SOLEIL_COTE", "cote")): setattr(self, v, options().get(nom, getattr(self, v)))
         # Journee simulee : le soleil suit l'heure, sauf si on le deplace aux fleches
@@ -267,6 +280,20 @@ class Rendu:
 
     def altitude(self, p):
         i = np.floor((np.asarray(p[:2]) / self.etendue + .5) * 2048).astype(int) % 2048; return max(float(self.h[i[1], i[0]]), 0.)
+
+    def ambiance(self):
+        """Ce qu'on entend la ou se trouve la camera, pour son.py : vent, pluie et grele autour, grondement du tourbillon."""
+        o = np.array(self.oeil); ici = lambda m: tuple((o[a] / self.boite[0] + .5) * m for a in (1, 0)); m = self.n // 4; j, i = (int(np.floor(c)) for c in ici(m)); k = min(max(int(o[2] / (4 * self.dx)), 0), self.nz // 4 - 1); libre = self.tuiles > 1
+        dedans = libre or (0 <= i < m and 0 <= j < m); haut = max(o[2] - self.altitude(o), 0)
+        a, b = self.cadre.decale; V = self.vent[int(self.i)][:, k, (j - a // 4) % m, (i - b // 4) % m].astype(float) if dedans and o[2] < self.boite[2] else np.zeros(3)
+        if self.suivi is not None: V[:2] += self.suivi[int(self.i), 5:7]                    # le calcul se fait en suivant l'orage
+        s = {"vent": float(np.hypot(np.hypot(*V[:2]), V[2])) + abs(self.vole)}
+        m = self.n // 2; j, i = ici(m); y, x = np.ogrid[:m, :m]; dy, dx = y + .5 - j, x + .5 - i
+        if libre: dy, dx = (q - m * np.round(q / m) for q in (dy, dx))
+        poids = np.exp(-(dx**2 + dy**2) * (2 * self.dx / 250)**2 / 2); poids /= max(poids.sum(), (2 * np.pi * (250 / (2 * self.dx))**2)); s["pluie"], s["grele"] = (float((q * poids).sum()) / (1 + (haut / 250)**2) for q in self.averse)      # on entend la pluie du voisinage, depuis le sol
+        if self.suivi is not None and self.scene.get("cible") == "tornade":
+            v, _, w, *p = self.suivi[int(self.i)][:5]; s["tornade"] = float(v * np.clip((w - .08) / .1, 0, 1) / (1 + (np.linalg.norm(o - [*p, 0]) / 2500)**2))
+        return s
 
     def glissement(self, i):
         """Chemin parcouru par l'air a l'instant i, pour que le bruit fin suive le nuage. Deux jeux decales : l'un
@@ -305,6 +332,8 @@ class Rendu:
         # plus il pleut, plus les gouttes sont grosses, donc moins opaques a masse egale. Le gresil, plus leger, l'est davantage.
         rho = self.rho.reshape(-1, 2).mean(1)[:, None, None] * 1e-3
         qr, qg = self.cadre(self.entre(self.qr, i)) * rho, self.cadre(self.entre(self.qg, i)) * rho
+        m = np.arange(qr.shape[1]); colonne = m[:, None], m; sol = lambda q, v, e: 3600 * v * np.maximum(q[(self.pied, *colonne)], 0)**e       # ce qui touche le sol, mm/h
+        x.averse = sol(qr, 14.16, 1.1364), sol(qg, 10, 1.125)
         x.R = np.where(qr + qg > 2e-5, pluie_opaque(qr) + 1.5 * qg / (400 * 7e-4), 0).astype(np.float32)
         for a, s in ((x.R, x.R2), (qg, x.G2)): self.lib.double_taille(ci(self.n), ci(self.nz), *ptr(f32(a), s))
         B, R = self.elargi(x.b), self.elargi(x.R2); D = np.empty(B.shape, np.uint16); self.lib.ecarts(ci(B.shape[1]), ci(self.nz), ci(24), *ptr(B, R), cf(2.8), cf(self.dx), demi(D)); x.dist = self.coeur(D)
@@ -315,13 +344,19 @@ class Rendu:
 
     def pose(self, x):
         """Envoie un instant calcule a la carte graphique."""
-        self.i, self.b, self.R, self.R2, self.G2 = x.i, x.b, x.R, x.R2, x.G2
+        self.i, self.b, self.R, self.R2, self.G2, self.averse = x.i, x.b, x.R, x.R2, x.G2, x.averse
         self.pluie.write(x.R.astype("f2").tobytes()); self.dist.write(x.dist); self.prog["poids_a"] = x.poids
+        if self.axes is not None: self.trompe(x.i)
         for t, D in zip(self.glisse, x.glisse): t.write(D.tobytes())
         self.moite.write(x.moite.tobytes())
         if hasattr(x, "ciel"): self.pose_ciel(x.ciel)
         if hasattr(x, "champ"): self.champ.write(x.champ)
         self.passes = 0
+
+    def trompe(self, i):
+        """L'entonnoir a l'instant i : axe et force du tourbillon, base des nuages, poussiere levee des 17 m/s de vent."""
+        k = int(i); w = i - k; e = lambda a: a[k] * (1 - w) + a[min(k + 1, len(a) - 1)] * w; a = np.zeros((12, 4), "f4"); a[:, :3] = e(self.axes)
+        self.prog["axe"].write(a.tobytes()); self.prog["pas_axe"], self.prog["plafond"], self.prog["tourne"] = 150., float(e(self.bases)), float(i % 1e5) * .045; self.prog["poudre"] = float(np.clip((e(self.suivi[:, 0]) - 17) / 15, 0, 1))
 
     def image(self, i, lumiere=True): self.pose(self.calcule(i, lumiere))
 
@@ -403,14 +438,18 @@ class Rendu:
 
     def vise(self, tour, loin=False):
         """Camera de depart : celle des reglages, de l'atlas, ou tres en retrait pour ce qui se passe au-dessus des orages."""
+        cible = self.cible
+        if self.suivi is not None and self.scene.get("cible"):                              # face au tourbillon, ou qu'il aille
+            k = int(self.i); w = self.i - k; cible = np.array([*(self.piste[k] * (1 - w) + self.piste[min(k + 1, len(self.piste) - 1)] * w), self.scene.get("vers", 700)])
         recul, haut, tangage = self.scene["camera"] or (DISTANCE, ALTITUDE, None); recul, haut = options().get("DISTANCE", recul), options().get("ALTITUDE", haut)
         if loin == 1: recul, haut, tangage = 150e3 / self.boite[0], .3, 17
         if loin == 2:                                       # a hauteur d'homme, pres du point le plus haut s'il y en a un
             m = len(self.h); z = self.h[m * 3 // 8:m * 5 // 8, m * 3 // 8:m * 5 // 8]; j, i = np.unravel_index(z.argmax(), z.shape); p = (np.array([i, j]) + m * 3 // 8 + .5) / m * self.etendue - self.etendue / 2 if z.max() > 50 else np.zeros(2)
             oeil = np.array([p[0], p[1] - 45, 0.]); oeil[2] = max(self.altitude(p), self.altitude(oeil)) + 2.5; return oeil, np.pi / 2, .06
-        a = np.radians(-90 + self.face + tour)
+        a = np.radians(-90 + self.face + tour + self.scene.get("cote", 0))
         oeil = np.array([np.cos(a) * recul, np.sin(a) * recul, 0]) * self.boite[0]
-        oeil[2] = haut * 1000 + max(self.altitude(oeil), 0); d = self.cible - oeil
+        if cible is not self.cible: oeil[:2] += cible[:2]
+        oeil[2] = haut * 1000 + max(self.altitude(oeil), 0); d = cible - oeil
         if tangage is not None: return oeil, a + np.pi, np.radians(tangage)
         return oeil, np.arctan2(d[1], d[0]), np.arctan2(d[2], np.hypot(d[0], d[1]))
 
@@ -593,15 +632,15 @@ def video(r):
     def entend(e):
         if e.muet or not e.seg: return
         retard, x = e.tonnerre(r.oeil, r.droite); a = int((m / 24 + retard) * 22050); x = x[:max(0, len(piste) - a)]; piste[a:a + len(x)] += x
-    orage = Orage(r); orage.annonce = entend
+    orage = Orage(r); orage.annonce = entend; fond = son.Ambiance()
     haut = r.scene["camera"] and r.scene["camera"][2] is not None; loin = electrique.NOMS[PHENOMENE][1]; tour = TOUR * (.25 if haut or loin else 1)      # le nez en l'air, on tourne moins
     for m in range(total):
-        x = m / max(total - 1, 1); fin = len(r.ql) - 1
+        x = m / max(total - 1, 1); fin = r.fin
         if r.cadence < 24: r.horloge = m / 24 * r.cadence * VITESSE * r.duree; i = va_et_vient(m / 24 * r.cadence * abs(VITESSE), fin)
         else: p = x * abs(VITESSE); p = p - int(p) if p > 1 else p; i = r.debut + (p if VITESSE > 0 else 1 - p) * (fin - r.debut); i = round(i) if abs(VITESSE) >= 1 else i
         if not ANIME: i = r.meilleur
         if i != r.i or not m: r.image(i)
-        r.camera(*r.vise((x - .5) * tour, loin)); orage.avance(1 / 24); ff.stdin.write(r.pixels((l, h)).tobytes())
+        r.camera(*r.vise((x - .5) * tour, loin)); orage.avance(1 / 24); a, b = (int(q / 24 * 22050) for q in (m, m + 1)); b = min(b, len(piste)); piste[a:b] += fond.morceau(b - a, **r.ambiance()) * SON; ff.stdin.write(r.pixels((l, h)).tobytes())
         if m % 24 == 23: print(f"{m+1}/{total} images, reste {(time.time()-t0)/(m+1)*(total-m-1)/60:.1f} min", flush=True)
     ff.stdin.close()
     if ff.wait(): sys.exit("ffmpeg a echoue.")
@@ -624,7 +663,7 @@ def visite():
     glfw.set_input_mode(w, glfw.CURSOR, glfw.CURSOR_DISABLED)
     r = Rendu(moderngl.create_context()); oeil, lacet, tangage = r.vise(0, electrique.NOMS[PHENOMENE][1])
     r.camera(oeil, lacet, tangage)
-    orage, veut_eclair = Orage(r, direct=True), False; orage.prepare(); orage.annonce = lambda e: gronde(e, oeil, r.droite)
+    orage, veut_eclair = Orage(r, direct=True), False; orage.prepare(); orage.annonce = lambda e: gronde(e, oeil, r.droite); son.diffuse(r.ambiance, SON, lambda: glfw.window_should_close(w))
     suivant, t_image = None, 0.
     fin, tete, vite, vue_barre, base = len(r.ql) - 1, float(r.i), float(VITESSE), 0., r.cadence
     joue, veut_photo, echelle, souris, t0, titre = False, False, .6, glfw.get_cursor_pos(w), time.time(), 0

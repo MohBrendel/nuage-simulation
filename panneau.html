@@ -13,7 +13,7 @@
 body { font: 14px/20px system-ui, "Ubuntu", "Cantarell", sans-serif; background: var(--fond); color: var(--texte); }
 .page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(420px, 40%); gap: 32px; max-width: 1560px; margin: 0 auto; padding: 24px 32px 48px; }
 h1 { font-size: 24px; line-height: 32px; font-weight: 500; } h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
-.scenes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 16px 0 32px; }
+.scenes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 16px 0 32px; }
 .scenes button { display: flex; flex-direction: column; justify-content: flex-start; text-align: left; padding: 12px; border: 1px solid var(--trait); border-radius: 10px; background: var(--plan); color: inherit; font: inherit; cursor: pointer; transition: background-color .15s, border-color .15s; }
 .scenes b { font-weight: 500; display: block; } .scenes span { color: var(--second); font-size: 13px; }
 .scenes button:hover { background: var(--creux); } .scenes [aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
@@ -61,10 +61,10 @@ details summary { cursor: pointer; font-size: 16px; line-height: 24px; font-weig
   </aside>
 </div>
 <script>
-const $ = s => document.querySelector(s), NOMS = {cumulus: ["Cumulus", "Un nuage de beau temps"], orage: ["Orage", "Enclume, pluie, éclairs"], foehn: ["Foehn", "Le vent franchit une chaîne"], journee: ["Journée", "24 heures de soleil et de nuit"], atlas: ["Atlas", "Tous les nuages, par leur nom"]};
-let choix, scene = "cumulus", r = {}, vue = {}, dernier = {}, phen = "naturel", at = {genre: "altocumulus", espece: "stratiformis", mots: []};
+const $ = s => document.querySelector(s), NOMS = {cumulus: ["Cumulus", "Un nuage de beau temps"], orage: ["Orage", "Enclume, pluie, éclairs"], foehn: ["Foehn", "Le vent franchit une chaîne"], journee: ["Journée", "24 heures de soleil et de nuit"], atlas: ["Atlas", "Tous les nuages, par leur nom"], supercellule: ["Supercellule", "Orage qui tourne, tornades"], cyclone: ["Cyclone", "Mer chaude et rotation de la Terre"], observer: ["À observer", "Une scène prête par phénomène"]};
+let choix, scene = "cumulus", r = {}, vue = {}, dernier = {}, phen = "naturel", obs = "tornade", at = {genre: "altocumulus", espece: "stratiformis", mots: []};
 const nombre = (v, d = 0) => Number(v).toLocaleString("fr-FR", {maximumFractionDigits: d});
-const garde = () => { try { localStorage.nuage = JSON.stringify({scene, r, vue, phen, at}); } catch {} };
+const garde = () => { try { localStorage.nuage = JSON.stringify({scene, r, vue, phen, at, obs}); } catch {} };
 const base = k => choix.scenes[scene][k], val = k => r[k] ?? base(k);
 
 function champ(k, [nom, unite, bas, haut, pas, aide], lire, ecrire, depart) {
@@ -82,15 +82,15 @@ function champ(k, [nom, unite, bas, haut, pas, aide], lire, ecrire, depart) {
 }
 
 function dessine() {
-  $(".scenes").replaceChildren(...[...Object.keys(choix.scenes), "atlas"].map(s => { const b = document.createElement("button"); b.innerHTML = `<b>${NOMS[s][0]}</b><span>${NOMS[s][1]}</span>`; b.setAttribute("aria-pressed", s === scene); b.onclick = () => { scene = s; r = {}; dessine(); }; return b; }));
-  const dessin = scene === "atlas"; $(".coupe").hidden = $("#cout").hidden = $("#remettre").hidden = dessin; $("#calculer").textContent = dessin ? "Dessiner" : "Calculer";
+  $(".scenes").replaceChildren(...["observer", ...Object.keys(choix.scenes), "atlas"].map(s => { const b = document.createElement("button"); b.innerHTML = `<b>${NOMS[s][0]}</b><span>${NOMS[s][1]}</span>`; b.setAttribute("aria-pressed", s === scene); b.onclick = () => { scene = s; r = {}; dessine(); }; return b; }));
+  const dessin = !choix.scenes[scene]; $(".coupe").hidden = $("#cout").hidden = $("#remettre").hidden = dessin; $("#calculer").textContent = scene === "atlas" ? "Dessiner" : dessin ? "Préparer" : "Calculer";
   const v = document.createElement("section"); v.innerHTML = `<h2>Vue, son et images</h2><div class="grille"></div>`;
   const lire = k => vue[k] ?? choix.vue_depart[k], ecrire = (k, x) => { if (x === choix.vue_depart[k]) delete vue[k]; else vue[k] = x; garde(); };
   for (const k in choix.vue) { if (scene === "journee" && k.startsWith("SOLEIL")) continue; v.lastChild.append(champ(k, choix.vue[k], lire, ecrire, k => choix.vue_depart[k])); }
-  if (dessin) { $("#reglages").replaceChildren(...atlas(), v); garde(); return; }
-  const jour = scene === "journee", cache = jour ? ["CHALEUR_SOL", "EVAPORATION_SOL", "RAYON_CHAUD"] : ["HEURE", "JOUR", "LATITUDE"];
+  if (dessin) { $("#reglages").replaceChildren(...(scene === "atlas" ? atlas() : observe()), v); garde(); return; }
+  const jour = scene === "journee", mer = scene === "cyclone", cache = [...(jour || mer ? ["CHALEUR_SOL", "EVAPORATION_SOL", "RAYON_CHAUD"] : ["LATITUDE"]), ...(jour ? [] : ["HEURE", "JOUR"]), ...(mer ? ["RELIEF", "CHAINE", "VENT", "BULLE"] : ["MER", "PERTURBATION", "ECHELLE"])];
   const change = (k, v) => { if (v === base(k)) delete r[k]; else r[k] = v; coupe(); garde(); };
-  const blocs = choix.groupes.map(([titre, g]) => {
+  const blocs = choix.groupes.filter(([, g]) => Object.keys(g).some(k => !cache.includes(k))).map(([titre, g]) => {
     const s = document.createElement("section"); s.innerHTML = `<h2>${titre}</h2><div class="grille"></div>`; const z = s.lastChild;
     for (const k in g) if (!cache.includes(k)) z.append(champ(k, g[k], val, change, base));
     if (titre === "Calcul") {
@@ -113,6 +113,16 @@ function atlas() {
     ...(a ? [puces("Espèce", G.especes, x => at.espece === x, x => at.espece = x), ...["Variétés", "Particularités", "Nuages annexes", "Origine particulière"].map(k => puces(k, G[k], x => at.mots.includes(x), bascule)),
       puces("Né d'un autre nuage", G.meres, x => at.mots.includes(x), x => { const deja = at.mots.includes(x); at.mots = at.mots.filter(m => !G.meres.includes(m)); if (!deja) at.mots.push(x); })] : []),
     puces("Haute atmosphère et montagne", choix.atlas.autres, x => at.autre === x, x => at.autre = x), puces("Noms courants", choix.atlas.courants, x => at.autre === x, x => at.autre = x)].filter(Boolean);
+}
+
+// Une scene par phenomene : conditions, moment, camera et soleil deja regles
+function observe() {
+  const [titre, texte] = choix.observer[obs], t = document.createElement("div"); t.className = "nom-atlas"; t.innerHTML = `<p></p><small class="note"></small>`; t.firstChild.textContent = titre; t.lastChild.textContent = texte;
+  return [t, ...["Simulées", "Électriques"].map(g => { const s = document.createElement("section"); s.innerHTML = `<h2>${g}</h2><div class="puces" role="group" aria-label="${g}"></div>`;
+    for (const [k, x] of Object.entries(choix.observer)) if (x[2] === g) { const b = document.createElement("button"); b.className = "puce"; b.textContent = x[0]; b.setAttribute("aria-pressed", k === obs); b.onclick = () => { obs = k; dessine(); }; s.lastChild.append(b); } return s; })];
+}
+async function prepare() {                                    // la scene apporte sa vue : on oublie les reglages de camera, de soleil et de phenomene
+  for (const k of ["SOLEIL_HAUTEUR", "SOLEIL_COTE", "DISTANCE", "ALTITUDE"]) delete vue[k]; $("#phenomene").value = phen = choix.observer[obs][3]; dessine(); await envoie("/scene", {nom: obs});
 }
 
 const MELANGE = .12;       // cale sur le sommet de nuages simules : juste a 10 % pres d'habitude, trop bas dans un air tres stable
@@ -138,7 +148,7 @@ function coupe() {
   const {lcl, sommet, gel, H} = sondage(), y = z => 316 - z / H * 292, R = val("RELIEF"), chaine = val("CHAINE"), V = val("VENT"), e = [];
   e.push(`<defs><linearGradient id="c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--ciel1)"/><stop offset="1" stop-color="var(--ciel2)"/></linearGradient></defs><rect width="560" height="340" fill="url(#c)"/>`);
   const pas = H > 9000 ? 2000 : 1000; for (let z = pas; z < H; z += pas) e.push(`<path d="M0 ${y(z)}h8" stroke="#fff" stroke-opacity=".7"/><text x="12" y="${y(z) + 4}">${nombre(z / 1000)} km</text>`);
-  const cx = chaine ? 252 : 280, l = chaine ? 190 : 150, m = [[-1, 0], [-.62, .3], [-.4, .42], [-.22, .8], [-.08, 1], [.06, .86], [.2, .94], [.38, .5], [.62, .28], [1, 0]].map(([a, b]) => `${cx + a * l} ${y(b * R)}`);
+  const cx = chaine ? 252 : 280, eau = scene === "cyclone", l = chaine ? 190 : 150, m = [[-1, 0], [-.62, .3], [-.4, .42], [-.22, .8], [-.08, 1], [.06, .86], [.2, .94], [.38, .5], [.62, .28], [1, 0]].map(([a, b]) => `${cx + a * l} ${y(b * R)}`);
   if (lcl !== null && lcl < H) {
     const h = Math.max(y(lcl) - y(sommet), 14), b = y(lcl), g = []; let a = 7; const alea = () => (a = a * 16807 % 2147483647) / 2147483647;
     if (chaine) for (let i = 0; i < 34; i++) { const u = i / 33, x = cx - 150 + u * 235; g.push([x, Math.min(b, y(R * (1 - Math.min(Math.abs(x - cx) / 200, .6)))) - 6 - 16 * alea() * Math.sin(u * 3.1), 10 + 9 * alea()]); }
@@ -155,11 +165,13 @@ function coupe() {
     if (!chaine) e.push(`<path d="M420 ${y(sommet)}h132" stroke="#fff" stroke-dasharray="4 4"/><text x="552" y="${Math.max(y(sommet) - 6, 14)}" text-anchor="end">Sommet possible, ${nombre(sommet)} m</text>`);
   }
   if (gel !== null && gel > 0) e.push(`<path d="M${chaine ? 456 : 64} ${y(gel)}h96" stroke="#fff"/><text x="${chaine ? 552 : 64}" text-anchor="${chaine ? "end" : "start"}" y="${y(gel) - 6}">0 °C, ${nombre(gel)} m</text>`);
-  if (R > 0) e.push(`<path d="M${m.join("L")}Z" fill="var(--roche)"/>`); e.push(`<rect y="316" width="560" height="24" fill="var(--roche)"/>`);
+  if (R > 0) e.push(`<path d="M${m.join("L")}Z" fill="var(--roche)"/>`); e.push(`<rect y="316" width="560" height="24" fill="var(${eau ? "--accent" : "--roche"})"/>`);
   if (R > 0) e.push(`<text x="${cx}" y="334" text-anchor="middle">Montagne, ${nombre(R)} m</text>`);
   if (V > 0) for (const z of [.12, .22, .34]) { const L = 16 + V * 1.6; e.push(`<path d="M64 ${316 - z * 292}h${L}m-6 -4l6 4l-6 4" fill="none" stroke="#fff" stroke-width="1.5"/>`); }
   $(".coupe svg").innerHTML = e.join("");
   const ep = sommet - lcl; $("#resume").textContent = lcl === null || lcl >= H ? "Air trop sec : aucun nuage ne devrait se former" : chaine && V > 0 ? `Vent de ${nombre(V)} m/s sur une chaîne de ${nombre(R)} m : nuages au vent, air plus sec derrière` :
+    scene === "cyclone" ? val("LATITUDE") > -5 && val("LATITUDE") < 5 ? "Trop près de l'équateur : la Terre n'y fait pas tourner l'air" : val("MER") < 26 ? "Mer trop froide : le tourbillon devrait s'éteindre" : val("CISAILLEMENT") > 10 ? "Le vent change trop avec l'altitude : le cyclone risque d'être déchiré" : `Mer à ${nombre(val("MER"), 1)} °C : le tourbillon peut devenir cyclone` :
+    sommet > 8000 && val("CISAILLEMENT") >= 20 ? val("VENT_TOURNE") >= .5 ? "Orage qui tourne, tornade possible" : "Orage organisé, tornade peu probable" :
     sommet > 8000 && gel !== null ? "Nuage très haut et bien au-dessus du gel : orage probable" : ep > 2500 ? "Gros cumulus, averses possibles" : ep > 700 ? "Cumulus de beau temps" : "Petits nuages plats, vite dissipés";
   const n = val("RESOLUTION"), nz = Math.round(H / (val("LARGEUR") / n)), im = val("DUREE") * 60 / val("INTERVALLE") + 1, go = im * n * n * nz * 2 * 1.25 / 1e9;
   $("#cout").innerHTML = `Cellules de ${nombre(val("LARGEUR") / n)} m, ${nombre(im)} images, environ ${nombre(go, 1)} Go de mémoire${go > 12 ? `<br><span class="alerte">C'est beaucoup : espace les images ou réduis la grille</span>` : ""}`;
@@ -180,22 +192,22 @@ function suivi(zone, t, textes) {
 function affiche(d) {
   const c = d.calcul, v = d.visite, occupe = c?.etat === "cours", ouvert = v?.etat === "cours";
   $("#calculer").disabled = occupe; $("#arreter").hidden = !occupe; $("#arreter-visite").hidden = !ouvert; document.querySelectorAll("[data-mode]").forEach(b => b.disabled = ouvert || !d.nuage);
-  suivi("#suivi", c, {barre: true, arret: "Arrêté. Le nuage précédent est intact", erreur: "Le calcul s'est arrêté sur une erreur", cours: t => t.part ? `${nombre(t.part * 100)} % de la durée simulée` : t.genre === "atlas" ? "Dessin du nuage, une dizaine de secondes" : "Préparation du relief et de l'air", fini: t => t.genre === "atlas" ? "Nuage dessiné. Lance une visite ou une image" : ["Calcul terminé", ...t.bilan.slice(1)].join(". ").replace(/(\d)\.(\d)/g, "$1,$2")});
+  suivi("#suivi", c, {barre: true, arret: "Arrêté. Le nuage précédent est intact", erreur: "Le calcul s'est arrêté sur une erreur", cours: t => t.part ? `${nombre(t.part * 100)} % de la durée simulée` : t.genre === "atlas" ? "Dessin du nuage, une dizaine de secondes" : "Préparation du relief et de l'air", fini: t => t.genre === "atlas" ? "Nuage dessiné. Lance une visite ou une image" : t.genre === "scenes" ? "Scène prête. Lance la visite, une image ou une vidéo" : ["Calcul terminé", ...t.bilan.slice(1)].join(". ").replace(/(\d)\.(\d)/g, "$1,$2")});
   suivi("#suivi-visite", v, {barre: v?.genre !== "visite", arret: v?.genre === "visite" ? "Visite fermée" : "Rendu arrêté", erreur: "La visite s'est arrêtée sur une erreur", cours: t => t.genre === "visite" ? "Fenêtre ouverte. Échap pour la fermer" : t.genre === "image" ? "Image en cours" : `Vidéo, ${nombre(t.part * 100)} %`, fini: t => t.genre === "visite" ? "Visite fermée" : "Rendu terminé, aussi enregistré dans le dossier rendu"});
   if (!v && !d.nuage) $("#suivi-visite").innerHTML = `<p class="note" style="margin-top:12px">Calcule d'abord un nuage</p>`;
   const neuf = (nom, t) => t?.etat === "fini" && dernier[nom] !== "fini", z = $("#resultat"), montre = (titre, el) => { z.hidden = false; z.replaceChildren(Object.assign(document.createElement("h2"), {textContent: titre}), el); };
-  if (neuf("calcul", c) && c.genre !== "atlas") montre(`${NOMS[c.genre][0]}, trois moments`, Object.assign(new Image(), {src: "/nuage.png?" + Date.now(), alt: "Aperçu du nuage et coupes avec le vent, la pluie et la glace"}));
+  if (neuf("calcul", c) && c.genre !== "atlas" && c.bilan.length) montre(`${NOMS[c.genre === "scenes" ? "observer" : c.genre][0]}, trois moments`, Object.assign(new Image(), {src: "/nuage.png?" + Date.now(), alt: "Aperçu du nuage et coupes avec le vent, la pluie et la glace"}));
   if (neuf("visite", v) && v.genre === "image") montre("Image", Object.assign(new Image(), {src: "/image.png?" + Date.now(), alt: "Rendu du nuage"}));
   if (neuf("visite", v) && v.genre === "video") montre("Vidéo", Object.assign(document.createElement("video"), {src: "/video.mp4?" + Date.now(), controls: true}));
   dernier = {calcul: c?.etat, visite: v?.etat};
 }
-$("#calculer").onclick = () => essaie("#suivi", () => scene === "atlas" ? envoie("/atlas", {nom: nomAtlas()}) : envoie("/calcul", {scene, reglages: r}));
+$("#calculer").onclick = () => essaie("#suivi", () => scene === "observer" ? prepare() : scene === "atlas" ? envoie("/atlas", {nom: nomAtlas()}) : envoie("/calcul", {scene, reglages: r}));
 $("#arreter").onclick = () => essaie("#suivi", () => envoie("/arret", {nom: "calcul"})); $("#arreter-visite").onclick = () => essaie("#suivi-visite", () => envoie("/arret", {nom: "visite"}));
 $("#remettre").onclick = () => { r = {}; dessine(); };
 document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => essaie("#suivi-visite", () => envoie("/visite", {mode: b.dataset.mode, reglages: vue, phenomene: phen})));
 (async () => {
   choix = await (await fetch("/choix")).json();
-  try { const s = JSON.parse(localStorage.nuage); if (choix.scenes[s.scene] || s.scene === "atlas") { ({scene, r, vue} = s); if (choix.phenomenes[s.phen]) phen = s.phen; if (s.at && choix.atlas.genres[s.at.genre]) at = s.at; } } catch {}
+  try { const s = JSON.parse(localStorage.nuage); if (choix.scenes[s.scene] || ["atlas", "observer"].includes(s.scene)) { ({scene, r, vue} = s); if (choix.phenomenes[s.phen]) phen = s.phen; if (choix.observer[s.obs]) obs = s.obs; if (s.at && choix.atlas.genres[s.at.genre]) at = s.at; } } catch {}
   const l = $("#phenomene"); l.innerHTML = Object.entries(choix.phenomenes).map(([k, v]) => `<option value="${k}">${v}</option>`).join(""); l.value = phen; l.onchange = () => { phen = l.value; garde(); };
   dessine(); const tour = async () => { try { affiche(await (await fetch("/etat")).json()); } catch {} setTimeout(tour, 1000); }; tour();
 })();
