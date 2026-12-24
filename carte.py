@@ -28,6 +28,7 @@ class Carte:
         self.eau, self.phi, self.rhs, self.compte = vide(2 * self.N), vide(place), vide(place), vide(4 * n * n); self.profils = ctx.buffer(self.colonnes(profils))
         self.surf = ctx.buffer(np.stack([f32(a) for a in surface])); self.vmax = ctx.buffer(np.zeros(1, np.uint32))
         for i, b in ((3, self.eau), (4, self.profils), (5, self.phi), (6, self.rhs), (7, self.niv), (8, self.surf), (9, self.compte), (10, self.vmax)): b.bind_to_storage_buffer(i)
+        self.regles, self.chrono = {}, None
         self.dx = constantes["dx"]; self.u = dict(n=n, nz=nz, **self.niveaux[0], **constantes); self.pression = 0.; self.restes = []
         for p in self.p.values(): self.regle(p, self.u)
 
@@ -35,7 +36,7 @@ class Carte:
         """Niveaux de la multigrille : on divise par deux tant que c'est possible. Rend la taille totale."""
         self.niveaux, m, mz, place, r, rf, h, niv, o = [], self.n, self.nz, 0, f32(profils[0]), f32(profils[1]), f32(relief), [], 0
         while True:
-            self.niveaux.append(dict(m=m, mz=mz, o_ici=place, o_prof=o, o_sol=o + 2 * mz + 1)); niv += [r[:mz], rf[:mz + 1], h.ravel()]; o += 2 * mz + 1 + m * m; place += m * m * mz
+            self.niveaux.append(dict(m=m, mz=mz, o_ici=place, o_prof=o, o_sol=o + 2 * mz + 1, h_max=float(h.max()))); niv += [r[:mz], rf[:mz + 1], h.ravel()]; o += 2 * mz + 1 + m * m; place += m * m * mz
             if m % 2 or mz % 2 or min(m, mz) <= 4: break
             m, mz, r, rf, h = m // 2, mz // 2, r[:mz].reshape(-1, 2).mean(1), rf[:mz + 1:2], h.reshape(m // 2, 2, m // 2, 2).mean((1, 3)) / 2
         niv = np.concatenate(niv)
@@ -61,12 +62,16 @@ class Carte:
 
     def regle(self, p, valeurs):
         for k, v in valeurs.items():
-            if k in p: p[k] = v                            # une constante inutile a ce noyau n'y existe pas
+            if k in p and self.regles.get((p.glo, k)) != v: p[k] = v; self.regles[p.glo, k] = v              # une constante inutile a ce noyau n'y existe pas
 
     def va(self, nom, s=None, forme=None, **valeurs):
         p = self.p[nom]; self.regle(p, valeurs); s and s.bind_to_storage_buffer(0); x, y, z = forme or (self.n, self.n, self.nz)
-        if nom in ("PLUIE", "ECHANGES", "FREINE", "RENOUVELLE"): p.run((x + 7) // 8, (y + 7) // 8, 1)
-        else: p.run((x + 7) // 8, (y + 7) // 8, (z + 3) // 4)
+        groupes = (x + 7) // 8, (y + 7) // 8, 1 if nom in ("PLUIE", "ECHANGES", "FREINE", "RENOUVELLE") else (z + 3) // 4
+        if self.chrono is None: p.run(*groupes)
+        else:
+            q = self.ctx.query(time=True)
+            with q: p.run(*groupes)
+            self.chrono.setdefault(nom, []).append(q)
         self.ctx.memory_barrier()
 
     def projette(self, s, duree=0., cycles=2):
@@ -98,7 +103,7 @@ class Carte:
         if corio: va("TOURNE", e, couleur=0, corio=corio * dt); va("TOURNE", e, couleur=1, corio=corio * dt)
         for depart, sortie, a0, part in ((e, self.A, 0., 1.), (self.A, self.B, .75, .25), (self.B, self.A, 1 / 3, 2 / 3)):
             va("CONDENSE", depart); e.bind_to_storage_buffer(1); sortie.bind_to_storage_buffer(2)
-            va("ETAPE", depart, a0=a0, eponge=dt if a0 == 1 / 3 else 0.); self.projette(sortie, part * dt)
+            va("ETAPE", depart, a0=a0, eponge=dt if a0 == 1 / 3 else 0.); self.projette(sortie, part * dt, 1 if a0 != 1 / 3 else 2)
         self.etat, self.A = self.A, self.etat; va("CONDENSE", self.etat); va("PLUIE", self.etat)
         if bords: garde = self.pression; va("RENOUVELLE", self.etat, quatre=bords - 1); self.ctx.copy_buffer(self.B, self.phi, 4 * self.N); self.projette(self.etat); self.ctx.copy_buffer(self.phi, self.B, 4 * self.N); self.pression = garde
 
@@ -127,6 +132,23 @@ def compare(noms=("tornade", "orage", "journee", "cyclone", "supercellule"), n=3
     b = nuage.simule(False, **{**nuage.ORAGE, "RESOLUTION": n, "DUREE": 6, "INTERVALLE": 180, "CARTE": 2}); print(f"{'relief':13} vent a travers la roche {b.fuite:.0e} m/s"); assert b.fuite < 1e-6
 
 
+def essai(ctx, tailles, limite):
+    """Duree d'un pas, sans l'enregistrement des images, puis part de chaque noyau sur la carte."""
+    import time, nuage
+    for n in tailles:
+        if 28 * n**3 > limite: print(f"{n} : trop grand pour un bloc de memoire de cette carte ({limite / 1e9:.1f} Go)"); continue
+        vues = {}
+        class Essai(Carte):
+            def __init__(self, *a, **k): super().__init__(*a, **k); vues["g"] = self
+        garde, globals()["Carte"] = Carte, Essai
+        try: s = nuage.simule(False, **{**nuage.TORNADE, "RESOLUTION": n, "DUREE": .2, "INTERVALLE": 12, "CARTE": 2})
+        finally: globals()["Carte"] = garde
+        g = vues["g"]; pas = lambda: (g.vitesse(), g.pas(1., frotte=True)); [pas() for _ in range(3)]; ctx.finish(); t = time.time(); [pas() for _ in range(20)]; ctx.finish(); t = (time.time() - t) / 20 * 1000
+        c = nuage.simule(False, **{**nuage.TORNADE, "RESOLUTION": n, "DUREE": 1.5, "INTERVALLE": 90, "CARTE": 0}); vide = nuage.simule(False, **{**nuage.TORNADE, "RESOLUTION": n, "DUREE": .01, "INTERVALLE": .6, "CARTE": 0}); cpu = (c.secondes - vide.secondes) / max(c.pas - vide.pas, 1) * 1000
+        g.chrono = {}; [pas() for _ in range(5)]; ctx.finish(); d = {k: sum(q.elapsed for q in v) / 5e6 for k, v in g.chrono.items()}; g.chrono = None
+        print(f"{n}^3, cellules de {9600 / n:.0f} m : processeur {cpu:.0f} ms par pas, carte {t:.0f} ms, soit {cpu / t:.1f} fois plus vite\n     " + ", ".join(f"{k.lower()} {v:.1f}" for k, v in sorted(d.items(), key=lambda x: -x[1])[:8]) + f" ms ; total {sum(d.values()):.0f} ms sur la carte")
+
+
 if __name__ == "__main__":
     # python3 carte.py : la carte trouve-t-elle le meme resultat que le processeur, et combien de fois plus vite ?
     import sys, nuage
@@ -134,8 +156,4 @@ if __name__ == "__main__":
     if not ctx: sys.exit("Cette carte graphique ne sait pas calculer : OpenGL 4.3 est necessaire.")
     print("Carte :", ctx.info["GL_RENDERER"]); limite = ctx.info["GL_MAX_SHADER_STORAGE_BLOCK_SIZE"]; compare()
     if "--test" in sys.argv: sys.exit(print("Tout est bon."))
-    for n in [int(a) for a in sys.argv[1:]] or (128, 192, 256):
-        if 28 * n**3 > limite: print(f"{n} : trop grand pour un bloc de memoire de cette carte ({limite / 1e9:.1f} Go)"); continue
-        t = []
-        for c in (0, 2): s = nuage.simule(False, **{**nuage.TORNADE, "RESOLUTION": n, "DUREE": 2, "INTERVALLE": 120, "CARTE": c}); t.append(s.secondes / s.pas * 1000)
-        print(f"{n} x {n} x {n}, cellules de {9600 / n:.0f} m : processeur {t[0]:.0f} ms par pas, carte {t[1]:.0f} ms, soit {t[0] / t[1]:.1f} fois plus vite")
+    import carte; carte.essai(ctx, [int(a) for a in sys.argv[1:]] or [128, 192, 256], limite)

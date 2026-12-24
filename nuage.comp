@@ -1,8 +1,14 @@
 // Simulation du nuage sur la carte graphique. Un noyau par etape, choisi par NOYAU ; memes formules que nuage.c, qui sert de reference.
 // Grille decalee : u, v, w sur les faces ; temperature et eau au centre. Cotes periodiques, sol et plafond fermes, relief en escalier.
+#if NOYAU == ETAPE
+layout(std430, binding=0) restrict readonly buffer B0 { float s[]; };
+layout(std430, binding=1) restrict readonly buffer B1 { float avant[]; };
+layout(std430, binding=2) restrict writeonly buffer B2 { float sortie[]; };
+#else
 layout(std430, binding=0) buffer B0 { float s[]; };         // 7 champs : u v w th q qr qg
 layout(std430, binding=1) buffer B1 { float avant[]; };
 layout(std430, binding=2) buffer B2 { float sortie[]; };
+#endif
 layout(std430, binding=3) buffer B3 { float eau[]; };       // ql, dth
 layout(std430, binding=4) buffer B4 { float prof[]; };      // profils verticaux, nz+2 valeurs chacun, decales d'une
 layout(std430, binding=5) buffer B5 { float phi[]; };       // pression, tous les niveaux de la multigrille
@@ -51,25 +57,23 @@ float flux(int f, float v, float a, float b, float m_, float q) {      // vent :
   if (f < 3) return (v*(7.*(b+m_) - (a+q)) + abs(v)*.25*(q - a - 3.*(m_-b)))/12.;
   float g = m_ - b; return v*(v > 0. ? b + .5*lim(b-a, g) : m_ - .5*lim(q-m_, g));
 }
-float fx(int f, int k, int j, int i) {                      // flux a travers la face entre i-1 et i
-  float v = f > 2 ? champ(0,k,j,i) : f == 0 ? .5*(champ(0,k,j,i) + champ(0,k,j,i-1)) : f == 1 ? .5*(champ(0,k,j,i) + champ(0,k,j-1,i)) : .5*(r(k)*champ(0,k,j,i) + r(k-1)*champ(0,k-1,j,i))/rf(k);
-  return flux(f, v, champ(f,k,j,i-2), champ(f,k,j,i-1), champ(f,k,j,i), champ(f,k,j,i+1));
-}
-float fy(int f, int k, int j, int i) {
-  float v = f > 2 ? champ(1,k,j,i) : f == 0 ? .5*(champ(1,k,j,i) + champ(1,k,j,i-1)) : f == 1 ? .5*(champ(1,k,j,i) + champ(1,k,j-1,i)) : .5*(r(k)*champ(1,k,j,i) + r(k-1)*champ(1,k-1,j,i))/rf(k);
-  return flux(f, v, champ(f,k,j-2,i), champ(f,k,j-1,i), champ(f,k,j,i), champ(f,k,j+1,i));
-}
-float fz(int f, int k, int j, int i) {
-  float a = champ(2,k,j,i)*rf(k), v = f > 2 ? a : f == 0 ? .5*(a + champ(2,k,j,i-1)*rf(k)) : f == 1 ? .5*(a + champ(2,k,j-1,i)*rf(k)) : .5*(a + champ(2,k-1,j,i)*rf(k-1));
-  return flux(f, v, champ(f,k-2,j,i), champ(f,k-1,j,i), champ(f,k,j,i), champ(f,k+1,j,i));
-}
 float flotte(int k, int o) { float l = eau[o]; return (s[3*T()+o] + t00 + eau[T()+o])*(1. + .61*(s[4*T()+o] - l) - l - s[5*T()+o] - s[6*T()+o])/tv0(k) - 1.; }
 void main() {
   CELLULE; float h = (1. - a0)*dt; int H = sol(j, i), t = T();
+  // Chaque valeur n'est lue qu'une fois : c'est la memoire qui limite la carte, pas le calcul
+  int I2 = tour(i-2), I1 = tour(i-1), I3 = tour(i+1), I4 = tour(i+2), J2 = tour(j-2), J1 = tour(j-1), J3 = tour(j+1), J4 = tour(j+2), p = k*n*n, l = j*n, N = n*n;
+  int X[4] = int[4](p+l+I2, p+l+I1, p+l+I3, p+l+I4), Y[4] = int[4](p+J2*n+i, p+J1*n+i, p+J3*n+i, p+J4*n+i);
+  float u = s[o], ue = s[X[2]], v = s[t+o], vn = s[t+Y[2]], w = s[2*t+o]*rf(k), wh = k+1 < nz ? s[2*t+o+N]*rf(k+1) : 0.;      // vents sur les faces de la cellule
   for (int f = 0; f < 7; f++) {
     if (f == 2 && k == 0) { sortie[2*t + o] = 0.; continue; }
-    float d = fx(f,k,j,i+1) - fx(f,k,j,i) + fy(f,k,j+1,i) - fy(f,k,j,i) + (fz(f,k+1,j,i) - fz(f,k,j,i))/(f == 2 ? rf(k) : r(k));
-    float a = s[f*t + o], x = a + a0*(avant[f*t + o] - a) - h/dx*d;
+    float a0x = u, a1x = ue, a0y = v, a1y = vn, a0z = w, a1z = wh;                                                             // puis sur celles du volume de chaque composante du vent
+    if (f == 0) { a0x = .5*(u + s[X[1]]); a1x = .5*(u + ue); a0y = .5*(v + s[t+X[1]]); a1y = .5*(vn + s[t+J3*n+p+I1]); a0z = .5*(w + s[2*t+X[1]]*rf(k)); a1z = k+1 < nz ? .5*(wh + s[2*t+X[1]+N]*rf(k+1)) : 0.; }
+    if (f == 1) { a0x = .5*(u + s[Y[1]]); a1x = .5*(ue + s[p+J1*n+I3]); a0y = .5*(v + s[t+Y[1]]); a1y = .5*(v + vn); a0z = .5*(w + s[2*t+Y[1]]*rf(k)); a1z = k+1 < nz ? .5*(wh + s[2*t+Y[1]+N]*rf(k+1)) : 0.; }
+    if (f == 2) { float A = .5*r(k)/rf(k), B = .5*r(k-1)/rf(k); a0x = A*u + B*s[o-N]; a1x = A*ue + B*s[X[2]-N]; a0y = A*v + B*s[t+o-N]; a1y = A*vn + B*s[t+Y[2]-N]; a0z = .5*(w + s[2*t+o-N]*rf(k-1)); a1z = .5*(w + wh); }
+    int b = f*t; float c0 = s[b+o], x1 = s[b+X[1]], x3 = s[b+X[2]], y1 = s[b+Y[1]], y3 = s[b+Y[2]], z1 = champ(f,k-1,j,i), z3 = champ(f,k+1,j,i);
+    float d = flux(f, a1x, x1, c0, x3, s[b+X[3]]) - flux(f, a0x, s[b+X[0]], x1, c0, x3) + flux(f, a1y, y1, c0, y3, s[b+Y[3]]) - flux(f, a0y, s[b+Y[0]], y1, c0, y3)
+            + (flux(f, a1z, z1, c0, z3, champ(f,k+2,j,i)) - flux(f, a0z, champ(f,k-2,j,i), z1, c0, z3))/(f == 2 ? rf(k) : r(k));
+    float a = c0, x = a + a0*(avant[f*t + o] - a) - h/dx*d;
     if (f == 2) x = (x + .5*G*h*(flotte(k, o) + flotte(k-1, o - n*n)))*(1. - eponge*amorti(k));
     if (f == 0 && k < max(H, sol(j, tour(i-1))) || f == 1 && k < max(H, sol(tour(j-1), i)) || f == 2 && k <= H) x = 0.;      // la roche arrete le vent
     if (k == H) { if (f == 3) x += h/(r(k)*dx)*surf[j*n+i]/(CP*ex(k)); if (f == 4) x += h/(r(k)*dx)*surf[n*n + j*n+i]; }
@@ -88,8 +92,12 @@ int J(int k, int j, int i) { return o_ici + (k*m + j)*m + i; }
 int tm(int i) { return i < 0 ? i + m : i >= m ? i - m : i; }
 float haut(int j, int i) { return niv[o_sol + j*m + i]; }
 // Somme sur les 6 faces ouvertes : x, coefficient total ; y, coefficient fois pression voisine
+uniform float h_max;                                        // au-dessus du relief, toutes les faces sont ouvertes : rien a verifier
 vec2 voisins(int k, int j, int i) {
-  float R = niv[o_prof + k], H = haut(j, i), a; vec2 q = vec2(0); int b;
+  float R = niv[o_prof + k];
+  if (float(k) >= h_max + 1.) { int o = J(k,j,0), p = o_ici + k*m*m + i; float b = niv[o_prof + mz + k], c = k < mz-1 ? niv[o_prof + mz + k+1] : 0.;
+    return vec2(4.*R + b + c, R*(phi[o + tm(i-1)] + phi[o + tm(i+1)] + phi[p + tm(j-1)*m] + phi[p + tm(j+1)*m]) + b*phi[o+i-m*m] + (k < mz-1 ? c*phi[o+i+m*m] : 0.)); }
+  float H = haut(j, i), a; vec2 q = vec2(0); int b;
   b = tm(i-1); a = R*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*vec2(1., phi[J(k,j,b)]);
   b = tm(i+1); a = R*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*vec2(1., phi[J(k,j,b)]);
   b = tm(j-1); a = R*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*vec2(1., phi[J(k,b,i)]);
