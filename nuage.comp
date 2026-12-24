@@ -13,9 +13,9 @@ layout(std430, binding=3) buffer B3 { float eau[]; };       // ql, dth
 layout(std430, binding=4) buffer B4 { float prof[]; };      // profils verticaux, nz+2 valeurs chacun, decales d'une
 layout(std430, binding=5) buffer B5 { float phi[]; };       // pression, tous les niveaux de la multigrille
 layout(std430, binding=6) buffer B6 { float rhs[]; };
-layout(std430, binding=7) buffer B7 { float niv[]; };       // par niveau : r et rf, puis hauteur du relief en mailles
+layout(std430, binding=7) buffer B7 { float niv[]; };       // par niveau : r et rf, hauteur du relief en mailles, puis dx/largeur de chaque maille et de chaque ecart entre centres
 layout(std430, binding=8) buffer B8 { float surf[]; };      // au sol : chaleur, vapeur, mouille, Ts, profond, capacite, soleil
-layout(std430, binding=9) buffer B9 { float compte[]; };    // par colonne : pluie tombee, charge, eau neuve, vapeur recue
+layout(std430, binding=9) buffer B9 { float compte[]; };    // par colonne : pluie tombee, charge, eau neuve, vapeur recue ; puis, par carre de 8 x 8 colonnes, la hauteur de la plus haute pluie ou glace
 layout(std430, binding=10) buffer B10 { uint vmax; };
 uniform int n, nz, faces, couleur, m, mz, o_ici, o_bas, o_prof, o_sol, M, MZ, quatre; uniform float dx, dt, a0, t00, eponge, h_, echelle, force, seuil, diffus, Tmer, corio; uniform vec2 repere, saute;
 const float G = 9.81; const float CP = 1005.; const float LV = 2.5e6; const float LF = 3.34e5;      // une declaration par constante : Unreal efface les autres
@@ -27,6 +27,9 @@ int tour(int i) { return i < 0 ? i + n : i >= n ? i - n : i; }
 int I(int k, int j, int i) { return (k*n + j)*n + i; }
 int T() { return n*n*nz; }
 int sol(int j, int i) { return int(niv[o_sol + j*n + i]); }
+// Mailles plus larges vers les bords : dx sur la largeur de la maille i, et sur l'ecart entre les centres i-1 et i. Pareil en x et en y ; 1 partout si la grille est reguliere
+float serre(int i) { return niv[o_sol + n*n + i]; }
+float serref(int i) { return niv[o_sol + n*n + n + tour(i)]; }
 float champ(int f, int k, int j, int i) {                   // f : 0 a 6, au-dela des bords compris
   if (f == 2) { if (k == nz) return 0.; if (k < 0) return -s[2*T() + I(-k, tour(j), tour(i))]; if (k > nz) return -s[2*T() + I(2*nz - k, tour(j), tour(i))]; }
   return s[f*T() + I(clamp(k, 0, nz-1), tour(j), tour(i))];
@@ -64,14 +67,17 @@ void main() {
   int I2 = tour(i-2), I1 = tour(i-1), I3 = tour(i+1), I4 = tour(i+2), J2 = tour(j-2), J1 = tour(j-1), J3 = tour(j+1), J4 = tour(j+2), p = k*n*n, l = j*n, N = n*n;
   int X[4] = int[4](p+l+I2, p+l+I1, p+l+I3, p+l+I4), Y[4] = int[4](p+J2*n+i, p+J1*n+i, p+J3*n+i, p+J4*n+i);
   float u = s[o], ue = s[X[2]], v = s[t+o], vn = s[t+Y[2]], w = s[2*t+o]*rf(k), wh = k+1 < nz ? s[2*t+o+N]*rf(k+1) : 0.;      // vents sur les faces de la cellule
+  float gx = serre(i), gy = serre(j), gxf = serref(i), gyf = serref(j), haute = 0.; int nc = n/8, ti = i/8, tj = j/8;
+  for (int a = 0; a < 9; a++) haute = max(haute, compte[4*N + (tj + a/3 - 1 + nc)%nc*nc + (ti + a%3 - 1 + nc)%nc]);           // en un pas, la pluie n'avance pas de plus de 6 mailles
   for (int f = 0; f < 7; f++) {
+    if (f > 4 && float(k) > haute + 6.) { sortie[f*t + o] = 0.; continue; }                                                   // ni pluie ni glace dans les parages
     if (f == 2 && k == 0) { sortie[2*t + o] = 0.; continue; }
     float a0x = u, a1x = ue, a0y = v, a1y = vn, a0z = w, a1z = wh;                                                             // puis sur celles du volume de chaque composante du vent
     if (f == 0) { a0x = .5*(u + s[X[1]]); a1x = .5*(u + ue); a0y = .5*(v + s[t+X[1]]); a1y = .5*(vn + s[t+J3*n+p+I1]); a0z = .5*(w + s[2*t+X[1]]*rf(k)); a1z = k+1 < nz ? .5*(wh + s[2*t+X[1]+N]*rf(k+1)) : 0.; }
     if (f == 1) { a0x = .5*(u + s[Y[1]]); a1x = .5*(ue + s[p+J1*n+I3]); a0y = .5*(v + s[t+Y[1]]); a1y = .5*(v + vn); a0z = .5*(w + s[2*t+Y[1]]*rf(k)); a1z = k+1 < nz ? .5*(wh + s[2*t+Y[1]+N]*rf(k+1)) : 0.; }
     if (f == 2) { float A = .5*r(k)/rf(k), B = .5*r(k-1)/rf(k); a0x = A*u + B*s[o-N]; a1x = A*ue + B*s[X[2]-N]; a0y = A*v + B*s[t+o-N]; a1y = A*vn + B*s[t+Y[2]-N]; a0z = .5*(w + s[2*t+o-N]*rf(k-1)); a1z = .5*(w + wh); }
     int b = f*t; float c0 = s[b+o], x1 = s[b+X[1]], x3 = s[b+X[2]], y1 = s[b+Y[1]], y3 = s[b+Y[2]], z1 = champ(f,k-1,j,i), z3 = champ(f,k+1,j,i);
-    float d = flux(f, a1x, x1, c0, x3, s[b+X[3]]) - flux(f, a0x, s[b+X[0]], x1, c0, x3) + flux(f, a1y, y1, c0, y3, s[b+Y[3]]) - flux(f, a0y, s[b+Y[0]], y1, c0, y3)
+    float d = (flux(f, a1x, x1, c0, x3, s[b+X[3]]) - flux(f, a0x, s[b+X[0]], x1, c0, x3))*(f == 0 ? gxf : gx) + (flux(f, a1y, y1, c0, y3, s[b+Y[3]]) - flux(f, a0y, s[b+Y[0]], y1, c0, y3))*(f == 1 ? gyf : gy)
             + (flux(f, a1z, z1, c0, z3, champ(f,k+2,j,i)) - flux(f, a0z, champ(f,k-2,j,i), z1, c0, z3))/(f == 2 ? rf(k) : r(k));
     float a = c0, x = a + a0*(avant[f*t + o] - a) - h/dx*d;
     if (f == 2) x = (x + .5*G*h*(flotte(k, o) + flotte(k-1, o - n*n)))*(1. - eponge*amorti(k));
@@ -83,7 +89,7 @@ void main() {
 
 #elif NOYAU == DIVERGE                                      // ce que la pression doit corriger. Travaille sur s
 TAILLE(8, 8, 4);
-void main() { CELLULE; rhs[o] = k < sol(j,i) ? 0. : dx*(r(k)*(champ(0,k,j,i+1) - champ(0,k,j,i) + champ(1,k,j+1,i) - champ(1,k,j,i)) + rf(k+1)*champ(2,k+1,j,i) - rf(k)*champ(2,k,j,i)); }
+void main() { CELLULE; rhs[o] = k < sol(j,i) ? 0. : dx*(r(k)*((champ(0,k,j,i+1) - champ(0,k,j,i))*serre(i) + (champ(1,k,j+1,i) - champ(1,k,j,i))*serre(j)) + rf(k+1)*champ(2,k+1,j,i) - rf(k)*champ(2,k,j,i)); }
 
 #elif NOYAU == LISSE || NOYAU == DESCEND || NOYAU == MONTE || NOYAU == CORRIGE || NOYAU == ZERO || NOYAU == FOND
 // Multigrille : meme equation sur des grilles de plus en plus grossieres. m, mz : taille du niveau ; M, MZ : du niveau plus grossier.
@@ -98,17 +104,19 @@ TAILLE(8, 8, 4);
 int J(int k, int j, int i) { return o_ici + (k*m + j)*m + i; }
 int tm(int i) { return i < 0 ? i + m : i >= m ? i - m : i; }
 float haut(int j, int i) { return niv[o_sol + j*m + i]; }
+float large(int i) { return niv[o_sol + m*m + i]; }
+float ecart(int i) { return niv[o_sol + m*m + m + tm(i)]; }
 // Somme sur les 6 faces ouvertes : x, coefficient total ; y, coefficient fois pression voisine
 uniform float h_max;                                        // au-dessus du relief, toutes les faces sont ouvertes : rien a verifier
 vec2 voisins(int k, int j, int i) {
-  float R = niv[o_prof + k];
+  float R = niv[o_prof + k], X = R*large(i), Y = R*large(j), x0 = X*ecart(i), x1 = X*ecart(i+1), y0 = Y*ecart(j), y1 = Y*ecart(j+1);
   if (float(k) >= h_max + 1.) { int o = J(k,j,0), p = o_ici + k*m*m + i; float b = niv[o_prof + mz + k], c = k < mz-1 ? niv[o_prof + mz + k+1] : 0.;
-    return vec2(4.*R + b + c, R*(PHI(o + tm(i-1)) + PHI(o + tm(i+1)) + PHI(p + tm(j-1)*m) + PHI(p + tm(j+1)*m)) + b*PHI(o+i-m*m) + (k < mz-1 ? c*PHI(o+i+m*m) : 0.)); }
+    return vec2(x0 + x1 + y0 + y1 + b + c, x0*PHI(o + tm(i-1)) + x1*PHI(o + tm(i+1)) + y0*PHI(p + tm(j-1)*m) + y1*PHI(p + tm(j+1)*m) + b*PHI(o+i-m*m) + (k < mz-1 ? c*PHI(o+i+m*m) : 0.)); }
   float H = haut(j, i), a; vec2 q = vec2(0); int b;
-  b = tm(i-1); a = R*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*vec2(1., PHI(J(k,j,b)));
-  b = tm(i+1); a = R*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*vec2(1., PHI(J(k,j,b)));
-  b = tm(j-1); a = R*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*vec2(1., PHI(J(k,b,i)));
-  b = tm(j+1); a = R*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*vec2(1., PHI(J(k,b,i)));
+  b = tm(i-1); a = x0*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*vec2(1., PHI(J(k,j,b)));
+  b = tm(i+1); a = x1*clamp(float(k+1) - max(H, haut(j,b)), 0., 1.); q += a*vec2(1., PHI(J(k,j,b)));
+  b = tm(j-1); a = y0*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*vec2(1., PHI(J(k,b,i)));
+  b = tm(j+1); a = y1*clamp(float(k+1) - max(H, haut(b,i)), 0., 1.); q += a*vec2(1., PHI(J(k,b,i)));
   if (k > 0) { a = niv[o_prof + mz + k]*clamp(float(k) - H, 0., 1.); q += a*vec2(1., PHI(J(k-1,j,i))); }
   if (k < mz-1) { a = niv[o_prof + mz + k+1]*clamp(float(k+1) - H, 0., 1.); q += a*vec2(1., PHI(J(k+1,j,i))); }
   return q;
@@ -128,8 +136,8 @@ void main() {
   i = 2*i + ((j + k + couleur) & 1); if (i >= m || j >= m || k >= mz) return;
   vec2 q = voisins(k, j, i); int o = J(k, j, i); if (q.x > 1e-9) phi[o] += h_*((q.y - rhs[o])/q.x - phi[o]);
 #elif NOYAU == DESCEND                                      // reste moyen de 8 cellules, vers le niveau grossier
-  if (i >= M || j >= M || k >= MZ) return; float e = 0.;
-  for (int a = 0; a < 8; a++) { int x = 2*i + (a&1), y = 2*j + (a>>1&1), z = 2*k + (a>>2); vec2 q = voisins(z, y, x); e += rhs[J(z,y,x)] - q.y + q.x*phi[J(z,y,x)]; }
+  if (i >= M || j >= M || k >= MZ) return; float e = 0.; vec2 g0 = vec2(large(2*i), large(2*j)), g1 = vec2(large(2*i+1), large(2*j+1)), p1 = 2.*g0/(g0 + g1), p0 = 2. - p1;      // chacune compte pour sa surface
+  for (int a = 0; a < 8; a++) { int x = 2*i + (a&1), y = 2*j + (a>>1&1), z = 2*k + (a>>2); vec2 q = voisins(z, y, x); e += (rhs[J(z,y,x)] - q.y + q.x*phi[J(z,y,x)])*((a&1) > 0 ? p1.x : p0.x)*((a>>1&1) > 0 ? p1.y : p0.y); }
   int o = o_bas + (k*M + j)*M + i; rhs[o] = .5*e; phi[o] = 0.;
 #elif NOYAU == MONTE                                        // correction du niveau grossier, interpolee
   if (i >= m || j >= m || k >= mz) return; float e = 0.; ivec3 p = c/2, q = p + 2*(c&1) - 1; q.x = (q.x + M)%M; q.y = (q.y + M)%M; q.z = clamp(q.z, 0, MZ-1);
@@ -139,15 +147,15 @@ void main() {
   if (i >= m || j >= m || k >= mz) return; phi[J(k,j,i)] *= h_;
 #else                                                       // CORRIGE : le gradient de pression retire la compression
   if (i >= n || j >= n || k >= nz) return; int o = I(k,j,i), t = T(); float f = phi[o], H = haut(j,i);
-  if (float(k) >= max(H, haut(j,tm(i-1)))) s[o] -= (f - phi[I(k,j,tm(i-1))])/dx;
-  if (float(k) >= max(H, haut(tm(j-1),i))) s[t+o] -= (f - phi[I(k,tm(j-1),i)])/dx;
+  if (float(k) >= max(H, haut(j,tm(i-1)))) s[o] -= (f - phi[I(k,j,tm(i-1))])/dx*ecart(i);
+  if (float(k) >= max(H, haut(tm(j-1),i))) s[t+o] -= (f - phi[I(k,tm(j-1),i)])/dx*ecart(j);
   if (k > 0 && float(k) > H) s[2*t+o] -= (f - phi[o-n*n])/dx;
 #endif
 #endif
 }
 
 #elif NOYAU == PLUIE                                        // une colonne d'air par fil : echanges entre nuage, pluie et glace, puis chute
-TAILLE(8, 8, 1);
+TAILLE(8, 8, 1); shared uint cime;
 float chute(int f, int l, int H, float c, float e) {
   int sous = int(12.*dt/dx) + 1; float h = dt/(float(sous)*dx), pluie = 0.;
   for (int a = 0; a < sous; a++) { float bas = 0.; for (int k = H; k < nz; k++) {
@@ -157,11 +165,11 @@ float chute(int f, int l, int H, float c, float e) {
     s[f*T()+o] += h*(haut - bas)/r(k); bas = haut; } }
   return pluie;
 }
-void main() {
-  COLONNE; int t = T(); float Q = 0.;
+void colonne(int i, int j) {
+  int l = j*n + i, t = T(), tete = 0; float Q = 0.;
   for (int k = 0; k < nz; k++) {
     int o = k*n*n + l; float qr = s[5*t+o], qg = s[6*t+o], R = max(qr, 0.), g0 = max(qg, 0.), g = g0, x = eau[o];
-    if (x <= 0. && R < 1e-9 && g < 1e-9) { s[4*t+o] += qr - R + qg - g; s[5*t+o] = R; s[6*t+o] = g; s[3*t+o] -= dt*froid(k); continue; }
+    if (x <= 0. && R < 1e-9 && g < 1e-9) { s[4*t+o] += qr + qg; s[5*t+o] = 0.; s[6*t+o] = 0.; s[3*t+o] -= dt*froid(k); continue; }
     float T_ = (s[3*t+o] + t00 + eau[t+o])*ex(k), dq = 0., Tc = T_ - 273.15;
     if (x > 0.) {
       float f = liquide(T_), q = f*x, c = x - q, G8 = pow(g, .875);
@@ -180,9 +188,14 @@ void main() {
     if (Tc < -5. && R > 0.) { float e = R*(1. - exp(-dt*(Tc < -20. ? .05 : .008))); R -= e; g += e; }
     if (Tc > 0. && g > 0.) { float e = min(g, min(CP*Tc/LF*(1. - exp(-dt/60.)), g*dt/(100.*pow(1e4*r(k)*g, .35) + dt))); g -= e; R += e; }
     dq = qr + qg - (R + g);
-    s[5*t+o] = R; s[4*t+o] += dq; s[3*t+o] += (-LV*dq + LF*(g - qg))/(CP*ex(k)) - dt*froid(k); s[6*t+o] = g;
+    s[5*t+o] = R; s[4*t+o] += dq; s[3*t+o] += (-LV*dq + LF*(g - qg))/(CP*ex(k)) - dt*froid(k); s[6*t+o] = g; if (R + g > 0.) tete = k + 1;
   }
-  int H = sol(j, i); compte[n*n + l] += Q; compte[l] += chute(5, l, H, 14.16, .1364) + chute(6, l, H, 10., .125);
+  int H = sol(j, i); compte[n*n + l] += Q; compte[l] += chute(5, l, H, 14.16, .1364) + chute(6, l, H, 10., .125); atomicMax(cime, uint(tete));
+}
+void main() {
+  if (gl_LocalInvocationIndex == 0u) cime = 0u; barrier();
+  int i = int(gl_GlobalInvocationID.x), j = int(gl_GlobalInvocationID.y); if (i < n && j < n) colonne(i, j);
+  barrier(); if (gl_LocalInvocationIndex == 0u) compte[4*n*n + j/8*(n/8) + i/8] = cime > 0u ? float(cime) : -99.;
 }
 
 #elif NOYAU == VITESSE                                      // la plus grande vitesse : elle fixe le pas de temps
@@ -190,7 +203,7 @@ TAILLE(8, 8, 4); shared uint gros;
 void main() {
   if (gl_LocalInvocationIndex == 0u) gros = 0u; barrier();
   ivec3 c = ivec3(gl_GlobalInvocationID); int i = c.x, j = c.y, k = c.z;
-  if (i < n && j < n && k < nz) { float v = max(abs(champ(0,k,j,i)), abs(champ(0,k,j,i+1))) + max(abs(champ(1,k,j,i)), abs(champ(1,k,j+1,i))) + max(abs(champ(2,k,j,i)), abs(champ(2,k+1,j,i)));
+  if (i < n && j < n && k < nz) { float v = max(abs(champ(0,k,j,i)), abs(champ(0,k,j,i+1)))*serre(i) + max(abs(champ(1,k,j,i)), abs(champ(1,k,j+1,i)))*serre(j) + max(abs(champ(2,k,j,i)), abs(champ(2,k+1,j,i)));
     atomicMax(gros, v < 1e4 ? floatBitsToUint(v) : 0x7f800000u); }                      // un calcul qui diverge rend l'infini
   barrier(); if (gl_LocalInvocationIndex == 0u) atomicMax(vmax, gros);
 }

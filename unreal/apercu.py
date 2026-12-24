@@ -34,7 +34,7 @@ class Images:
         self.chemin, self.autre = (self.c.buffer(np.zeros(6 * g.N // 8, np.float32)) for _ in range(2)); self.t = 0.
 
     def va(self, nom, forme, image=None, **v):
-        p = self.p[nom]; v = dict(n=self.g.n, nz=self.g.nz, dx=self.g.dx, t00=self.g.u["t00"], o_sol=self.g.u["o_sol"], **v); noms = {k.split(".")[-1]: k for k in p}
+        p = self.p[nom]; v = dict(n=self.g.n, nz=self.g.nz, dx=self.g.dx, t00=self.g.u["t00"], o_sol=self.g.u["o_sol"], etire=self.g.etire, **v); noms = {k.split(".")[-1]: k for k in p}
         for k, x in v.items():
             if "p_" + k in noms: p[noms["p_" + k]] = x
         if image: image.bind_to_image(0, read=False, write=True)
@@ -55,14 +55,15 @@ def calcule(cle, minutes=None, n=None):
     os.makedirs(DOSSIER, exist_ok=True); t = 0.; trombe = None
     if cle in DESSINEES:
         c = carte.contexte(); im, rho, T, r = exporte.dessine(cle, 1); nz, m = im.shape[2:4]; N = nz * m * m; e = np.zeros((7, nz, m, m), np.float32); e[3] = (T - r["t00"])[:, None, None]; e[5], e[6] = im[0, 1], im[0, 2]; prof = np.zeros((15, nz + 2), np.float32); prof[0], prof[3] = np.pad(rho, 1, mode="edge"), 1
-        g = SimpleNamespace(ctx=c, n=m, nz=nz, N=N, dx=r["dx"], u=dict(t00=r["t00"], o_sol=0), etat=c.buffer(e)); garde = [c.buffer(a) for a in (np.concatenate([im[0, 0].ravel(), np.zeros(N, np.float32)]), prof, np.zeros(N, np.float32), np.zeros(m * m, np.float32))]
+        g = SimpleNamespace(ctx=c, n=m, nz=nz, N=N, dx=r["dx"], u=dict(t00=r["t00"], o_sol=0), etat=c.buffer(e), etire=0.); garde = [c.buffer(a) for a in (np.concatenate([im[0, 0].ravel(), np.zeros(N, np.float32)]), prof, np.zeros(N, np.float32), np.zeros(m * m, np.float32))]
+        r["etire"] = 0.
         for i, b in zip((3, 4, 6, 7), garde): b.bind_to_storage_buffer(i)
         images = Images(g)
     else:
-        v = SIMULEES[cle][4]; g, c, F = exporte.depart(cle, type("Vraie", (carte.Carte,), {}), **({"RESOLUTION": n} if n else {})); images = Images(g); r = dict(base=0., seuil_vue=.02, **exporte.vue(v, g.dx)); fin = 60 * (minutes or v["formation"] + 8); t0 = time.time()
+        v = SIMULEES[cle][4]; g, c, F = exporte.depart(cle, type("Vraie", (carte.Carte,), {}), **({"RESOLUTION": n} if n else {})); images = Images(g); r = dict(base=0., etire=c["ETIRE"], seuil_vue=.02, **exporte.vue(v, g.dx)); fin = 60 * (minutes or v["formation"] + 8); t0 = time.time()
         exporte.forme(cle, g, c, F, fin, images.suit); t = fin
         if cle in exporte.TOURNENT:
-            from nuage import axe_tourbillon, H; e = np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n); a = axe_tourbillon(*(np.pad(x, H, mode="wrap") for x in e[:2]), g.dx, [75., 1500.], (np.arange(g.nz) + .5) * g.dx); x = (a[:, 0] / g.n - .5) * g.n * g.dx; y = (.5 - a[:, 1] / g.n) * g.n * g.dx
+            from nuage import axe_tourbillon, H; e = np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n); a = axe_tourbillon(*(np.pad(x, H, mode="wrap") for x in e[:2]), g.dx, [75., 1500.], (np.arange(g.nz) + .5) * g.dx); m = np.concatenate([[0], np.cumsum(g.largeurs)]); m = (m - m[-1] / 2) * g.dx; x = np.interp(a[:, 0], np.arange(g.n + 1), m); y = -np.interp(a[:, 1], np.arange(g.n + 1), m)
             trombe = (x[0], y[0], x[1], y[1], a[0, 2], exporte.plafond(e, g.u)); print("tourbillon :", *(f"{b:.0f}" for b in trombe))
         print(f"{cle} : {t / 60:.0f} min calculees en {time.time() - t0:.0f} s", flush=True)
     im, gl = images.montre(r); np.savez(f"{DOSSIER}/{cle}.npz", im=im, gl=gl, t=images.t, dx=g.dx, trombe=trombe or (0,) * 6, **{"r_" + k: x for k, x in r.items() if k != "dx"})
@@ -71,9 +72,9 @@ def calcule(cle, minutes=None, n=None):
 HOTE = """#define Texture3DSampleLevel(T, S, u, l) T.SampleLevel(S, u, l)
 %s
 Texture3D Im : register(t0); SamplerState ImS : register(s0); Texture3D Gl : register(t1); SamplerState GlS : register(s1); Texture3D Br : register(t2); SamplerState BrS : register(s2); RWTexture2D<float4> sortie : register(u0);
-float3 Taille, Mailles, Derive; float Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Vapeur; float4 Trombe; float2 Tourbillon; float3 Soleil, CoulSoleil, CoulHaut, CoulCiel, EclairLieu, EclairBout, EclairCouleur, oeil, avant, droite, haut; float Relais, Bourgeons, Temps, foc; int2 ecran;
+float3 Taille, Mailles, Derive; float Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Vapeur, Etire; float4 Trombe; float2 Tourbillon; float3 Soleil, CoulSoleil, CoulHaut, CoulCiel, EclairLieu, EclairBout, EclairCouleur, oeil, avant, droite, haut; float Relais, Bourgeons, Temps, foc; int2 ecran;
 [numthreads(8, 8, 1)] void m(uint3 id : SV_DispatchThreadID) {
-  if (any(int2(id.xy) >= ecran)) return; FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Base; v.Tuiles = Tuiles; v.Epaisseur = Epaisseur; v.Relief = Relief; v.Opacite = Opacite; v.Flou = Flou; v.Vapeur = Vapeur; v.Trombe = Trombe; v.Tourbillon = Tourbillon; v.Soleil = Soleil; v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps;
+  if (any(int2(id.xy) >= ecran)) return; FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Base; v.Tuiles = Tuiles; v.Epaisseur = Epaisseur; v.Relief = Relief; v.Opacite = Opacite; v.Flou = Flou; v.Vapeur = Vapeur; v.Etire = Etire; v.Trombe = Trombe; v.Tourbillon = Tourbillon; v.Soleil = Soleil; v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps;
   float2 q = (float2(id.xy) + .5 - .5*float2(ecran))/float(ecran.x)*2.; float3 d = normalize(avant*foc + droite*q.x - haut*q.y); sortie[id.xy] = NuageRend(Im, ImS, Gl, GlS, Br, BrS, v, oeil, d, d.z < 0. ? -oeil.z/d.z : 1e6);
 }"""
 
@@ -86,7 +87,7 @@ class Rendu:
         for i, k in enumerate(re.findall(r"uniform sampler3D (\w+);", g)): g = g.replace(f"uniform sampler3D {k};", f"layout(binding = {'IGB'.index(k.split('Combined')[1][0])}) uniform sampler3D {k};")
         self.p = c.compute_shader(g); self.noms = {k.split(".")[-1]: k for k in self.p}; self.tex = [c.texture3d(a.shape[2::-1], 4, a.tobytes(), dtype="f2") for a in (im, gl, b)]
         for t in self.tex: t.repeat_x = t.repeat_y = t.repeat_z = False
-        n = im.shape[1] - 1; self.v = dict(Taille=(n * dx, n * dx, im.shape[0] * dx), Mailles=(n, n, im.shape[0]), Derive=(0, 0, 0), Trombe=tuple(map(float, e["trombe"][:4])), Tourbillon=tuple(map(float, e["trombe"][4:])), Soleil=tuple(vers_soleil(q["haut"], q["azimut"])), Base=q["base"], Tuiles=q["tuiles"], Epaisseur=q["epaisseur"], Relief=q["relief"], Opacite=q["opacite"], Flou=q["flou"], Vapeur=q["vapeur"], CoulSoleil=(12.6, 11.9, 10.4), CoulHaut=(13.4, 13.3, 13.2), CoulCiel=(.20, .27, .40), EclairLieu=(0, 0, 0), EclairBout=(1, 0, 0), EclairCouleur=(0, 0, 0), Bourgeons=q["bourgeons"], Temps=10.)
+        n = im.shape[1] - 1; self.v = dict(Taille=(carte.largeurs(n, q["etire"]).sum() * dx,) * 2 + (im.shape[0] * dx,), Mailles=(n, n, im.shape[0]), Derive=(0, 0, 0), Trombe=tuple(map(float, e["trombe"][:4])), Tourbillon=tuple(map(float, e["trombe"][4:])), Soleil=tuple(vers_soleil(q["haut"], q["azimut"])), Base=q["base"], Tuiles=q["tuiles"], Epaisseur=q["epaisseur"], Relief=q["relief"], Opacite=q["opacite"], Flou=q["flou"], Vapeur=q["vapeur"], Etire=q["etire"], CoulSoleil=(12.6, 11.9, 10.4), CoulHaut=(13.4, 13.3, 13.2), CoulCiel=(.20, .27, .40), EclairLieu=(0, 0, 0), EclairBout=(1, 0, 0), EclairCouleur=(0, 0, 0), Bourgeons=q["bourgeons"], Temps=10.)
 
     def image(self, oeil, cap, site, champ=60, L=640, H=400, brut=False, **k):
         c, s = np.cos(np.radians([cap, site])), np.sin(np.radians([cap, site])); a = np.array([c[0] * c[1], s[0] * c[1], s[1]]); d = np.array([-s[0], c[0], 0]); w = 1 - abs(2 * (self.t / RELAIS % 1) - 1)

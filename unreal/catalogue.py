@@ -8,10 +8,10 @@ SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
                 dict(LARGEUR=12800, RESOLUTION=160, HAUTEUR=5120, RAYON_CHAUD=1e7, CHALEUR_SOL=260, EVAPORATION_SOL=160, HUMIDITE_SOL=62, HUMIDITE_ALTITUDE=45, STABILITE=4.5, INVERSION=1.5, PLUIE=1),
                 dict(vapeur=0.4, formation=26, tuiles=7, camera=(-5000, 0, 350), regard=(0, 13), soleil=(38, 130), bourgeons=.45)),
     "averse": ("Cumulus congestus", "Il grandit d'un coup, puis se vide en rideaux de pluie", "orage",
-               dict(LARGEUR=24000, RESOLUTION=160, HAUTEUR=9600, STABILITE=4.3, INVERSION=1, BULLE=1.6, RAYON_CHAUD=6000, CHALEUR_SOL=200, EVAPORATION_SOL=130, CISAILLEMENT=8), dict(vapeur=0.3, formation=11, camera=(-11000, -2000, 300), regard=(8, 14), soleil=(24, 130))),
+               dict(LARGEUR=30000, RESOLUTION=128, ETIRE=4, HAUTEUR=9600, STABILITE=4.3, INVERSION=1, BULLE=1.6, RAYON_CHAUD=6000, CHALEUR_SOL=200, EVAPORATION_SOL=130, CISAILLEMENT=8), dict(vapeur=0.3, formation=11, camera=(-11000, -2000, 300), regard=(8, 14), soleil=(24, 130))),
     "orage": ("Cumulonimbus", "Une tour, une enclume, la foudre et la grêle", "orage",
-              dict(LARGEUR=38400, RESOLUTION=224, HAUTEUR=13700, BULLE=2, RAYON_CHAUD=9000, CHALEUR_SOL=200, EVAPORATION_SOL=120, CISAILLEMENT=7), dict(formation=20, decale=-.1, camera=(-3000, -27000, 500), regard=(86, 12), soleil=(26, 215))),
-    "supercellule": ("Supercellule", "L'orage entier tourne sur lui-même", "supercellule", dict(LARGEUR=38400, RESOLUTION=192), dict(formation=25, decale=-.1, camera=(-6000, -31000, 500), regard=(80, 13), soleil=(16, 205))),
+              dict(LARGEUR=54000, RESOLUTION=176, ETIRE=4, HAUTEUR=13700, BULLE=2, RAYON_CHAUD=9000, CHALEUR_SOL=200, EVAPORATION_SOL=120, CISAILLEMENT=7), dict(formation=20, camera=(-3000, -27000, 500), regard=(86, 12), soleil=(26, 215))),
+    "supercellule": ("Supercellule", "L'orage entier tourne sur lui-même", "supercellule", dict(LARGEUR=54000, RESOLUTION=160, ETIRE=4), dict(formation=25, camera=(-6000, -31000, 500), regard=(80, 13), soleil=(16, 205))),
     "tornade": ("Tornade", "L'air se resserre sous l'orage et l'entonnoir descend", "tornade", dict(RESOLUTION=144), dict(formation=9, vitesse=6, camera=(-3400, -1200, 250), regard=(19, 12), soleil=(18, 150), bourgeons=.7)),
     "cyclone": ("Cyclone", "Vu de haut, des orages s'assemblent et s'enroulent sur une mer chaude", "cyclone", {}, dict(vapeur=0.3, formation=300, vitesse=120, camera=(-46000, 0, 30000), regard=(0, -24), soleil=(34, 130), bourgeons=2.2, relief=.8)),
 }

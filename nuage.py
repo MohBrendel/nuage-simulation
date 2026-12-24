@@ -46,6 +46,7 @@ REGLAGES = dict(
     INTERVALLE        = 10,    # s     entre deux images gardees : une par image de video
     RESOLUTION        = 96,    # cellules par cote. multiple de 16 : 64 = brouillon, 96 = normal, 192 = fin
     LARGEUR           = 6400,  # m
+    ETIRE             = 0,     #       mailles plus larges vers les bords, pour Unreal seulement : 0 toutes egales, 4 quatre fois plus larges au bord
     HAUTEUR           = 6000,  # m
     CARTE             = 1,     # 1 : calcul sur la carte graphique si elle le permet, sinon processeur. 0 : toujours le processeur
     GRAINE            = 1,     # change la forme du nuage, pas la meteo
@@ -162,7 +163,7 @@ def simule(bavard=True, **modifs):
     from scipy import fft
     c = SimpleNamespace(**{**REGLAGES, **modifs})
     lib = charge_c()
-    n, d = c.RESOLUTION, c.LARGEUR / c.RESOLUTION
+    n = c.RESOLUTION; mailles = carte.largeurs(n, c.ETIRE); d = c.LARGEUR / mailles.sum(); x = (np.cumsum(mailles) - .5 * mailles) * d - c.LARGEUR / 2      # d : au centre, et a la verticale
     if n % 16: sys.exit("RESOLUTION doit etre un multiple de 16.")
     nz = 4 * round(c.HAUTEUR / d / 4)
     f32 = lambda a: np.ascontiguousarray(a, np.float32)
@@ -193,7 +194,7 @@ def simule(bavard=True, **modifs):
     if c.CHALEUR_SOL:
         th[dedans] += .1 * alea.uniform(-1, 1, (nz, n, n)) * (z < 800)[:, None, None]
 
-    X, Y = np.meshgrid((np.arange(n) + .5) * d - c.LARGEUR / 2, (np.arange(n) + .5) * d - c.LARGEUR / 2)
+    X, Y = np.meshgrid(x, x)
     if c.BULLE:                                                                             # large de 10 km, centree a 1,4 km
         th[dedans] += c.BULLE * np.cos(np.pi / 2 * np.minimum(np.sqrt((X**2 + Y**2) / 1e8 * 4 + ((z[:, None, None] - 1400) / 1400)**2), 1))**2
     if c.PERTURBATION:                                                                      # vent maximal a TOURBILLON km du centre, 
@@ -206,7 +207,6 @@ def simule(bavard=True, **modifs):
     coriolis = 2 * 7.292e-5 * np.sin(np.radians(c.LATITUDE)) * c.ECHELLE if c.MER is not None else 0.
 
     # Sol : zone chaude au centre, 30 % de cette chaleur ailleurs
-    x = (np.arange(n) + .5) * d - c.LARGEUR / 2
     tache = .3 + .7 * np.exp(-(x**2 + x[:, None]**2) / c.RAYON_CHAUD**2)
     chaleur, vapeur = f32(c.CHALEUR_SOL * tache), f32(c.EVAPORATION_SOL * tache / LV)
     # Relief vu par l'air : en escalier, une marche par cellule
@@ -276,9 +276,10 @@ def simule(bavard=True, **modifs):
     if ctx and (c.CARTE == 2 or not any(m in ctx.info["GL_RENDERER"] for m in ("llvmpipe", "softpipe"))):         # une carte simulee par le processeur serait plus lente que nuage.c
         nul = np.zeros((n, n), np.float32)
         gpu = carte.Carte(ctx, etat, (rf, rff, tv0, exf, pf, froid, eponge, u0, v0, th0 - t00, q0), (chaleur, vapeur, mouille, Ts, profond, capacite, nul) if jour else (chaleur, vapeur, plaine, nul, nul, nul + 1, nul), sol, nz, n, H,
-                          mer=c.MER is not None, dx=d, t00=t00, force=c.PLUIE, seuil=c.SEUIL_PLUIE * 1e-3, echelle=c.ECHELLE, Tmer=0. if c.MER is None else c.MER + 273.15, diffus=0.)
+                          mer=c.MER is not None, etire=c.ETIRE, dx=d, t00=t00, force=c.PLUIE, seuil=c.SEUIL_PLUIE * 1e-3, echelle=c.ECHELLE, Tmer=0. if c.MER is None else c.MER + 273.15, diffus=0.)
         if bavard: print("Calcul sur la carte graphique :", ctx.info["GL_RENDERER"], flush=True)
     else: gpu = None
+    if c.ETIRE: sys.exit("ETIRE ne sert que pour Unreal : unreal/exporte.py.")
     eau0, apport, tombe, neuf = eau(), 0., 0., 0.; lib.renouvelle.restype = ctypes.c_double
     charge, charge_avant = ctypes.c_double(0), 0.
     # Champs gardes pour la visite : nuage, pluie et glace (moitie de resolution), vent (quart)

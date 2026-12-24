@@ -112,6 +112,7 @@ public:
 		SHADER_PARAMETER(FIntPoint, p_pas)
 		SHADER_PARAMETER(FIntVector, p_sonde)
 		SHADER_PARAMETER(FVector3f, p_soleil)
+		SHADER_PARAMETER(float, p_etire)
 	END_SHADER_PARAMETER_STRUCT()
 
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
@@ -126,7 +127,7 @@ IMPLEMENT_GLOBAL_SHADER(FNuageCS, "/Plugin/Nuages/Nuage.usf", "Calcule", SF_Comp
 /** Reglages d'une scene, dans l'ordre de FLOTTANTS dans exporte.py ; traduit.py --test le verifie. */
 struct FNuageScene
 {
-	float Dx, T00, Force, Seuil, Echelle, Tmer, Corio, Vmax, Fx, Fy, Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Seuil_Vue, Bourgeons, Vent, Intervalle, Formation, Vitesse, Cx, Cy, Cz, Cap, Site, Haut, Azimut, Eclairs, Plafond, Couvert, Vapeur;
+	float Dx, T00, Force, Seuil, Echelle, Tmer, Corio, Vmax, Fx, Fy, Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Seuil_Vue, Bourgeons, Vent, Intervalle, Formation, Vitesse, Cx, Cy, Cz, Cap, Site, Haut, Azimut, Eclairs, Plafond, Couvert, Vapeur, Etire;
 };
 
 /** La simulation. Charge() tourne sur le fil du jeu ; ensuite tout, sauf Lis(), appartient au fil de rendu. Memes etapes que carte.py. */
@@ -178,10 +179,16 @@ struct FNuageSimu
 		}
 		if (!FFileHelper::LoadFileToArray(Grain, *FPaths::Combine(Dossier, TEXT("bruit.raw"))) || Grain.Num() != 16 * 97 * 97 * 97) return false;
 		Bruit0.SetNumUninitialized(4 * 97 * 97 * 97); FMemory::Memcpy(Bruit0.GetData(), Grain.GetData(), Grain.Num());
-		FMemory::Memzero(&Base, sizeof(Base)); Base.p_n = N; Base.p_nz = Nz; Base.p_o_sol = Niveaux[0].Sol; Base.p_vue = FVector2f(Scene.Seuil_Vue, Scene.Opacite / .15f); Base.p_repere = FVector2f(Scene.Fx, Scene.Fy);
+		FMemory::Memzero(&Base, sizeof(Base)); Base.p_n = N; Base.p_nz = Nz; Base.p_o_sol = Niveaux[0].Sol; Base.p_vue = FVector2f(Scene.Seuil_Vue, Scene.Opacite / .15f); Base.p_repere = FVector2f(Scene.Fx, Scene.Fy); Base.p_etire = Scene.Etire;
 		Dx = Base.p_dx = Scene.Dx; Base.p_t00 = Scene.T00; Base.p_force = Scene.Force; Base.p_seuil = Scene.Seuil; Base.p_echelle = Scene.Echelle; Base.p_Tmer = Scene.Tmer; Corio = Scene.Corio; Vmax = Scene.Vmax;
 		return bBon && Etat0.Num() == 7 * T;
 	}
+
+	// Mailles plus larges vers les bords, comme largeurs() de carte.py. Position du centre de la maille I (m), largeur (en mailles du centre), et maille ou tombe une position
+	double Centre(double I) const { const double X = (I + .5) / N - .5, E = Scene.Etire; return (E > 0. ? FMath::Sinh(E * X) / E : X) * N * Dx; }
+	double Large(double I) const { return Scene.Etire > 0.f ? FMath::Cosh(Scene.Etire * ((I + .5) / N - .5)) : 1.; }
+	double Cote() const { return 2. * Centre(N - .5); }
+	int32 Trouve(double Metres) const { const double X = Metres / (N * Dx), E = Scene.Etire, Z = FMath::Abs(X) * E; return FMath::FloorToInt32(((E > 0. ? FMath::Sign(X) * FMath::Loge(Z + FMath::Sqrt(Z * Z + 1.)) / E : X) + .5) * N); }
 
 	FHeures Lis() const { FScopeLock Verrou(&Acces); return Heures; }
 
@@ -251,11 +258,11 @@ private:
 		if (Scene.Plafond > 0.f) CherchePivot(Q + N * N);
 		if (Bords) Suit(Q - N * N);
 		double Somme = 0.; TArray<float> Neuf; Neuf.SetNumZeroed(N * N);
-		for (int32 I = 0; I < N * N; ++I) { Neuf[I] = FMath::Max(Q[I] - ChargeAvant[I], 0.f); ChargeAvant[I] = Q[I]; Somme += Neuf[I]; }
+		for (int32 I = 0; I < N * N; ++I) { Neuf[I] = FMath::Max(Q[I] - ChargeAvant[I], 0.f) * Large(I % N) * Large(I / N); ChargeAvant[I] = Q[I]; Somme += Neuf[I]; }
 		LectureCharge->Unlock(); bAttendCharge = false;
 		if (Somme <= 0.) return;
 		double Tirage = FMath::FRand() * Somme; int32 I = 0; while (I < N * N - 1 && (Tirage -= Neuf[I]) > 0.) ++I;
-		FScopeLock Verrou(&Acces); Heures.Charge += Somme * Dx * Dx / 3.5e4; Heures.Foyer = FVector2D((I % N + .5 - N / 2) * Dx, (N / 2 - I / N - .5) * Dx);      // CHARGE_PAR_ECLAIR de nuage.py ; y s'inverse dans Unreal
+		FScopeLock Verrou(&Acces); Heures.Charge += Somme * Dx * Dx / 3.5e4; Heures.Foyer = FVector2D(Centre(I % N), -Centre(I / N));      // CHARGE_PAR_ECLAIR de nuage.py ; y s'inverse dans Unreal
 	}
 
 	int32 NbComptes() const { return (Bords || Scene.Plafond > 0.f ? 4 : 2) * N * N; }
@@ -267,7 +274,7 @@ private:
 		double M = 0., X = 0., Y = 0.;
 		if (Heure > 600. || Scene.Formation <= 0.f) for (int32 I = 0; I < N * N; ++I)
 		{
-			const double x = (I % N + .5 - N / 2) * Dx, y = (I / N + .5 - N / 2) * Dx, P = FMath::Square(double(Poids[I])) * FMath::Exp(-(FMath::Square(x - Orage.X) + FMath::Square(y - Orage.Y)) / 5e7);
+			const double x = Centre(I % N), y = Centre(I / N), P = FMath::Square(double(Poids[I])) * Large(I % N) * Large(I / N) * FMath::Exp(-(FMath::Square(x - Orage.X) + FMath::Square(y - Orage.Y)) / 5e7);
 			M += P; X += P * x; Y += P * y;
 		}
 		const FVector2D Ici = M > 0. ? FVector2D(X / M, Y / M) : FVector2D::ZeroVector;
@@ -294,7 +301,7 @@ private:
 				if (FMath::Square(I - Pi) + FMath::Square(J - Pj) > 6) continue;
 				const float M = FMath::Max(Moyenne(J, I), 0.f); Poids += M; X += M * I; Y += M * J; Force += Tourne[J * N + I];
 			}
-			Axe[E] = FVector3f((X / Poids + .5f - N / 2) * Dx, (N / 2 - Y / Poids - .5f) * Dx, FMath::Max(Force * Dx * Dx / 6.283f, 0.f));
+			Axe[E] = FVector3f(Centre(X / Poids), -Centre(Y / Poids), FMath::Max(Force * Dx * Dx / 6.283f, 0.f));
 		}
 		FScopeLock Verrou(&Acces); Heures.TrombeBas = Axe[0]; Heures.TrombeHaut = Axe[1];
 	}
@@ -321,7 +328,8 @@ private:
 		};
 		Cree(ETAT, Etat0.Num(), &Etat0); const int32 Marche = NbImages > 0 ? 4 : Etat0.Num(); Cree(ETAT_A, Marche, nullptr); Cree(ETAT_B, Marche, nullptr);      // une scene dessinee ne calcule pas
 		Cree(PROF, Prof0.Num(), &Prof0); Cree(NIV, Niv0.Num(), &Niv0); Cree(SURF, Surf0.Num(), &Surf0);
-		Cree(EAU, 2 * N * N * Nz, nullptr); Cree(PHI, TaillePression, nullptr); Cree(RHS, TaillePression, nullptr); Cree(COMPTE, 4 * N * N, nullptr); Cree(VMAX, 4, nullptr); Cree(CHEMIN, 6 * (N / 2) * (N / 2) * (Nz / 2), nullptr); Cree(CHEMIN_B, 6 * (N / 2) * (N / 2) * (Nz / 2), nullptr);
+		Cree(EAU, 2 * N * N * Nz, nullptr); Cree(PHI, TaillePression, nullptr); Cree(RHS, TaillePression, nullptr); TArray<float> Compte0; Compte0.SetNumZeroed(4 * N * N + (N / 8) * (N / 8)); for (int32 I = 4 * N * N; I < Compte0.Num(); ++I) Compte0[I] = 1e6f;      // au premier pas, on ne sait pas encore ou il pleut
+		Cree(COMPTE, Compte0.Num(), &Compte0); Cree(VMAX, 4, nullptr); Cree(CHEMIN, 6 * (N / 2) * (N / 2) * (Nz / 2), nullptr); Cree(CHEMIN_B, 6 * (N / 2) * (N / 2) * (Nz / 2), nullptr);
 		Lecture = MakeUnique<FRHIGPUBufferReadback>(TEXT("NuagesVent")); LectureCharge = MakeUnique<FRHIGPUBufferReadback>(TEXT("NuagesCharge")); ChargeAvant.SetNumZeroed(N * N);
 
 		FRDGBufferRef B = G.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(float), Bruit0.Num()), TEXT("NuagesBruit"));
@@ -547,12 +555,12 @@ void ANuages::ChangeScene(const FString& Cle)
 	S->Image = Image->GetResource(); S->ImageGlisse = Glisse->GetResource(); S->ImageBruit = Bruit->GetResource();
 
 	const FNuageScene& R = S->Scene;
-	const float Cote = S->N * S->Dx, Haut = S->Nz * S->Dx;
+	const float Cote = S->Cote(), Haut = S->Nz * S->Dx;
 	auto Pose = [&](UMaterialInterface* M)
 	{
 		UMaterialInstanceDynamic* V = UMaterialInstanceDynamic::Create(M, this);
 		V->SetVectorParameterValue(TEXT("Taille"), FLinearColor(Cote, Cote, Haut)); V->SetVectorParameterValue(TEXT("Mailles"), FLinearColor(S->N, S->N, S->Nz));
-		V->SetVectorParameterValue(TEXT("Forme"), FLinearColor(R.Base, R.Tuiles, R.Epaisseur)); V->SetVectorParameterValue(TEXT("Aspect"), FLinearColor(R.Relief, R.Opacite, R.Flou));
+		V->SetScalarParameterValue(TEXT("Etire"), R.Etire); V->SetVectorParameterValue(TEXT("Forme"), FLinearColor(R.Base, R.Tuiles, R.Epaisseur)); V->SetVectorParameterValue(TEXT("Aspect"), FLinearColor(R.Relief, R.Opacite, R.Flou));
 		return V;
 	};
 	Vue = Pose(Matiere); Vue->SetScalarParameterValue(TEXT("Bourgeons"), Bourgeons * R.Bourgeons); Vue->SetScalarParameterValue(TEXT("Vapeur"), R.Vapeur); VueOmbre = MatiereOmbre ? Pose(MatiereOmbre) : nullptr;
@@ -653,7 +661,7 @@ void ANuages::Tick(float Duree)
 	Ecoute(Oeil, H.Sonde, Duree);
 
 	const double Dx = Simu->Dx * 100.; const int32 N = Simu->N;
-	FIntVector Maille(FMath::FloorToInt32((Oeil.X - Horloge * R.Vent * 100.) / Dx) + N / 2, FMath::FloorToInt32(-Oeil.Y / Dx) + N / 2, FMath::Max(FMath::FloorToInt32((Oeil.Z - R.Base * 100.) / Dx), 0));
+	FIntVector Maille(Simu->Trouve(Oeil.X / 100. - Horloge * R.Vent), Simu->Trouve(-Oeil.Y / 100.), FMath::Max(FMath::FloorToInt32((Oeil.Z - R.Base * 100.) / Dx), 0));
 	if (R.Tuiles > 1.f) { Maille.X = (Maille.X % N + N) % N; Maille.Y = (Maille.Y % N + N) % N; }
 	ENQUEUE_RENDER_COMMAND(NuagesAvance)([S = Simu, Heure = Horloge, bVite, Maille, Vers = FVector3f(Soleil.X, -Soleil.Y, Soleil.Z)](FRHICommandListImmediate& RHICmdList) { S->Avance(RHICmdList, Heure, bVite, Maille, Vers); });
 }

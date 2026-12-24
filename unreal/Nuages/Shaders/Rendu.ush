@@ -4,11 +4,13 @@
 #define N_TEX Texture3D Im, SamplerState ImS, Texture3D Gl, SamplerState GlS, Texture3D Br, SamplerState BrS
 #define N_ARG Im, ImS, Gl, GlS, Br, BrS
 // Taille, Mailles : du domaine calcule. Base : altitude de son plancher. Tuiles : combien de fois on le repete, jusqu'a l'horizon. Derive : chemin parcouru par une couche portee par le vent
-// Epaisseur : metres entre le dehors et le coeur pour la couverture adoucie. Relief : 0 couche lisse, 1 choux-fleurs. Opacite (1/m), Flou (m) : du bord. Vapeur : 0 bourgeons nets d'un orage, 1 meches qui s'effilochent. Trombe : pied x, y et haut x, y ; Tourbillon : force, plafond
-struct FNuageVue { float3 Taille, Mailles, Derive; float Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Vapeur; float4 Trombe; float2 Tourbillon; float3 Soleil, CoulSoleil, CoulHaut, CoulCiel, EclairLieu, EclairBout, EclairCouleur; float Relais, Bourgeons, Temps; };
+// Epaisseur : metres entre le dehors et le coeur pour la couverture adoucie. Relief : 0 couche lisse, 1 choux-fleurs. Opacite (1/m), Flou (m) : du bord. Etire : mailles plus larges au bord. Vapeur : 0 bourgeons nets d'un orage, 1 meches qui s'effilochent. Trombe : pied x, y et haut x, y ; Tourbillon : force, plafond
+struct FNuageVue { float3 Taille, Mailles, Derive; float Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Vapeur, Etire; float4 Trombe; float2 Tourbillon; float3 Soleil, CoulSoleil, CoulHaut, CoulCiel, EclairLieu, EclairBout, EclairCouleur; float Relais, Bourgeons, Temps; };
 
 float3 NuageUV(FNuageVue v, float3 p, float m) {              // m : 1 pour l'image, 2 pour le chemin de l'air, deux fois plus grossier
-  float2 n = v.Mailles.xy/m, x = float2(p.x/v.Taille.x + .5, .5 - p.y/v.Taille.y); return float3((frac(x - .5/n)*n + .5)/(n + 1.), clamp((p.z - v.Base)/v.Taille.z, .5/v.Mailles.z, 1. - .5/v.Mailles.z));
+  float2 n = v.Mailles.xy/m, x = float2(p.x, -p.y)/v.Taille.xy;
+  if (v.Etire > 0.) { float2 z = 2.*sinh(.5*v.Etire)*abs(x); x = sign(x)*log(z + sqrt(z*z + 1.))/v.Etire; } x += .5;      // mailles fines au centre, larges au bord
+  return float3((frac(x - .5/n)*n + .5)/(n + 1.), clamp((p.z - v.Base)/v.Taille.z, .5/v.Mailles.z, 1. - .5/v.Mailles.z));
 }
 // r : epaisseur vers le soleil, g : opacite de la pluie, b : part de ciel visible, a : couverture ; .5 a la surface
 float4 NuageImage(N_TEX, FNuageVue v, float3 p) { 

@@ -16,16 +16,22 @@ def contexte():
         except Exception: pass
 
 
+def largeurs(n, etire):
+    """Largeur de chaque maille, en mailles du centre. etire = 0 : toutes egales ; 4 : quatre fois plus larges au bord."""
+    if not etire: return np.ones(n)
+    return np.diff(np.sinh(etire * (np.arange(n + 1) / n - .5))) * n / etire
+
+
 class Carte:
-    def __init__(self, ctx, etat, profils, surface, relief, nz, n, H, mer=False, **constantes):
+    def __init__(self, ctx, etat, profils, surface, relief, nz, n, H, mer=False, etire=0., **constantes):
         """etat : 7 champs avec leurs bords. profils : r rf tv0 ex p froid eponge u0 v0 th0 q0. surface : chaleur vapeur mouille Ts profond capacite soleil."""
-        self.ctx, self.n, self.nz, self.H, self.N = ctx, n, nz, H, n * n * nz; code = open(os.path.join(ICI, "nuage.comp"), encoding="utf-8").read()
+        self.ctx, self.n, self.nz, self.H, self.N, self.largeurs = ctx, n, nz, H, n * n * nz, largeurs(n, etire); self.etire = etire; code = open(os.path.join(ICI, "nuage.comp"), encoding="utf-8").read()
         noms = "".join(f"#define {k} {i}\n" for i, k in enumerate(NOYAUX)) + ("#define MER\n" if mer else "")
         self.p = {k: ctx.compute_shader(f"#version 430\n{noms}#define NOYAU {k}\n{code}") for k in NOYAUX}
         place = self.multigrille(profils, relief)
         vide = lambda taille: ctx.buffer(np.zeros(taille, np.float32))
         self.etat = ctx.buffer(np.concatenate([self.coeur(a).ravel() for a in etat])); self.A, self.B = (ctx.buffer(reserve=self.etat.size) for _ in range(2))
-        self.eau, self.phi, self.rhs, self.compte = vide(2 * self.N), vide(place), vide(place), vide(4 * n * n); self.profils = ctx.buffer(self.colonnes(profils))
+        self.eau, self.phi, self.rhs, self.compte = vide(2 * self.N), vide(place), vide(place), ctx.buffer(np.concatenate([np.zeros(4 * n * n), np.full((n // 8)**2, 1e6)]).astype(np.float32)); self.profils = ctx.buffer(self.colonnes(profils))
         self.surf = ctx.buffer(np.stack([f32(a) for a in surface])); self.vmax = ctx.buffer(np.zeros(1, np.uint32))
         for i, b in ((3, self.eau), (4, self.profils), (5, self.phi), (6, self.rhs), (7, self.niv), (8, self.surf), (9, self.compte), (10, self.vmax)): b.bind_to_storage_buffer(i)
         self.regles, self.chrono = {}, None
@@ -34,11 +40,11 @@ class Carte:
 
     def multigrille(self, profils, relief):
         """Niveaux de la multigrille : on divise par deux tant que c'est possible. Rend la taille totale."""
-        self.niveaux, m, mz, place, r, rf, h, niv, o = [], self.n, self.nz, 0, f32(profils[0]), f32(profils[1]), f32(relief), [], 0
+        self.niveaux, m, mz, place, r, rf, h, niv, o = [], self.n, self.nz, 0, f32(profils[0]), f32(profils[1]), f32(relief), [], 0; l = self.largeurs
         while True:
-            self.niveaux.append(dict(m=m, mz=mz, o_ici=place, o_prof=o, o_sol=o + 2 * mz + 1, h_max=float(h.max()))); niv += [r[:mz], rf[:mz + 1], h.ravel()]; o += 2 * mz + 1 + m * m; place += m * m * mz
+            self.niveaux.append(dict(m=m, mz=mz, o_ici=place, o_prof=o, o_sol=o + 2 * mz + 1, h_max=float(h.max()))); niv += [r[:mz], rf[:mz + 1], h.ravel(), f32(1 / l), f32(2 / (l + np.roll(l, 1)))]; o += 2 * mz + 1 + m * m + 2 * m; place += m * m * mz
             if m % 2 or mz % 2 or min(m, mz) <= 4: break
-            m, mz, r, rf, h = m // 2, mz // 2, r[:mz].reshape(-1, 2).mean(1), rf[:mz + 1:2], h.reshape(m // 2, 2, m // 2, 2).mean((1, 3)) / 2
+            l = l.reshape(-1, 2).mean(1); m, mz, r, rf, h = m // 2, mz // 2, r[:mz].reshape(-1, 2).mean(1), rf[:mz + 1:2], h.reshape(m // 2, 2, m // 2, 2).mean((1, 3)) / 2
         niv = np.concatenate(niv)
         if hasattr(self, "niv"): self.niv.write(niv)
         else: self.niv = self.ctx.buffer(niv)
@@ -51,7 +57,7 @@ class Carte:
         self.profils.write(self.colonnes(profils)); self.multigrille(profils, relief)
 
     def glisse(self, pas):
-        self.A.bind_to_storage_buffer(2); self.va("GLISSE", self.etat, pas=tuple(map(int, pas))); self.etat, self.A = self.A, self.etat; self.pression = 0.
+        self.A.bind_to_storage_buffer(2); self.va("GLISSE", self.etat, pas=tuple(map(int, pas))); self.etat, self.A = self.A, self.etat; self.pression = 0.; self.compte.write(np.full((self.n // 8)**2, 1e6, np.float32), 16 * self.n**2)      # la carte des pluies n'a pas glisse
 
     def moyennes(self):
         """u, v, th, q moyens a chaque hauteur, hors de la roche."""
@@ -119,7 +125,7 @@ class Carte:
         for a, b in zip((*etat, ql, dth), (*x, *y)): a[H:-H] = np.pad(b, ((0, 0), (H, H), (H, H)), mode="wrap")
         return np.frombuffer(self.phi.read(4 * self.N), np.float32).reshape(forme)
 
-    def comptes(self): return np.frombuffer(self.compte.read(), np.float32).reshape(4, -1).sum(1, dtype=np.float64)      # kg/m2 cumules, par colonne
+    def comptes(self): return (np.frombuffer(self.compte.read(16 * self.n**2), np.float32).reshape(4, self.n, self.n) * np.outer(self.largeurs, self.largeurs)).sum((1, 2), dtype=np.float64)      # kg/m2 cumules, par colonne
 
 
 def compare(noms=("tornade", "orage", "journee", "cyclone", "supercellule"), n=32):
