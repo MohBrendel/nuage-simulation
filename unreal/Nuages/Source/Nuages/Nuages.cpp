@@ -254,6 +254,7 @@ private:
 		FReglages* P = G.AllocParameters<FReglages>(); *P = Base; P->b_s = G.CreateUAV(Lu);
 		P->b_eau = G.CreateUAV(G.RegisterExternalBuffer(Tampons[EAU])); P->b_prof = G.CreateUAV(G.RegisterExternalBuffer(Tampons[PROF])); P->b_rhs = G.CreateUAV(G.RegisterExternalBuffer(Tampons[RHS]));
 		if (Noyau == ENoyau::MONTRE) { FReglages* Avant = G.AllocParameters<FReglages>(); *Avant = *P; Lance(G, ENoyau::COUVRE, Avant, ParQuatre(Taille)); }
+		if (Noyau == ENoyau::DEPLACE) P->b_avant = G.CreateUAV(G.RegisterExternalBuffer(Tampons[ETAT]));
 		P->image = G.CreateUAV(T); Lance(G, Noyau, P, ParQuatre(Taille));
 		return T;
 	}
@@ -428,6 +429,7 @@ void ANuages::Tick(float Duree)
 	const bool bVite = H.Apres < Formation * 60.;
 	Horloge = bVite ? H.Apres : FMath::Min(Horloge + Duree * Vitesse, H.Apres);
 	const float Tour = FMath::Frac(Horloge / FNuageSimu::Relais);
+	Vue->SetScalarParameterValue(TEXT("Temps"), FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.));
 	Vue->SetScalarParameterValue(TEXT("Relais"), FMath::Abs(2.f * Tour - 1.f));      // part du second jeu de bourgeons : nulle quand il repart de zero
 
 	// Le soleil de la scene. Bas sur l'horizon il rougit ; dessous, il s'eteint

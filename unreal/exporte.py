@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare l'etat de depart d'une scene pour le plugin Unreal : python3 unreal/exporte.py orage [resolution]  ->  Nuages/Donnees/orage.bin
 Meme fonction de depart que nuage.py : on l'arrete juste avant le premier pas de temps."""
-import glob, os, shutil, sys
+import glob, os, shutil, sys, wave
 import numpy as np
 ICI = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(ICI))
 import carte, nuage
@@ -33,15 +33,34 @@ def domes(n=96):
     return w.reshape(n, n, n)
 
 
+def lit_son(nom, taux=44100):
+    """Un enregistrement de sons/sources, en mono, au bon debit, entre -1 et 1."""
+    with wave.open(os.path.join(ICI, "sons/sources", nom + ".wav")) as f: x = np.frombuffer(f.readframes(f.getnframes()), "<i2").reshape(-1, f.getnchannels()).mean(1); r = f.getframerate()
+    n = len(x) * taux // r; return np.interp(np.arange(n) * r / taux, np.arange(len(x)), x) / 32768
+
+
+def eloigne(x, ton, grave, salle, graine, taux=44100):
+    """Le meme tonnerre, d'ailleurs : ralenti, sans ses aigus (l'air les absorbe), brouille par les echos du relief, et etale en stereo."""
+    from scipy.signal import butter, sosfilt, fftconvolve
+    a = np.random.default_rng(graine); n = int(len(x) / ton); x = np.interp(np.arange(n) * ton, np.arange(len(x)), x); x = sosfilt(butter(2, 28, "high", fs=taux, output="sos"), x)
+    if grave: x = sosfilt(butter(2, grave, fs=taux, output="sos"), x)
+    t = np.arange(int(4 * taux)) / taux; e = sosfilt(butter(1, [60, 1200], "band", fs=taux, output="sos"), a.standard_normal((2, len(t))), axis=1) * np.exp(-t / (.5 + 1.2 * salle)) * np.minimum(t / .02, 1)
+    m = np.stack([fftconvolve(x, c) for c in e], 1); s = np.zeros_like(m); s[:n] = x[:, None]; s = s / abs(s).max() + salle * m / abs(m).max()
+    f = np.minimum(1, (len(s) - np.arange(len(s))) / (4. * taux)); s = (s * f[:, None]); s /= abs(s).max(); return np.sign(s) * abs(s)**.85 * .95
+
+
 def sons():
-    """Fonds sonores en boucle (son.py) et coups de tonnerre a trois distances, en .wav pour scene.py."""
-    from son import Ambiance, TAUX, tonnerre
+    """Les .wav que scene.py donne a Unreal. Tonnerres et pluie : de vrais enregistrements (sons/SOURCES.md). Vent, grele et tempete : son.py."""
+    from son import Ambiance, TAUX
     from visite import ecrit_son
-    d = os.path.join(ICI, "Nuages/Donnees"); os.makedirs(d, exist_ok=True); n, f = 12 * TAUX, TAUX
-    for nom, k in (("vent", dict(vent=20)), ("pluie", dict(pluie=20)), ("grele", dict(grele=20)), ("tempete", dict(vent=25, tornade=45))):
-        a = Ambiance(4); a.morceau(TAUX, **k); x = a.morceau(n + f, **k); r = np.linspace(0, 1, f)[:, None]; x[:f] = x[:f] * np.sqrt(r) + x[n:] * np.sqrt(1 - r); ecrit_son(x[:n], os.path.join(d, f"son_{nom}.wav"))      # la fin se fond dans le debut
-    for i in range(9): ecrit_son(tonnerre((500, 3000, 9000)[i // 3], 10 * (i // 3) + i % 3), os.path.join(d, f"son_tonnerre{i}.wav"), 44100)      # 0 a 2 proches, 3 a 5 moyens, 6 a 8 lointains
-    for f in glob.glob(os.path.join(ICI, "sons/*.wav")): shutil.copy2(f, os.path.join(d, "son_" + os.path.basename(f)))      # un vrai enregistrement du meme nom passe devant : tonnerre0.wav, pluie.wav...
+    d = os.path.join(ICI, "Nuages/Donnees"); os.makedirs(d, exist_ok=True)
+    def boucle(x, f): r = np.linspace(0, 1, f)[:, None]; n = len(x) - f; y = x[:n].copy(); y[:f] = x[:f] * np.sqrt(r) + x[n:] * np.sqrt(1 - r); return y      # la fin se fond dans le debut
+    for nom, k in (("vent", dict(vent=20)), ("grele", dict(grele=20)), ("tempete", dict(vent=25, tornade=45))): a = Ambiance(4); a.morceau(TAUX, **k); ecrit_son(boucle(a.morceau(13 * TAUX, **k), TAUX), os.path.join(d, f"son_{nom}.wav"))
+    from scipy.signal import butter, sosfilt
+    p = sosfilt(butter(2, 90, "high", fs=44100, output="sos"), lit_son("pluie")); m = len(p) // 2; ecrit_son(boucle(np.stack([p[:m], p[m:2 * m]], 1) / p.std() * .16, 44100), os.path.join(d, "son_pluie.wav"), 44100)      # deux moments du meme enregistrement, un par oreille
+    proche, long_, sec = (lit_son("tonnerre_" + n) for n in ("proche", "roulement", "sec")); deux = proche.copy(); deux[int(.9 * 44100):][:len(sec)] += .8 * sec[:len(deux) - int(.9 * 44100)]
+    for i, q in enumerate(((proche, 1., 0, .12), (sec, 1.04, 0, .2), (deux, .93, 0, .15), (long_, 1., 1800, .25), (proche, .9, 700, .4), (deux, .85, 900, .4), (long_, .94, 260, .6), (proche, .8, 220, .8), (sec, .72, 200, .9))): ecrit_son(eloigne(*q, i), os.path.join(d, f"son_tonnerre{i}.wav"), 44100)
+    for f in glob.glob(os.path.join(ICI, "sons/*.wav")): shutil.copy2(f, os.path.join(d, "son_" + os.path.basename(f)))      # un .wav a toi, du meme nom, passe devant : tonnerre0.wav, pluie.wav...
 
 
 def exporte(nom, n=None):

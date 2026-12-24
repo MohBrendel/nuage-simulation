@@ -37,10 +37,12 @@ RWTexture3D<float4> image;
 #if NOYAU == MELANGE                                        // entre deux etats calcules, l'image du moment
 Texture3D<float4> ima, imb;
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) { image[fil] = lerp(ima.Load(int4(fil, 0)), imb.Load(int4(fil, 0)), p_h_); }
-#elif NOYAU == DEPLACE                                      // les deux jeux l'un sur l'autre. y s'inverse dans Unreal
+#elif NOYAU == DEPLACE                                      // les deux jeux l'un sur l'autre. y s'inverse dans Unreal. a : opacite de la grele qui tombe, d'apres l'etat, dans avant
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
   int m = p_n/2, z = p_nz/2; int3 c = int3(fil); if (any(c.xy >= m) || c.z >= 2*z) return;
-  int o = (c.z >= z ? 3 : 0) + 6*(((c.z%z)*m + c.y)*m + c.x); image[fil] = float4(b_s[o], -b_s[o+1], b_s[o+2], 0.);
+  int o = (c.z >= z ? 3 : 0) + 6*(((c.z%z)*m + c.y)*m + c.x); float g = 0.; int k = 2*(c.z%z), t = T();
+  for (int n = 0; n < 8; n++) { int a = k + (n>>2), h = I(a, 2*c.y + (n>>1&1), 2*c.x + (n&1)); float T_ = (b_avant[3*t+h] + p_t00 + b_eau[t+h])*ex(a); g += .125*1.5*r(a)*max(b_avant[6*t+h], 0.)/.28*saturate((T_ - 268.)/8.); }
+  image[fil] = float4(b_s[o], -b_s[o+1], b_s[o+2], g);
 }
 #else
 float3 p_soleil;
@@ -58,8 +60,10 @@ float couvre(float3 f) {                                    // couverture en un 
   int o = I(c.z, c.y, c.x), t = T(); float2 q = opaque(o, c.z); float gel = saturate((283. - (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(c.z))/10.), S = 0.;
   for (int e = 1; e < 3; e++) for (int a = 0; a < 27; a++) { int3 d = int3(a%3, a/3%3, a/9) - 1; S += b_rhs[I(clamp(c.z + e*d.z, 0, p_nz-1), tour(c.y + e*d.y), tour(c.x + e*d.x))]/float(2 << (3 + abs(d.x) + abs(d.y) + abs(d.z))); }
   float tau = 0., dessus = 0., long_ = 120., x = 0.; for (int n = 0; n < 12; n++) { tau += .06*long_*couvre(float3(c) + p_soleil*(x + .5*long_)/p_dx); x += long_; long_ *= 1.32; }
-  for (int h = 1; h < 6; h++) dessus += couvre(float3(c) + float3(0., 0., float(h*h)*90./p_dx));
-  image[fil] = float4(log2(1. + tau), (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(c.z)*b_s[5*t+o], 1e-9), 1.1364), .81) + .3*r(c.z)*max(b_s[6*t+o], 0.)/.28), exp(-.42*dessus), S);
+  // Pluie, grele et neige au-dessus retiennent bien plus de lumiere que le nuage seul : la base d'un orage est sombre
+  for (int h = 0; h < 6; h++) { int z = min(c.z + int(float(h*h)*90./p_dx), p_nz-1), m = I(z, c.y, c.x); dessus += (h > 0 ? couvre(float3(c) + float3(0., 0., float(h*h)*90./p_dx)) : 0.) + 260.*r(z)*max(b_s[5*t+m] + b_s[6*t+m], 0.); }
+  tau *= 1. + .25*min(dessus, 8.);
+  image[fil] = float4(log2(1. + tau), (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(c.z)*b_s[5*t+o], 1e-9), 1.1364), .81)), exp(-.42*dessus), S);
 #endif
 }
 #endif
