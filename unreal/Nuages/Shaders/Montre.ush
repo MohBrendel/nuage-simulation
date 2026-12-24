@@ -8,29 +8,80 @@ int3 p_sonde;
   for (int a = 0; a < 9; a++) { int j = tour(c.y + a/3 - 1), i = tour(c.x + a%3 - 1), o = I(sol(j, i), j, i); float2 q = r(sol(j, i))*max(float2(b_s[5*t+o], b_s[6*t+o]), 1e-12); e += q*float2(14.16*pow(q.x, .1364), 10.*pow(q.y, .125)); }
   b_vmax[2] = asuint(e.x*400.); b_vmax[3] = asuint(e.y*400.);
 }
+#elif NOYAU == RECOPIE                                      // met de cote la pression, le premier champ d'un tampon
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) { int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return; int o = I(c.z, c.y, c.x); b_sortie[o] = b_s[o]; }
+#elif NOYAU == AXE                                          // rotation de l'air pres du sol et a 1500 m, colonne par colonne : ou est la tornade ? Et l'ascendance qui tourne a 4 km, que le domaine suit. Range dans des comptes qui ne servent pas ici
+[numthreads(8, 8, 1)] void Calcule(uint3 fil : SV_DispatchThreadID) {
+  int j = int(fil.y), i = int(fil.x), n = p_n; if (i >= n || j >= n) return;
+  int h = clamp(int(4000./p_dx), 0, p_nz-1); b_compte[j*n + i] = max(champ(2,h,j,i), 0.)*max(champ(1,h,j,i+1) - champ(1,h,j,i-1) - champ(0,h,j+1,i) + champ(0,h,j-1,i), 0.);
+  for (int e = 0; e < 2; e++) { int k = clamp(int((e > 0 ? 1500. : 75.)/p_dx), 0, p_nz-1); b_compte[(2+e)*n*n + j*n + i] = (champ(1,k,j,i+1) - champ(1,k,j,i-1) - champ(0,k,j+1,i) + champ(0,k,j-1,i))/(2.*p_dx); }
+}
 #else
 // Opacite du nuage (1/m) et part de glace. 150 gouttes par cm3, cristaux de 35 microns ; en altitude la grele, melee de neige, fait corps avec le nuage
 float2 opaque(int o, int k) {
   int t = T(); float T_ = (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(k), f = liquide(T_), x = r(k)*b_eau[o], g = 1.5*r(k)*max(b_s[6*t+o], 0.)/.28;
   return float2(11.67*pow(max(x*f, 1e-12), .6667) + 1.5*x*(1. - f)/.0321 + 5.*g*saturate((283. - T_)/10.), 1. - f);
 }
+float2 p_vue;                                              // opacite (1/m) a partir de laquelle une maille est pleine ; opacite du nuage montre, comparee a un cumulus
 #if NOYAU == COUVRE                                         // chaque maille est-elle dans le nuage ? 0 a 1, rangee dans rhs, libre entre deux pas
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
   int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
-  int o = I(c.z, c.y, c.x); float2 q = opaque(o, c.z); b_rhs[o] = c.z >= p_nz-3 ? 0. : saturate(q.x/(.02 - .012*q.y));
+  int o = I(c.z, c.y, c.x); float2 q = opaque(o, c.z); b_rhs[o] = c.z == p_nz-1 ? 0. : saturate(q.x/(p_vue.x*(1. - .6*q.y)));
+}
+#elif NOYAU == POSE                                         // scene dessinee par l'atlas : une image de nuage, pluie et grele, prise dans avant
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
+  int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
+  int o = I(c.z, c.y, c.x), t = T(), a = 3*t*p_couleur + o; b_eau[o] = b_avant[a]; b_s[5*t+o] = b_avant[a+t]; b_s[6*t+o] = b_avant[a+2*t];
+}
+#elif NOYAU == SUIT                                         // chemin parcouru par l'air (m), sur une grille deux fois plus grossiere : deux jeux, remis a zero a tour de role. Les bourgeons le suivent
+float3 chemin(int a, int3 c) { int m = p_n/2, o = a + 6*((clamp(c.z, 0, p_nz/2-1)*m + (c.y + m)%m)*m + (c.x + m)%m); return float3(b_avant[o], b_avant[o+1], b_avant[o+2]); }
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
+  int m = p_n/2; int3 c = int3(fil); if (any(c.xy >= m) || c.z >= p_nz/2) return;
+  int k = 2*c.z, j = 2*c.y, i = 2*c.x; float3 u = 0.;
+  for (int a = 0; a < 8; a++) { int z = k + (a>>2), y = j + (a>>1&1), x = i + (a&1); u += .125*float3(.5*(champ(0,z,y,x) + champ(0,z,y,x+1)), .5*(champ(1,z,y,x) + champ(1,z,y+1,x)), .5*(champ(2,z,y,x) + champ(2,z+1,y,x))); }
+  float3 pas = u*p_dt, f = float3(c) - pas/(2.*p_dx), b = floor(f), w = f - b;
+  for (int s = 0; s < 2; s++) {
+    float3 q = 0.; for (int n = 0; n < 8; n++) { int3 g = int3(n&1, n>>1&1, n>>2); float3 v = lerp(1. - w, w, float3(g)); q += v.x*v.y*v.z*chemin(3*s, int3(b) + g); }
+    if (((p_couleur>>s) & 1) != 0) q = 0.; else q += pas;
+    int o = 3*s + 6*((c.z*m + c.y)*m + c.x); b_sortie[o] = q.x; b_sortie[o+1] = q.y; b_sortie[o+2] = q.z;
+  }
 }
 #else
 RWTexture3D<float4> image;
+#if NOYAU == MELANGE                                        // entre deux etats calcules, l'image du moment
+Texture3D<float4> ima, imb;
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {      // une maille de plus en x et y, copie de la premiere : le domaine se repete sans couture
+  int4 c = int4(int(fil.x)%p_m, int(fil.y)%p_m, int(fil.z), 0); image[fil] = lerp(ima.Load(c), imb.Load(c), p_h_);
+}
+#elif NOYAU == DEPLACE                                      // les deux jeux l'un sur l'autre. y s'inverse dans Unreal. a : opacite de la grele qui tombe, d'apres l'etat, dans avant
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
+  int m = p_n/2, z = p_nz/2; int3 c = int3(fil); if (any(c.xy >= m) || c.z >= 2*z) return;
+  int o = (c.z >= z ? 3 : 0) + 6*(((c.z%z)*m + c.y)*m + c.x); float g = 0.; int k = 2*(c.z%z), t = T();
+  for (int n = 0; n < 8; n++) { int a = k + (n>>2), h = I(a, 2*c.y + (n>>1&1), 2*c.x + (n&1)); float T_ = (b_avant[3*t+h] + p_t00 + b_eau[t+h])*ex(a); g += .125*1.5*r(a)*max(b_avant[6*t+h], 0.)/.28*saturate((T_ - 268.)/8.); }
+  image[fil] = float4(b_s[o], -b_s[o+1], b_s[o+2], g);
+}
+#else
+float3 p_soleil;
+float couvre(float3 f) {                                    // couverture en un point quelconque de la grille
+  float3 b = floor(f), w = f - b; float s = 0.; if (f.z >= float(p_nz)) return 0.;
+  for (int a = 0; a < 8; a++) { int3 g = int3(a&1, a>>1&1, a>>2), c = int3(b) + g; float3 v = lerp(1. - w, w, float3(g)); s += v.x*v.y*v.z*b_rhs[I(clamp(c.z, 0, p_nz-1), (c.y%p_n + p_n)%p_n, (c.x%p_n + p_n)%p_n)]; }
+  return s;
+}
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
 #if NOYAU == BRUIT                                          // bruit prepare par exporte.py, avec une maille recopiee au bord pour qu'il se repete sans couture
   int o = 4*((int(fil.z)*97 + int(fil.y))*97 + int(fil.x)); if (all(fil < 97u)) image[fil] = float4(b_s[o], b_s[o+1], b_s[o+2], b_s[o+3]);
 #else
-  // r : opacite du nuage, g : opacite de la pluie, b : part de glace, a : couverture adoucie sur deux mailles, qui dit a quelle distance est la surface
+  // r : epaisseur du nuage vers le soleil, en log2(1 + x) ; g : opacite de la pluie ; b : part de ciel visible ; a : couverture adoucie sur deux mailles, qui dit a quelle distance est la surface
   int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
   int o = I(c.z, c.y, c.x), t = T(); float2 q = opaque(o, c.z); float gel = saturate((283. - (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(c.z))/10.), S = 0.;
   for (int e = 1; e < 3; e++) for (int a = 0; a < 27; a++) { int3 d = int3(a%3, a/3%3, a/9) - 1; S += b_rhs[I(clamp(c.z + e*d.z, 0, p_nz-1), tour(c.y + e*d.y), tour(c.x + e*d.x))]/float(2 << (3 + abs(d.x) + abs(d.y) + abs(d.z))); }
-  image[fil] = float4(q.x, (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(c.z)*b_s[5*t+o], 1e-9), 1.1364), .81) + .3*r(c.z)*max(b_s[6*t+o], 0.)/.28), q.y, S);
+  float tau = 0., dessus = 0., long_ = .8*p_dx, x = 0.; for (int n = 0; n < 12; n++) { tau += .06*p_vue.y*long_*couvre(float3(c) + p_soleil*(x + .5*long_)/p_dx); x += long_; long_ *= 1.32; }
+  // Pluie, grele et neige au-dessus retiennent bien plus de lumiere que le nuage seul : la base d'un orage est sombre
+  for (int h = 0; h < 6; h++) { int z = min(c.z + int(float(h*h)*.6), p_nz-1), m = I(z, c.y, c.x); dessus += (h > 0 ? couvre(float3(c) + float3(0., 0., float(h*h)*.6)) : 0.)*min(p_vue.y*p_dx/110., 1.) + 170.*r(z)*max(b_s[5*t+m] + b_s[6*t+m], 0.); }
+  tau *= 1. + .25*min(dessus, 8.);
+  image[fil] = float4(log2(1. + tau), (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(c.z)*b_s[5*t+o], 1e-9), 1.1364), .81)), exp(-.42*dessus), S);
 #endif
 }
+#endif
 #endif
 #endif

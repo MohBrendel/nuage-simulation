@@ -110,12 +110,22 @@ python3 unreal/installe.py                         # Unreal fermé ; à relancer
 python3 unreal/installe.py "chemin/Nuage.uproject" # si le projet n'est pas trouvé tout seul
 ```
 
-Le script inscrit le plugin dans ton projet C++, le compile, crée la carte `Nuages/Ciel` et ouvre l'éditeur. Appuie sur Play : l'orage se forme en accéléré,
-puis vit à 20 fois la vitesse réelle. ZQSD et souris pour voler, Maj pour aller 6 fois plus vite, E ou Espace pour monter, A ou Ctrl pour descendre.
-L'acteur `Nuages` règle la vitesse du temps, le temps de formation, la vitesse de vol, le son, le nombre d'éclairs, la taille des bourgeons et le départ (`orage`, `nuage`, `tornade`, `cyclone`).
+Le script inscrit le plugin dans ton projet C++, le compile, prépare les scènes, crée la carte `Nuages/Ciel` et ouvre l'éditeur. Appuie sur Play.
+ZQSD et souris pour voler, Maj pour aller 6 fois plus vite, E ou Espace pour monter, A ou Ctrl pour descendre. **Tab** (ou M) ouvre le menu : choix de la scène,
+hauteur et direction du soleil (sous l'horizon : étoiles, Voie lactée, lune), vitesse du temps, son.
+
+Il y a une scène par type de nuage, décrite dans `unreal/catalogue.py` :
+- calculées en direct par la simulation : cumulus, congestus, cumulonimbus, supercellule, tornade, cyclone ;
+- dessinées d'avance par `atlas.py`, puis portées par le vent : stratocumulus, mer de nuages, stratus, nimbostratus, altocumulus, lenticulaire, altostratus, cirrus, cirrocumulus, cirrostratus, mamma.
+
 Les éclairs suivent la charge calculée dans le nuage ; leur couleur va du blanc doré (courant faible) au bleu violet (courant fort), et le tonnerre arrive à 340 m/s.
 Le projet passe en niveau graphique SM5 sous Linux, car SM6 exige une carte plus récente que les RX 5000 (sans SM6, pas de Nanite).
-Pour l'instant : sol plat, pas de vent de fond ni de cycle du jour.
+
+Le rendu est le nôtre (`Nuages/Shaders/Rendu.ush`), d'après *Nubis Cubed* (Schneider, SIGGRAPH 2023) : grands pas dans le vide, petits pas près de la surface, lumière calculée d'avance dans la grille.
+`python3 unreal/apercu.py orage 30 144` (scène, minutes, mailles) montre une scène sans Unreal, avec exactement ces shaders, et mesure le grain.
+Tonnerres et pluie sont de vrais enregistrements CC0 (`unreal/sons/SOURCES.md`). Pour en mettre d'autres, pose un `.wav` du même nom dans `unreal/sons/` (`tonnerre0` à `2` proches, `3` à `5` moyens, `6` à `8` lointains, `vent`, `pluie`, `grele`, `tempete`) et relance `installe.py`.
+
+Pour l'instant : sol plat, et le soleil du menu éclaire sans chauffer le sol.
 
 ## Vérifier
 

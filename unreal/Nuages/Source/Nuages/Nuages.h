@@ -12,8 +12,9 @@ class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UPointLightComponent;
 class USoundBase;
+class UStaticMeshComponent;
 class UTextureRenderTargetVolume;
-class UVolumetricCloudComponent;
+class SWidget;
 struct FNuageSimu;
 
 /** Vol libre au clavier francais : ZQSD ou fleches, E ou Espace pour monter, A ou Ctrl pour descendre, Maj pour aller vite. */
@@ -54,7 +55,13 @@ struct FNuageTonnerre
 	int32 Lequel = 0;
 };
 
-/** Le ciel vivant : calcule les nuages sur la carte graphique et les donne aux nuages volumetriques d'Unreal. */
+/** Une ligne du menu, preparee par unreal/exporte.py. */
+struct FNuageChoix
+{
+	FString Cle, Groupe, Titre, Phrase;
+};
+
+/** Le ciel vivant : calcule les nuages sur la carte graphique, les dessine, et regle soleil, lune et etoiles. */
 UCLASS()
 class NUAGES_API ANuages : public AActor
 {
@@ -66,17 +73,20 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type Raison) override;
 	virtual void Tick(float Duree) override;
 
-	/** Etat de depart, prepare par unreal/exporte.py : nuage, orage, tornade ou cyclone. */
+	/** Change de scene : une cle de unreal/catalogue.py. Regle aussi le soleil, la camera et la vitesse du temps. */
+	void ChangeScene(const FString& Cle);
+
+	/** Ouvre ou ferme le menu. */
+	void OuvreMenu();
+
+	/** Scene de depart : une cle de unreal/catalogue.py, comme orage, cirrus ou cyclone. */
 	UPROPERTY(EditAnywhere, Category = "Nuages")
 	FString Depart = TEXT("orage");
 
-	/** Secondes de meteo par seconde reelle. */
-	UPROPERTY(EditAnywhere, Category = "Nuages", meta = (ClampMin = "0"))
-	float Vitesse = 20.f;
+	/** Reglages du menu, donnes par la scene. Vitesse : secondes de meteo par seconde reelle. Soleil en degres : hauteur, direction. */
+	float Vitesse = 20.f, HautSoleil = 30.f, CapSoleil = 120.f;
 
-	/** Minutes de meteo calculees au plus vite au lancement, pour ne pas attendre devant un ciel vide. */
-	UPROPERTY(EditAnywhere, Category = "Nuages", meta = (ClampMin = "0"))
-	float Formation = 14.f;
+	TArray<FNuageChoix> Choix;
 
 	/** Vitesse de deplacement du joueur, en m/s. Maj la multiplie par 6. */
 	UPROPERTY(EditAnywhere, Category = "Nuages")
@@ -90,15 +100,15 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Nuages", meta = (ClampMin = "0"))
 	float Eclairs = 1.f;
 
-	/** Taille des bourgeons du nuage. */
+	/** Taille des bourgeons du nuage, par rapport a celle de la scene. */
 	UPROPERTY(EditAnywhere, Category = "Nuages", meta = (ClampMin = "0.2", ClampMax = "4"))
 	float Bourgeons = 1.f;
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
-	TObjectPtr<UTextureRenderTargetVolume> ImageA;
+	TObjectPtr<UTextureRenderTargetVolume> Image;
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
-	TObjectPtr<UTextureRenderTargetVolume> ImageB;
+	TObjectPtr<UTextureRenderTargetVolume> Glisse;
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UTextureRenderTargetVolume> Bruit;
@@ -106,19 +116,31 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UMaterialInterface> Matiere;
 
+	/** Ombre des nuages au sol. */
+	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
+	TObjectPtr<UMaterialInterface> MatiereOmbre;
+
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UMaterialInterface> MatiereEclair;
+
+	/** Etoiles, Voie lactee et lune. */
+	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
+	TObjectPtr<UMaterialInterface> MatiereNuit;
 
 	/** Boucles : vent, pluie, grele, tempete. */
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TArray<TObjectPtr<USoundBase>> Fonds;
 
-	/** Tonnerre proche, moyen, lointain. */
+	/** Tonnerres : trois proches, trois moyens, trois lointains. */
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TArray<TObjectPtr<USoundBase>> Tonnerres;
 
 	UPROPERTY(VisibleAnywhere, Category = "Nuages|Rendu")
-	TObjectPtr<UVolumetricCloudComponent> Ciel;
+	TObjectPtr<UStaticMeshComponent> Voute;
+
+	/** Boite dans laquelle les nuages sont dessines. */
+	UPROPERTY(VisibleAnywhere, Category = "Nuages|Rendu")
+	TObjectPtr<UStaticMeshComponent> Boite;
 
 	UPROPERTY(VisibleAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UInstancedStaticMeshComponent> Canal;
@@ -134,8 +156,16 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> VueEclair;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> VueOmbre;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> VueNuit;
+
+	UPROPERTY(Transient)
 	TArray<TObjectPtr<UAudioComponent>> Voix;
 
+	void Arrete();
+	FVector Eclaire(const FVector& Oeil);
 	void Foudre(bool bVite);
 	void Frappe(const FVector& Oeil, FVector2D Foyer);
 	void Branche(FVector P, const FVector& Vise, float Force, int32 Niveau, const FVector& Oeil, TArray<FTransform>& Segments) const;
@@ -143,7 +173,13 @@ private:
 
 	TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> Simu;
 	double Horloge = 0., ChargeVue = 0.;
-	float Reserve = 0.f, Loin = 0.f;
+	float Reserve = 0.f;
 	FNuageEclair Eclair;
 	TArray<FNuageTonnerre> EnRoute;
+	FVector TrombeBas = FVector::ZeroVector, TrombeHaut = FVector::ZeroVector;
+	TSharedPtr<SWidget> Menu;
+	bool bPlace = false;      // le joueur doit etre pose devant la scene
 };
+
+/** Le panneau du menu, dans Menu.cpp. */
+TSharedRef<SWidget> NuagesMenu(ANuages* Nuages);

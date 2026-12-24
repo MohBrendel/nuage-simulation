@@ -22,6 +22,12 @@
 #define BRUIT 19
 #define SONDE 20
 #define COUVRE 21
+#define SUIT 22
+#define DEPLACE 23
+#define MELANGE 24
+#define POSE 25
+#define RECOPIE 26
+#define AXE 27
 RWStructuredBuffer<float> b_s;
 RWStructuredBuffer<float> b_avant;
 RWStructuredBuffer<float> b_sortie;
@@ -322,7 +328,7 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) { 
 
 #define FILS [numthreads(8, 8, 4)]
 
-FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) { CELLULE; b_s[o] -= p_saute.x; b_s[T()+o] -= p_saute.y; }
+FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) { CELLULE; b_s[o] -= p_saute.x; b_s[T()+o] -= p_saute.y; if (i + j == 0) { b_prof[7*(p_nz+2) + k+1] -= p_saute.x; b_prof[8*(p_nz+2) + k+1] -= p_saute.y; } }      // le vent de reference aussi, comme nuage.py
 #elif NOYAU >= MONTRE
 #include "/Plugin/Nuages/Montre.ush"
 #endif

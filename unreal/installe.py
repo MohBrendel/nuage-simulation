@@ -64,7 +64,7 @@ def main():
     if subprocess.run(["pgrep", "-x", "UnrealEditor"], capture_output=True).returncode == 0: sys.exit("Unreal est ouvert : enregistre, ferme-le, puis relance.")
 
     change(projet, lambda a: inscrit(a, ICI), "Plugin inscrit"); change(os.path.join(os.path.dirname(projet), "Config/DefaultEngine.ini"), sm5, "Niveau graphique SM5")
-    import exporte; exporte.sons(); [exporte.exporte(nom) for nom in ("orage", "nuage", "tornade", "cyclone")]
+    print("\n== Scenes (une minute la premiere fois)", flush=True); import exporte; exporte.exporte_tout()
     lance("Compilation du plugin (quelques minutes la premiere fois)", f"{ue}/Engine/Build/BatchFiles/Linux/Build.sh", os.path.basename(cibles[0])[:-len(".Target.cs")], "Linux", "Development", f"-project={projet}", "-waitmutex")
     carte = os.path.join(os.path.dirname(projet), "Content/Nuages/Ciel.umap")
     # La carte est refaite quand scene.py a change ; l'ancienne est gardee dans Saved
@@ -75,7 +75,7 @@ def main():
         lance("Creation de la scene (Unreal s'ouvre puis se referme ; long la premiere fois)", editeur, projet, f"-ExecutePythonScript={ICI}/scene.py", "-stdout", "-FullStdOutLogOutput", "-nosplash")
         if not os.path.isfile(carte): sys.exit("La scene n'a pas ete creee. Envoie-moi les lignes contenant « Python » ou « Nuages » ci-dessus.")
         open(marque, "w").write(version)
-    print("\n== Ouverture d'Unreal : appuie sur Play (Alt+P). ZQSD et souris pour voler, Maj pour aller vite, E et A pour monter et descendre, Echap pour quitter.", flush=True)
+    print("\n== Ouverture d'Unreal : appuie sur Play (Alt+P). ZQSD et souris pour voler, Maj pour aller vite, E et A pour monter et descendre, Tab pour le menu, Echap pour quitter.", flush=True)
     subprocess.Popen([editeur, projet, "/Game/Nuages/Ciel"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 

@@ -1,5 +1,5 @@
 """Cree dans Unreal le materiau des nuages et la carte /Game/Nuages/Ciel. Lance par installe.py, dans l'editeur."""
-import os
+import os, re
 import unreal
 
 DOSSIER = "/Game/Nuages"
@@ -19,70 +19,72 @@ def actif(nom, classe, fabrique=None):
     return actifs.load_asset(chemin) if actifs.does_asset_exist(chemin) else outils.create_asset(nom, DOSSIER, classe, fabrique)
 
 
-# x : opacite (1/m), y : part de ciel visible. La simulation dit ou passe la surface du nuage ; des domes de trois tailles, poses les uns sur les autres, la font
-# bourgeonner. Le bord est net et le coeur plein : un cumulus est opaque en une dizaine de metres. Seule la pluie reste vaporeuse.
-# shortcut: les domes restent fixes dans l'air au lieu de suivre le vent ; a faire voyager si on les voit glisser sur les nuages
-OPACITE = """
-#define LIT(p) Texture3DSampleLevel(Bruit, BruitSampler, (frac(p)*96. + .5)/97., 0)
-#define VOIT(p) lerp(Texture3DSampleLevel(A, ASampler, clamp((p)/taille + float3(.5, .5, 0.), .004, .996), 0), Texture3DSampleLevel(B, BSampler, clamp((p)/taille + float3(.5, .5, 0.), .004, .996), 0), PartB)
-float3 p = WP/100., taille = float3(Cote, -Cote, Haut), uv = p/taille + float3(.5, .5, 0.);
-if (any(uv < 0.) || any(uv > 1.)) return float2(0., 1.);
-float4 q = VOIT(p + (LIT(p/(9000.*Bourgeons)).rgb - .5)*Bourgeons*float3(900., 900., 450.));
-if (q.a < .06) return float2(q.g, 1.);
-float gros = LIT(p/(6000.*Bourgeons)).a, moyen = LIT(p/(2700.*Bourgeons) + float3(.3, 0., 0.)).a, fin = .5, pres = 1. - smoothstep(9000., 30000., length(WP - Oeil)/100.);
-if (pres > 0.) fin = lerp(.5, LIT(p/(1150.*Bourgeons) + float3(0., .6, 0.)).a, pres);
-float dessous = (q.a - .5)*900. + Bourgeons*(1. - .4*q.b)*(470.*(gros - .6) + 560.*(moyen - .6) + 200.*(fin - .6));
-if (dessous <= 0.) return float2(q.g, 1.);
-float ciel = (.35 + .65*smoothstep(.15, .8, .45*gros + .35*moyen + .2*fin))*(1. - .55*VOIT(p + float3(0., 0., 700.)).a);
-return float2(.15*smoothstep(0., 45. + 100.*q.b, dessous)*(1. - .6*q.b) + q.g, ciel);
+# Le rendu est dans Nuages/Shaders/Rendu.ush ; ici on ne fait que lui donner ses textures et ses reglages. « Fond » : ce qu'il y a derriere, pour s'arreter au sol
+VUE = """
+FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = Vapeur; v.Soleil = Soleil;
+v.Trombe = float4(TrombeBas.xy, TrombeHaut.xy); v.Tourbillon = float2(TrombeHaut.z > 0. ? TrombeBas.z : 0., TrombeHaut.z); v.CoulSoleil = CoulSoleil; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps;
 """
-# Un eclair dans le nuage : sa lumiere s'etale de proche en proche et faiblit
-LUEUR = "float r = length(WP/100. - EclairLieu); return Opacite*EclairCouleur*pow(400./(400. + r), 2.)*exp(-r/2500.);"
+RENDU = VUE + """
+float3 d = (WP - Oeil)/100.; float l = length(d); d /= l;
+if (l < NuageSortie(v, Oeil/100., d)*.999 - 2.) return 0.;
+return NuageRend(Im, ImSampler, Gl, GlSampler, Br, BrSampler, v, Oeil/100., d, Fond/Prof*l);
+"""
+OMBRE = re.sub(r"v\.(Trombe|Tourbillon|Coul\w+|Eclair\w+|Relais|Bourgeons|Vapeur|Temps) = [^;]+;", "", VUE) + "return NuageOmbre(Im, ImSampler, Im, ImSampler, Im, ImSampler, v, WP/100.);"
+NUIT = "return NuitCiel(Br, BrSampler, normalize(WP - Oeil), normalize(Lune), Nuit);"
+FORME = dict(Taille=(24000., 24000., 12000.), Mailles=(128, 128, 64), Derive=(0, 0, 0), Forme=(0, 1, 900), Aspect=(1, .15, 0), Soleil=(-.424, .734, .53))
 
 
-def entree_params(noeud):
-    e = {}
-    for i, (nom, v) in enumerate((("PartB", 0.), ("Cote", 24000.), ("Haut", 12000.), ("Bourgeons", 1.))):
-        x = e[nom] = noeud(unreal.MaterialExpressionScalarParameter, 600 + 100 * i); x.set_editor_property("parameter_name", nom); x.set_editor_property("default_value", v)
-    return e
-
-
-def calcule(noeud, code, sortie, y, entrees):
+def calcule(noeud, code, sortie, y, entrees, fichiers=()):
     c = noeud(unreal.MaterialExpressionCustom, y, -400); liste = []
     for nom in entrees: x = unreal.CustomInput(); x.set_editor_property("input_name", nom); liste.append(x)
     c.set_editor_property("inputs", liste); c.set_editor_property("code", code); c.set_editor_property("output_type", sortie)
+    if fichiers: c.set_editor_property("include_file_paths", list(fichiers))
     for nom, e in entrees.items():
         if not dessin.connect_material_expressions(e, "", c, nom): raise RuntimeError(f"entree {nom} non branchee")
     return c
 
 
-def couleur(noeud, nom, y):
-    e = noeud(unreal.MaterialExpressionVectorParameter, y); e.set_editor_property("parameter_name", nom); e.set_editor_property("default_value", unreal.LinearColor(0, 0, 0, 1)); return e
+def couleur(noeud, nom, y, v=(0, 0, 0)):
+    e = noeud(unreal.MaterialExpressionVectorParameter, y); e.set_editor_property("parameter_name", nom); e.set_editor_property("default_value", unreal.LinearColor(*v, 1)); return e
+
+
+def nombre(noeud, nom, y, v): e = noeud(unreal.MaterialExpressionScalarParameter, y); e.set_editor_property("parameter_name", nom); e.set_editor_property("default_value", v); return e
+
+
+def image(noeud, t, y): e = noeud(unreal.MaterialExpressionTextureObject, y); e.set_editor_property("texture", t); regle(e, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR); return e
 
 
 def cree_materiau():
     images = {}
-    for nom in ("ImageA", "ImageB", "Bruit"):
+    for nom in ("Image", "Glisse", "Bruit"):
         images[nom] = t = actif("T_" + nom, unreal.TextureRenderTargetVolume, unreal.TextureRenderTargetVolumeFactoryNew()); regle(t, size_x=4, size_y=4, size_z=4, hdr=True); actifs.save_loaded_asset(t)
-    m = actif("M_Nuages", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(m)
-    m.set_editor_property("material_domain", unreal.MaterialDomain.MD_VOLUME); m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE); regle(m, used_with_volumetric_cloud=True)
+    m = actif("M_Rendu", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(m)
+    for k, v in dict(blend_mode=unreal.BlendMode.BLEND_ALPHA_COMPOSITE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True, disable_depth_test=True).items(): m.set_editor_property(k, v)
+    regle(m, use_translucency_vertex_fog=False)                    # l'air entre nous et le nuage est compte dans Rendu.ush
     noeud = lambda classe, y, x=-800: dessin.create_material_expression(m, classe, x, y)
-    entrees = {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80)}
-    for i, (nom, image) in enumerate((("A", "ImageA"), ("B", "ImageB"), ("Bruit", "Bruit"))):
-        e = entrees[nom] = noeud(unreal.MaterialExpressionTextureObject, 150 + 150 * i); e.set_editor_property("texture", images[image]); regle(e, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
-    entrees.update(entree_params(noeud))
-    deux = calcule(noeud, OPACITE, unreal.CustomMaterialOutputType.CMOT_FLOAT2, 300, entrees); part = {}
-    for i, nom in enumerate("rg"):
-        e = part[nom] = noeud(unreal.MaterialExpressionComponentMask, 300 + 80 * i, -250); [e.set_editor_property(k, k == nom) for k in "rgba"]
-        if not dessin.connect_material_expressions(deux, "", e, ""): raise RuntimeError("masque non branche")
-    c = part["r"]
-    l = calcule(noeud, LUEUR, unreal.CustomMaterialOutputType.CMOT_FLOAT3, 600, {"WP": entrees["WP"], "Opacite": c, "EclairLieu": couleur(noeud, "EclairLieu", 1100), "EclairCouleur": couleur(noeud, "EclairCouleur", 1300)})
-    blanc = calcule(noeud, "return .6 + .4*Ciel;", unreal.CustomMaterialOutputType.CMOT_FLOAT1, 0, {"Ciel": part["g"]})      # les creux entre les domes renvoient moins de lumiere
-    for e, propriete in ((blanc, unreal.MaterialProperty.MP_BASE_COLOR), (c, unreal.MaterialProperty.MP_SUBSURFACE_COLOR), (l, unreal.MaterialProperty.MP_EMISSIVE_COLOR), (part["g"], unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)): dessin.connect_material_property(e, "", propriete)      # dans un volume, l'opacite passe par « subsurface »
-    # Lumiere : cretes eclatantes, cote ombre franc. Sans clamp a False, Unreal ramene les rebonds presque a rien et le nuage vire au gris
-    regle(noeud(unreal.MaterialExpressionVolumetricAdvancedMaterialOutput, 700, -400), const_phase_g=.8, const_phase_g2=-.2, const_phase_blend=.3, const_multi_scattering_contribution=.5, const_multi_scattering_occlusion=.3,
-          const_multi_scattering_eccentricity=.5, clamp_multi_scattering_contribution=False, multi_scattering_approximation_octave_count=2, ray_march_volume_shadow=True, ground_contribution=True)
-    dessin.recompile_material(m); actifs.save_loaded_asset(m); return m, images
+    e = {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Fond": noeud(unreal.MaterialExpressionSceneDepth, 160), "Prof": noeud(unreal.MaterialExpressionPixelDepth, 240),
+         "Im": image(noeud, images["Image"], 320), "Gl": image(noeud, images["Glisse"], 480), "Br": image(noeud, images["Bruit"], 640), "Relais": nombre(noeud, "Relais", 800, 0.), "Bourgeons": nombre(noeud, "Bourgeons", 880, 1.), "Vapeur": nombre(noeud, "Vapeur", 900, 0.), "Temps": nombre(noeud, "Temps", 920, 0.)}
+    for i, (nom, v) in enumerate({**FORME, "TrombeBas": (0, 0, 0), "TrombeHaut": (0, 0, 0), "CoulSoleil": (13., 12.2, 11.), "CoulCiel": (.2, .27, .4), "EclairLieu": (0, 0, 0), "EclairCouleur": (0, 0, 0)}.items()): e[nom] = couleur(noeud, nom, 960 + 200 * i, v)
+    c = calcule(noeud, RENDU, unreal.CustomMaterialOutputType.CMOT_FLOAT4, 300, e, ["/Plugin/Nuages/Rendu.ush"])
+    for canaux, propriete, y in (("rgb", unreal.MaterialProperty.MP_EMISSIVE_COLOR, 250), ("a", unreal.MaterialProperty.MP_OPACITY, 400)):
+        x = noeud(unreal.MaterialExpressionComponentMask, y, -200); [x.set_editor_property(k, k in canaux) for k in "rgba"]
+        if not (dessin.connect_material_expressions(c, "", x, "") and dessin.connect_material_property(x, "", propriete)): raise RuntimeError("sortie du rendu non branchee")
+    dessin.recompile_material(m); actifs.save_loaded_asset(m)
+
+    actifs.delete_asset(DOSSIER + "/M_Ombre") if actifs.does_asset_exist(DOSSIER + "/M_Ombre") else None      # l'ancienne servait aux nuages d'Unreal
+    o = actif("M_OmbreNuages", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(o); o.set_editor_property("material_domain", unreal.MaterialDomain.MD_LIGHT_FUNCTION)      # ce que les nuages laissent passer du soleil
+    noeud = lambda classe, y, x=-800: dessin.create_material_expression(o, classe, x, y)
+    c = calcule(noeud, OMBRE, unreal.CustomMaterialOutputType.CMOT_FLOAT1, 300, {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Im": image(noeud, images["Image"], 200), **{nom: couleur(noeud, nom, 400 + 200 * i, v) for i, (nom, v) in enumerate(FORME.items())}}, ["/Plugin/Nuages/Rendu.ush"])
+    if not dessin.connect_material_property(c, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR): raise RuntimeError("ombre non branchee")
+    dessin.recompile_material(o); actifs.save_loaded_asset(o)
+
+    s = actif("M_Nuit", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(s)      # etoiles, Voie lactee, lune
+    for k, v in dict(blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True).items(): s.set_editor_property(k, v)
+    regle(s, use_translucency_vertex_fog=False); noeud = lambda classe, y, x=-800: dessin.create_material_expression(s, classe, x, y)
+    c = calcule(noeud, NUIT, unreal.CustomMaterialOutputType.CMOT_FLOAT3, 300, {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Br": image(noeud, images["Bruit"], 200), "Lune": couleur(noeud, "Lune", 400, (0, 0, 1)), "Nuit": nombre(noeud, "Nuit", 600, 0.)}, ["/Plugin/Nuages/Ciel.ush"])
+    if not dessin.connect_material_property(c, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR): raise RuntimeError("ciel de nuit non branche")
+    dessin.recompile_material(s); actifs.save_loaded_asset(s)
+    return m, o, s, images
 
 
 def cree_eclair():
@@ -113,18 +115,23 @@ def cree_sol():
     dessin.recompile_material(m); actifs.save_loaded_asset(m); return m
 
 
-def cree_carte(matiere, images):
+def cree_carte(matiere, ombre, nuit, images):
     carte = DOSSIER + "/Ciel"
     if actifs.does_asset_exist(carte): niveaux.load_level(carte); [acteurs.destroy_actor(a) for a in acteurs.get_all_level_actors()]
     else: niveaux.new_level(carte)
     pose = lambda classe, x=0., y=0., z=0., **r: acteurs.spawn_actor_from_class(classe, unreal.Vector(x, y, z), unreal.Rotator(**r))
-    n = pose(unreal.Nuages); n.set_editor_property("matiere", matiere); n.set_editor_property("image_a", images["ImageA"]); n.set_editor_property("image_b", images["ImageB"]); n.set_editor_property("bruit", images["Bruit"])
-    n.set_editor_property("matiere_eclair", cree_eclair()); n.set_editor_property("fonds", importe_sons(("vent", "pluie", "grele", "tempete"), True)); n.set_editor_property("tonnerres", importe_sons([f"tonnerre{i}" for i in range(3)], False))
-    soleil = pose(unreal.DirectionalLight, z=50000., pitch=-32., yaw=60.).get_component_by_class(unreal.DirectionalLightComponent)
-    regle(soleil, mobility=unreal.ComponentMobility.MOVABLE, intensity=10., atmosphere_sun_light=True, cast_cloud_shadows=True, cloud_shadow_extent=20.)
-    pose(unreal.SkyAtmosphere); regle(pose(unreal.SkyLight, z=50000.).get_component_by_class(unreal.SkyLightComponent), mobility=unreal.ComponentMobility.MOVABLE, real_time_capture=True, cloud_ambient_occlusion=True)
+    n = pose(unreal.Nuages); n.set_editor_property("matiere", matiere); n.set_editor_property("matiere_ombre", ombre); n.set_editor_property("matiere_nuit", nuit); n.set_editor_property("image", images["Image"]); n.set_editor_property("glisse", images["Glisse"]); n.set_editor_property("bruit", images["Bruit"])
+    n.set_editor_property("matiere_eclair", cree_eclair()); n.set_editor_property("fonds", importe_sons(("vent", "pluie", "grele", "tempete"), True)); n.set_editor_property("tonnerres", importe_sons([f"tonnerre{i}" for i in range(9)], False))
+    # Le ciel : l'air, l'ozone et la brume de la Terre, calcules par Unreal ; aucun nuage d'Unreal. Le menu tourne le soleil et la lune
+    for nom, eclat, teinte, rang in (("Soleil", 10., (255, 255, 255), 0), ("Lune", .06, (205, 218, 255), 1)):
+        a = pose(unreal.DirectionalLight, z=50000., pitch=-32., yaw=-60.); regle(a, tags=[nom]); a.set_actor_label(nom)
+        regle(a.get_component_by_class(unreal.DirectionalLightComponent), mobility=unreal.ComponentMobility.MOVABLE, intensity=eclat, light_color=unreal.Color(teinte[2], teinte[1], teinte[0], 255), atmosphere_sun_light=True, atmosphere_sun_light_index=rang, light_function_fade_distance=2e7, disabled_brightness=1., **({"atmosphere_sun_disk_color_scale": unreal.LinearColor(0, 0, 0, 1)} if rang else {}))      # le disque de la lune est dans Ciel.ush
+    pose(unreal.SkyAtmosphere); regle(pose(unreal.SkyLight, z=50000.).get_component_by_class(unreal.SkyLightComponent), mobility=unreal.ComponentMobility.MOVABLE, real_time_capture=True)
+    p = pose(unreal.PostProcessVolume); regle(p, unbound=True); image_ = p.get_editor_property("settings")
+    for k, v in dict(auto_exposure_min_brightness=0., bloom_intensity=.5, vignette_intensity=.25).items(): regle(image_, **{"override_" + k: True, k: v})      # la nuit reste la nuit : l'oeil ne l'eclaircit pas jusqu'au gris
+    regle(p, settings=image_)
     sol = pose(unreal.StaticMeshActor); sol.static_mesh_component.set_static_mesh(actifs.load_asset("/Engine/BasicShapes/Plane")); sol.static_mesh_component.set_material(0, cree_sol()); sol.set_actor_scale3d(unreal.Vector(100000, 100000, 1))
-    pose(unreal.PlayerStart, x=-1800000., z=150000., pitch=0., yaw=0.)      # a 18 km de l'orage, 1500 m d'altitude, face a lui
+    pose(unreal.PlayerStart, z=150000.)      # chaque scene place ensuite la camera
     regle(unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world().get_world_settings(), default_game_mode=unreal.NuagesJeu)
     if not niveaux.save_current_level(): raise RuntimeError("carte non enregistree")
 
