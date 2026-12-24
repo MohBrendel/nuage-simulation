@@ -12,6 +12,7 @@ class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UPointLightComponent;
 class USoundBase;
+class UStaticMesh;
 class UStaticMeshComponent;
 class UTextureRenderTargetVolume;
 class SWidget;
@@ -76,6 +77,10 @@ public:
 	/** Change de scene : une cle de unreal/catalogue.py. Regle aussi le soleil, la camera et la vitesse du temps. */
 	void ChangeScene(const FString& Cle);
 
+	/** Part de la resolution de l'ecran calculee, de .3 a 1 ; Unreal reconstruit le reste. */
+	void RegleNettete(float Part);
+	void Quitte();
+
 	/** Ouvre ou ferme le menu. */
 	void OuvreMenu();
 
@@ -84,7 +89,7 @@ public:
 	FString Depart = TEXT("orage");
 
 	/** Reglages du menu, donnes par la scene. Vitesse : secondes de meteo par seconde reelle. Soleil en degres : hauteur, direction. */
-	float Vitesse = 20.f, HautSoleil = 30.f, CapSoleil = 120.f;
+	float Vitesse = 20.f, HautSoleil = 30.f, CapSoleil = 120.f, Nettete = .6f;
 
 	TArray<FNuageChoix> Choix;
 
@@ -122,6 +127,16 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UMaterialInterface> MatiereEclair;
+
+	/** Formes simples d'Unreal, citees ici pour qu'elles suivent dans le jeu compile. */
+	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
+	TObjectPtr<UStaticMesh> Cube;
+
+	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
+	TObjectPtr<UStaticMesh> Cylindre;
+
+	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
+	TObjectPtr<UStaticMesh> Sphere;
 
 	/** Etoiles, Voie lactee et lune. */
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
@@ -178,6 +193,7 @@ private:
 	TArray<FNuageTonnerre> EnRoute;
 	FVector TrombeBas = FVector::ZeroVector, TrombeHaut = FVector::ZeroVector;
 	TSharedPtr<SWidget> Menu;
+	bool bAccueil = false;    // le menu a deja ete montre
 	bool bPlace = false;      // le joueur doit etre pose devant la scene
 };
 

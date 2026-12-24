@@ -10,7 +10,7 @@ niveaux, acteurs = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem), unr
 def regle(objet, **valeurs):
     """Un reglage de confort absent de cette version ne doit pas empecher la scene d'exister."""
     for nom, valeur in valeurs.items():
-        try: objet.set_editor_property(nom, valeur)
+        try: objet.set_editor_property(nom, valeur() if isinstance(valeur, type(lambda: 0)) else valeur)
         except Exception as e: unreal.log_warning(f"NUAGES reglage ignore : {type(objet).__name__}.{nom} ({e})")
 
 
@@ -120,15 +120,15 @@ def cree_carte(matiere, ombre, nuit, images):
     if actifs.does_asset_exist(carte): niveaux.load_level(carte); [acteurs.destroy_actor(a) for a in acteurs.get_all_level_actors()]
     else: niveaux.new_level(carte)
     pose = lambda classe, x=0., y=0., z=0., **r: acteurs.spawn_actor_from_class(classe, unreal.Vector(x, y, z), unreal.Rotator(**r))
-    n = pose(unreal.Nuages); n.set_editor_property("matiere", matiere); n.set_editor_property("matiere_ombre", ombre); n.set_editor_property("matiere_nuit", nuit); n.set_editor_property("image", images["Image"]); n.set_editor_property("glisse", images["Glisse"]); n.set_editor_property("bruit", images["Bruit"])
+    n = pose(unreal.Nuages); n.set_editor_property("matiere", matiere); n.set_editor_property("matiere_ombre", ombre); n.set_editor_property("matiere_nuit", nuit); [n.set_editor_property(k, actifs.load_asset(f"/Engine/BasicShapes/{m}")) for k, m in (("cube", "Cube"), ("cylindre", "Cylinder"), ("sphere", "Sphere"))]; n.set_editor_property("image", images["Image"]); n.set_editor_property("glisse", images["Glisse"]); n.set_editor_property("bruit", images["Bruit"])
     n.set_editor_property("matiere_eclair", cree_eclair()); n.set_editor_property("fonds", importe_sons(("vent", "pluie", "grele", "tempete"), True)); n.set_editor_property("tonnerres", importe_sons([f"tonnerre{i}" for i in range(9)], False))
     # Le ciel : l'air, l'ozone et la brume de la Terre, calcules par Unreal ; aucun nuage d'Unreal. Le menu tourne le soleil et la lune
     for nom, eclat, teinte, rang in (("Soleil", 10., (255, 255, 255), 0), ("Lune", .06, (205, 218, 255), 1)):
         a = pose(unreal.DirectionalLight, z=50000., pitch=-32., yaw=-60.); regle(a, tags=[nom]); a.set_actor_label(nom)
-        regle(a.get_component_by_class(unreal.DirectionalLightComponent), mobility=unreal.ComponentMobility.MOVABLE, intensity=eclat, light_color=unreal.Color(teinte[2], teinte[1], teinte[0], 255), atmosphere_sun_light=True, atmosphere_sun_light_index=rang, light_function_fade_distance=2e7, disabled_brightness=1., **({"atmosphere_sun_disk_color_scale": unreal.LinearColor(0, 0, 0, 1)} if rang else {}))      # le disque de la lune est dans Ciel.ush
+        regle(a.get_component_by_class(unreal.DirectionalLightComponent), mobility=unreal.ComponentMobility.MOVABLE, cast_shadows=False, intensity=eclat, light_color=unreal.Color(teinte[2], teinte[1], teinte[0], 255), atmosphere_sun_light=True, atmosphere_sun_light_index=rang, light_function_fade_distance=2e7, disabled_brightness=1., **({"atmosphere_sun_disk_color_scale": unreal.LinearColor(0, 0, 0, 1)} if rang else {}))      # le disque de la lune est dans Ciel.ush
     pose(unreal.SkyAtmosphere); regle(pose(unreal.SkyLight, z=50000.).get_component_by_class(unreal.SkyLightComponent), mobility=unreal.ComponentMobility.MOVABLE, real_time_capture=True)
     p = pose(unreal.PostProcessVolume); regle(p, unbound=True); image_ = p.get_editor_property("settings")
-    for k, v in dict(auto_exposure_min_brightness=0., bloom_intensity=.5, vignette_intensity=.25).items(): regle(image_, **{"override_" + k: True, k: v})      # la nuit reste la nuit : l'oeil ne l'eclaircit pas jusqu'au gris
+    for k, v in dict(auto_exposure_min_brightness=0., bloom_intensity=.5, vignette_intensity=.25, dynamic_global_illumination_method=lambda: unreal.DynamicGlobalIlluminationMethod.NONE, reflection_method=lambda: unreal.ReflectionMethod.NONE).items(): regle(image_, **{"override_" + k: True, k: v})      # la nuit reste la nuit : l'oeil ne l'eclaircit pas jusqu'au gris. Lumen coute cher et n'eclaire ici qu'un sol nu
     regle(p, settings=image_)
     sol = pose(unreal.StaticMeshActor); sol.static_mesh_component.set_static_mesh(actifs.load_asset("/Engine/BasicShapes/Plane")); sol.static_mesh_component.set_material(0, cree_sol()); sol.set_actor_scale3d(unreal.Vector(100000, 100000, 1))
     pose(unreal.PlayerStart, z=150000.)      # chaque scene place ensuite la camera

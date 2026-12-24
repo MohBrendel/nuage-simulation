@@ -1,7 +1,7 @@
 """Les scenes du menu d'Unreal, une par type de nuage. Simulees : le nuage nait des conditions, sous tes yeux. Dessinees par atlas.py : les couches, qui s'etendent jusqu'a l'horizon et evoluent.
 
 Vue commune : camera (x, y, altitude en m), regard (cap, site en degres), soleil (hauteur, azimut en degres), vitesse (secondes de meteo par seconde), relief (0 lisse, 1 choux-fleurs), opacite (1/m), flou du bord (m), vapeur (0 bourgeons nets, 1 meches effilochees)."""
-COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=20, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0.)
+COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=10, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0.)
 
 SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
     "cumulus": ("Cumulus", "Beau temps : des bulles d'air chaud s'élèvent et se condensent", None,

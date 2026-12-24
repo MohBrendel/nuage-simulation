@@ -86,7 +86,13 @@ TSharedRef<SWidget> NuagesMenu(ANuages* Nuages)
 					+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 20.f, 0.f, 0.f)[ Mot(TEXT("Lecture"), 9, Moyen) ]
 					+ SVerticalBox::Slot().AutoHeight()[ Curseur(TEXT("Vitesse du temps"), Ecrit([](const ANuages& N) { return N.Vitesse < .5f ? FString(TEXT("pause")) : FString::Printf(TEXT("× %.0f"), N.Vitesse); }), Lit([](const ANuages& N) { return FMath::Sqrt(N.Vitesse / 150.f); }), Regle([](ANuages& N, float V) { N.Vitesse = V < .06f ? 0.f : 150.f * V * V; })) ]
 					+ SVerticalBox::Slot().AutoHeight()[ Curseur(TEXT("Son"), Ecrit([](const ANuages& N) { return FString::Printf(TEXT("%.0f %%"), N.Son * 100.f); }), Lit([](const ANuages& N) { return N.Son / 1.5f; }), Regle([](ANuages& N, float V) { N.Son = V * 1.5f; })) ]
-					+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 20.f, 0.f, 0.f)[ Mot(TEXT("Tab ferme le menu"), 9, Moyen) ]
+					+ SVerticalBox::Slot().AutoHeight()[ Curseur(TEXT("Netteté"), Ecrit([](const ANuages& N) { return FString::Printf(TEXT("%.0f %%"), N.Nettete * 100.f); }), Lit([](const ANuages& N) { return (N.Nettete - .3f) / .7f; }), Regle([](ANuages& N, float V) { N.RegleNettete(.3f + .7f * V); })) ]
+					+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 20.f, 0.f, 0.f)
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.f)[ Mot(TEXT("Tab ferme le menu"), 9, Moyen) ]
+						+ SHorizontalBox::Slot().AutoWidth()[ SNew(SButton).ButtonStyle(&Bouton).IsFocusable(false).OnClicked_Lambda([A] { if (A.IsValid()) A->Quitte(); return FReply::Handled(); })[ Mot(TEXT("Quitter"), 10, Clair) ] ]
+					]
 				]
 			]
 		]

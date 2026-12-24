@@ -23,6 +23,7 @@
 #include "InputCoreTypes.h"
 #include "Interfaces/IPluginManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/Compression.h"
 #include "Misc/FileHelper.h"
@@ -263,7 +264,7 @@ private:
 	{
 		const double Duree = Heure - HeureSuivi; if (Duree < 40.) return;
 		double M = 0., X = 0., Y = 0.;
-		if (Heure > 600.) for (int32 I = 0; I < N * N; ++I)
+		if (Heure > 600. || Scene.Formation <= 0.f) for (int32 I = 0; I < N * N; ++I)
 		{
 			const double x = (I % N + .5 - N / 2) * Dx, y = (I / N + .5 - N / 2) * Dx, P = FMath::Square(double(Poids[I])) * FMath::Exp(-(FMath::Square(x - Orage.X) + FMath::Square(y - Orage.Y)) / 5e7);
 			M += P; X += P * x; Y += P * y;
@@ -469,7 +470,7 @@ void ANuagesJoueur::Tick(float Duree)
 			Vol->MaxSpeed = Nuage->VitesseVol * 100.f * (Appuie({ EKeys::LeftShift, EKeys::RightShift }) > 0.f ? 6.f : 1.f);
 			Vol->Acceleration = Vol->Deceleration = Vol->MaxSpeed * 2.f;
 		}
-	if (C->WasInputKeyJustPressed(EKeys::Tab) || C->WasInputKeyJustPressed(EKeys::M))
+	if (C->WasInputKeyJustPressed(EKeys::Tab) || C->WasInputKeyJustPressed(EKeys::M) || C->WasInputKeyJustPressed(EKeys::Escape))
 	{
 		TActorIterator<ANuages> Nuage(GetWorld());
 		if (Nuage) Nuage->OuvreMenu();
@@ -491,22 +492,39 @@ ANuages::ANuages()
 	Lueur->SetupAttachment(RootComponent); Lueur->IntensityUnits = ELightUnits::Candelas; Lueur->Intensity = 0.f; Lueur->AttenuationRadius = 3000000.f; Lueur->CastShadows = false; Lueur->SetMobility(EComponentMobility::Movable);
 }
 
+/** Les scenes : dans le plugin pour l'editeur, a cote du jeu une fois compile (installe.py --jeu les y copie). */
+static FString Donnees()
+{
+#if WITH_EDITOR
+	return FPaths::Combine(IPluginManager::Get().FindPlugin(TEXT("Nuages"))->GetBaseDir(), TEXT("Donnees"));
+#else
+	return FPaths::Combine(FPaths::ProjectContentDir(), TEXT("NuagesDonnees"));
+#endif
+}
+
+void ANuages::RegleNettete(float Part)
+{
+	Nettete = FMath::Clamp(Part, .3f, 1.f);
+	auto Pose = [](const TCHAR* Nom, float Valeur) { if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Nom)) V->Set(Valeur, ECVF_SetByCode); };
+	Pose(TEXT("r.Editor.Viewport.OverridePIEScreenPercentage"), 0.f); Pose(TEXT("r.ScreenPercentage"), Nettete * 100.f);
+}
+
+void ANuages::Quitte() { UKismetSystemLibrary::QuitGame(this, UGameplayStatics::GetPlayerController(this, 0), EQuitPreference::Quit, false); }
+
 void ANuages::BeginPlay()
 {
 	Super::BeginPlay();
-	const FString Dossier = FPaths::Combine(IPluginManager::Get().FindPlugin(TEXT("Nuages"))->GetBaseDir(), TEXT("Donnees"));
 	TArray<FString> Lignes, Mots;
-	FFileHelper::LoadFileToStringArray(Lignes, *FPaths::Combine(Dossier, TEXT("scenes.txt")));
+	FFileHelper::LoadFileToStringArray(Lignes, *FPaths::Combine(Donnees(), TEXT("scenes.txt")));
 	Choix.Reset();
 	for (const FString& Ligne : Lignes) if (Ligne.ParseIntoArray(Mots, TEXT("|")) == 4) Choix.Add(FNuageChoix{ Mots[0], Mots[1], Mots[2], Mots[3] });
-	// Le ciel est calcule pixel par pixel : couchers de soleil plus justes, sans bandes
-	if (IConsoleVariable* Ciel = IConsoleManager::Get().FindConsoleVariable(TEXT("r.SkyAtmosphere.FastSkyLUT"))) Ciel->Set(0, ECVF_SetByCode);
-	Canal->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder")));
+	RegleNettete(Nettete);
+	Canal->SetStaticMesh(Cylindre);
 	if (MatiereEclair) { VueEclair = UMaterialInstanceDynamic::Create(MatiereEclair, this); Canal->SetMaterial(0, VueEclair); }
 	if (MatiereNuit)
 	{
 		VueNuit = UMaterialInstanceDynamic::Create(MatiereNuit, this);
-		Voute->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"))); Voute->SetMaterial(0, VueNuit); Voute->SetWorldScale3D(FVector(400000.));      // 200 km de rayon
+		Voute->SetStaticMesh(Sphere); Voute->SetMaterial(0, VueNuit); Voute->SetWorldScale3D(FVector(400000.));      // 200 km de rayon
 	}
 	for (USoundBase* Fond : Fonds) Voix.Add(Fond ? UGameplayStatics::SpawnSound2D(this, Fond, .001f) : nullptr);
 	ChangeScene(Depart);
@@ -516,9 +534,8 @@ void ANuages::BeginPlay()
 void ANuages::ChangeScene(const FString& Cle)
 {
 	Arrete(); Depart = Cle;
-	const FString Dossier = FPaths::Combine(IPluginManager::Get().FindPlugin(TEXT("Nuages"))->GetBaseDir(), TEXT("Donnees"));
 	TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> S = MakeShared<FNuageSimu, ESPMode::ThreadSafe>();
-	if (!Image || !Glisse || !Bruit || !Matiere || !S->Charge(Dossier, Cle))
+	if (!Image || !Glisse || !Bruit || !Matiere || !S->Charge(Donnees(), Cle))
 	{
 		UE_LOG(LogNuages, Error, TEXT("Scene incomplete ou illisible : %s. Lance : python3 unreal/exporte.py"), *Cle);
 		if (GEngine) GEngine->AddOnScreenDebugMessage(1, 30.f, FColor::Red, FString::Printf(TEXT("Nuages : scene illisible, %s"), *Cle));
@@ -537,7 +554,7 @@ void ANuages::ChangeScene(const FString& Cle)
 		return V;
 	};
 	Vue = Pose(Matiere); Vue->SetScalarParameterValue(TEXT("Bourgeons"), Bourgeons * R.Bourgeons); Vue->SetScalarParameterValue(TEXT("Vapeur"), R.Vapeur); VueOmbre = MatiereOmbre ? Pose(MatiereOmbre) : nullptr;
-	Boite->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"))); Boite->SetMaterial(0, Vue);
+	Boite->SetStaticMesh(Cube); Boite->SetMaterial(0, Vue);
 	Boite->SetWorldScale3D(FVector(Cote * R.Tuiles, Cote * R.Tuiles, Haut)); Boite->SetWorldLocation(FVector(0., 0., (R.Base + Haut * .5) * 100.));      // le cube d'Unreal fait 1 m
 	HautSoleil = R.Haut; CapSoleil = R.Azimut; Vitesse = R.Vitesse; TrombeBas = TrombeHaut = FVector::ZeroVector; bPlace = true;
 	Simu = S; Horloge = ChargeVue = 0.; Reserve = 0.f; Eclair = FNuageEclair(); EnRoute.Reset();
@@ -606,6 +623,7 @@ void ANuages::Tick(float Duree)
 	const FNuageScene& R = Simu->Scene; const bool bDessin = Simu->NbImages > 0;
 	APawn* Joueur = UGameplayStatics::GetPlayerPawn(this, 0);
 	if (bPlace && Joueur && Joueur->GetController()) { Joueur->SetActorLocation(FVector(R.Cx, R.Cy, R.Cz) * 100.); Joueur->GetController()->SetControlRotation(FRotator(R.Site, R.Cap, 0.)); bPlace = false; }
+	if (!bAccueil && Joueur) { bAccueil = true; if (!GIsEditor && !Menu) OuvreMenu(); }      // le jeu compile s'ouvre sur son menu
 	const FNuageSimu::FHeures H = Simu->Lis();
 	const bool bVite = H.Apres < R.Formation * 60.;
 	Horloge = bVite ? H.Apres : FMath::Min(Horloge + Duree * Vitesse, H.Apres);

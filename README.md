@@ -107,12 +107,13 @@ farfadets, halo, elfe, jet bleu, jet géant. Un elfe dure 1 ms et un farfadet 10
 
 ```bash
 python3 unreal/installe.py                         # Unreal fermé ; à relancer après chaque git pull
+python3 unreal/installe.py --jeu                   # compile un vrai jeu, sans l'éditeur, dans le dossier Jeu du projet
 python3 unreal/installe.py "chemin/Nuage.uproject" # si le projet n'est pas trouvé tout seul
 ```
 
 Le script inscrit le plugin dans ton projet C++, le compile, prépare les scènes, crée la carte `Nuages/Ciel` et ouvre l'éditeur. Appuie sur Play.
 ZQSD et souris pour voler, Maj pour aller 6 fois plus vite, E ou Espace pour monter, A ou Ctrl pour descendre. **Tab** (ou M) ouvre le menu : choix de la scène,
-hauteur et direction du soleil (sous l'horizon : étoiles, Voie lactée, lune), vitesse du temps, son.
+hauteur et direction du soleil (sous l'horizon : étoiles, Voie lactée, lune), vitesse du temps, son, netteté (la baisser si l'image rame).
 
 Il y a une scène par type de nuage, décrite dans `unreal/catalogue.py` :
 - calculées en direct par la simulation : cumulus, congestus, cumulonimbus, supercellule, tornade, cyclone ;

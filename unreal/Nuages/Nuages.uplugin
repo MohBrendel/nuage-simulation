@@ -3,7 +3,7 @@
 	"Version": 1,
 	"VersionName": "0.1",
 	"FriendlyName": "Nuages",
-	"Description": "Simulation de nuages sur la carte graphique, montree par les nuages volumetriques d'Unreal.",
+	"Description": "Simulation et rendu de nuages sur la carte graphique.",
 	"Category": "Rendering",
 	"CanContainContent": false,
 	"Modules": [

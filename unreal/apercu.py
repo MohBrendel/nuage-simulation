@@ -59,18 +59,12 @@ def calcule(cle, minutes=None, n=None):
         for i, b in zip((3, 4, 6, 7), garde): b.bind_to_storage_buffer(i)
         images = Images(g)
     else:
-        v = SIMULEES[cle][4]; g, c, F = exporte.depart(cle, type("Vraie", (carte.Carte,), {}), **({"RESOLUTION": n} if n else {})); images = Images(g); r = dict(base=0., seuil_vue=.02, **exporte.vue(v, g.dx)); fin = 60 * (minutes or v["formation"] + 8); t0 = time.time(); mer = c["MER"] is not None
-        for b, forme in ((g.etat, (7, g.nz, g.n, g.n)), (g.surf, (7, g.n, g.n))): b.write(exporte.decale(np.frombuffer(b.read(), np.float32), forme, v).tobytes())
-        X = (np.arange(g.n) + .5 - g.n / 2) * g.dx; lieu, quand, F = np.zeros(2), 0., np.array(F); bords = 0 if mer or not (c["VENT"] or c["CISAILLEMENT"]) else 2 if c["CISAILLEMENT"] else 1
-        while t < fin:
-            if bords and t - quand >= 40:                          # le domaine suit l'orage, comme dans nuage.py
-                a, b, e = g.tranche(int(4000 / g.dx)); w = (np.maximum(e, 0) * np.maximum(np.gradient(b, axis=1) - np.gradient(a, axis=0), 0))**2 * np.exp(-((X - lieu[0])**2 + (X[:, None] - lieu[1])**2) / 5e7); d = t - quand
-                ici = np.array([(w * X).sum(), (w * X[:, None]).sum()]) / w.sum() if t > 600 and w.sum() > 0 else np.zeros(2); dF = np.clip(d * (ici / 160000 + 2 * np.clip((ici - lieu) / d, -15, 15) / 400), -.03 * d, .03 * d); lieu, quand = ici, t; F += dF; g.decale(dF)
-            dt = min(.8 * g.dx / max(g.vitesse(), 1e-6), 20., fin - t); g.pas(dt, frotte=bool(mer or c["PERTURBATION"] or c["CISAILLEMENT"]), corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., repere=F, bords=bords); images.suit(dt); t += dt
+        v = SIMULEES[cle][4]; g, c, F = exporte.depart(cle, type("Vraie", (carte.Carte,), {}), **({"RESOLUTION": n} if n else {})); images = Images(g); r = dict(base=0., seuil_vue=.02, **exporte.vue(v, g.dx)); fin = 60 * (minutes or v["formation"] + 8); t0 = time.time()
+        exporte.forme(cle, g, c, F, fin, images.suit); t = fin
         if cle in exporte.TOURNENT:
             from nuage import axe_tourbillon, H; e = np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n); a = axe_tourbillon(*(np.pad(x, H, mode="wrap") for x in e[:2]), g.dx, [75., 1500.], (np.arange(g.nz) + .5) * g.dx); x = (a[:, 0] / g.n - .5) * g.n * g.dx; y = (.5 - a[:, 1] / g.n) * g.n * g.dx
             trombe = (x[0], y[0], x[1], y[1], a[0, 2], exporte.plafond(e, g.u)); print("tourbillon :", *(f"{b:.0f}" for b in trombe))
-        g.condense(); print(f"{cle} : {t / 60:.0f} min calculees en {time.time() - t0:.0f} s", flush=True)
+        print(f"{cle} : {t / 60:.0f} min calculees en {time.time() - t0:.0f} s", flush=True)
     im, gl = images.montre(r); np.savez(f"{DOSSIER}/{cle}.npz", im=im, gl=gl, t=images.t, dx=g.dx, trombe=trombe or (0,) * 6, **{"r_" + k: x for k, x in r.items() if k != "dx"})
 
 

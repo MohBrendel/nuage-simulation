@@ -67,7 +67,7 @@ DONNEES = os.path.join(ICI, "Nuages/Donnees")
 def ecrit(nom, entiers, reglages, tableaux):
     """Comprime : un ciel est surtout vide."""
     brut = b"".join([np.array(entiers, np.int32).tobytes(), np.array([reglages[k] for k in FLOTTANTS], np.float32).tobytes(), *(x for a in tableaux for x in (np.array([np.size(a)], np.int32).tobytes(), np.asarray(a).astype(np.int32 if np.asarray(a).dtype.kind == "i" else np.float32).tobytes()))])
-    c = zlib.compress(brut, 4); os.makedirs(DONNEES, exist_ok=True)
+    c = zlib.compress(brut, 1); os.makedirs(DONNEES, exist_ok=True)
     with open(os.path.join(DONNEES, nom + ".bin"), "wb") as f: f.write(np.array([0x32415541, len(brut), len(c)], np.int32).tobytes()); f.write(c)
     print(f"{nom:14} {entiers[1]}x{entiers[1]}x{entiers[2]} mailles de {reglages['dx']:.0f} m, {len(c) / 1e6:.1f} Mo", flush=True)
 
@@ -102,9 +102,32 @@ def plafond(etat, u):
 def decale(a, forme, v): return np.roll(np.asarray(a).reshape(forme), int(round(v.get("decale", 0) * forme[-1])), -1).ravel()      # l'orage part d'un cote, pour que l'enclume ait la place de s'etaler
 
 
+def forme(cle, g, c, F, fin, chaque=lambda dt: None):
+    """Mene une scene simulee jusqu'a l'instant fin (s) sur la carte graphique, comme nuage.py. Rend la vitesse du repere, qui suit l'orage."""
+    v = SIMULEES[cle][4]; mer = c["MER"] is not None; bords = 0 if mer or not (c["VENT"] or c["CISAILLEMENT"]) else 2 if c["CISAILLEMENT"] else 1
+    for b, dims in ((g.etat, (7, g.nz, g.n, g.n)), (g.surf, (7, g.n, g.n))): b.write(decale(np.frombuffer(b.read(), np.float32), dims, v).tobytes())
+    X = (np.arange(g.n) + .5 - g.n / 2) * g.dx; lieu, quand, F, t = np.zeros(2), 0., np.array(F), 0.
+    while t < fin:
+        if bords and t - quand >= 40:                              # le domaine suit l'ascendance qui tourne le plus
+            a, b, e = g.tranche(int(4000 / g.dx)); w = (np.maximum(e, 0) * np.maximum(np.gradient(b, axis=1) - np.gradient(a, axis=0), 0))**2 * np.exp(-((X - lieu[0])**2 + (X[:, None] - lieu[1])**2) / 5e7); d = t - quand
+            ici = np.array([(w * X).sum(), (w * X[:, None]).sum()]) / w.sum() if t > 600 and w.sum() > 0 else np.zeros(2); dF = np.clip(d * (ici / 160000 + 2 * np.clip((ici - lieu) / d, -15, 15) / 400), -.03 * d, .03 * d); lieu, quand = ici, t; F += dF; g.decale(dF)
+        dt = min(.8 * g.dx / max(g.vitesse(), 1e-6), 20., fin - t)
+        if not np.isfinite(dt): sys.exit(f"{cle} : calcul instable.")
+        g.pas(dt, frotte=bool(mer or c["PERTURBATION"] or c["CISAILLEMENT"]), corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., repere=F, bords=bords); chaque(dt); t += dt
+    g.condense(); return F
+
+
 def exporte_simulee(cle):
-    v = SIMULEES[cle][4]; g, c, F = depart(cle); u, n, nz = g.u, g.n, g.nz; mer = c["MER"] is not None; vent = np.abs(g.etat.a[:3 * g.N]).reshape(3, -1)
-    r = dict({k: u[k] for k in ("dx", "t00", "force", "seuil", "echelle", "Tmer")}, corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., vmax=vent.sum(0).max(), Fx=F[0], Fy=F[1], base=0., seuil_vue=.02, intervalle=0., eclairs=1., plafond=plafond(g.etat.a.reshape(7, nz, n, n), u) if cle in TOURNENT else 0., couvert=.25, **vue(v, u["dx"]))
+    """Avec une vraie carte graphique, le nuage est forme d'avance : la scene s'ouvre toute prete. Sinon Unreal le forme au lancement."""
+    v = SIMULEES[cle][4]; ctx = carte.contexte(); vraie = ctx is not None and "llvmpipe" not in ctx.info["GL_RENDERER"]
+    if ctx: ctx.release()
+    g, c, F = depart(cle, type("Vraie", (carte.Carte,), {})) if vraie else depart(cle); neuf = plafond(np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n), g.u) if vraie else 0
+    if vraie:
+        F = forme(cle, g, c, F, 60 * v["formation"]); lu = {k: np.frombuffer(getattr(g, k).read(), np.float32) for k in ("etat", "surf", "profils")}; niv0 = np.frombuffer(g.niv.read(), np.float32); taille = g.phi.size // 4; g.ctx.release()
+        for k, a in lu.items(): setattr(g, k, Tampon(a))
+        g.niv, g.phi, v = Tampon(niv0), Tampon(reserve=4 * taille), {**v, "formation": 0, "decale": 0}
+    u, n, nz = g.u, g.n, g.nz; mer = c["MER"] is not None; vent = np.abs(g.etat.a[:3 * g.N]).reshape(3, -1)
+    r = dict({k: u[k] for k in ("dx", "t00", "force", "seuil", "echelle", "Tmer")}, corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., vmax=vent.sum(0).max(), Fx=F[0], Fy=F[1], base=0., seuil_vue=.02, intervalle=0., eclairs=1., plafond=(neuf or plafond(g.etat.a.reshape(7, nz, n, n), u)) if cle in TOURNENT else 0., couvert=.25, **vue(v, u["dx"]))
     niv = np.array([[a[k] for k in ("m", "mz", "o_ici", "o_prof", "o_sol")] for a in g.niveaux], np.int32); bords = 0 if mer or not (c["VENT"] or c["CISAILLEMENT"]) else 2 if c["CISAILLEMENT"] else 1
     ecrit(cle, [0, n, nz, mer, bool(mer or c["PERTURBATION"] or c["CISAILLEMENT"]), bords, g.phi.a.size, len(niv), 0], r, [niv, np.array([a["h_max"] for a in g.niveaux]), decale(g.etat.a, (7, nz, n, n), v), g.profils.a, g.niv.a, decale(g.surf.a, (7, n, n), v), np.zeros(1)])
 
