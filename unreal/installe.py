@@ -21,6 +21,12 @@ def inscrit(texte, dossier):
     return json.dumps(p, indent="\t", ensure_ascii=False) + "\n"
 
 
+def moteur(maison):
+    """Le dossier qui contient Engine : celui de UE s'il est donne, sinon le plus recent des endroits habituels."""
+    choix = os.environ.get("UE"); lieux = [os.path.expanduser(choix), os.path.dirname(os.path.expanduser(choix).rstrip("/"))] if choix else [d for r in (maison, "") for m in ("UnrealEngine", "UnrealEngine/*") for d in sorted(glob.glob(f"{r}/{m}"), reverse=True)]
+    return next((d.rstrip("/") for d in lieux if os.path.isfile(f"{d}/Engine/Binaries/Linux/UnrealEditor")), None)
+
+
 def lance(quoi, *commande):
     print(f"\n== {quoi}", flush=True); r = subprocess.run(commande)
     if r.returncode: sys.exit(f"\nEchec : {quoi}. Envoie-moi les 40 dernieres lignes ci-dessus.")
@@ -30,8 +36,9 @@ def main():
     choix = [a for a in sys.argv[1:] if not a.startswith("--")]; maison = os.path.expanduser("~")
     projets = choix or [p for d in ("Documents/Unreal Projects", "Documents/UnrealProjects", "UnrealProjects", "Unreal Projects", "Documents") for p in glob.glob(f"{maison}/{d}/*/*.uproject")]
     if len(projets) != 1 or not os.path.isfile(projets[0]): sys.exit("Donne le chemin du projet : python3 unreal/installe.py \"chemin/Nuage.uproject\"" + "".join("\n  trouve : " + p for p in projets if os.path.isfile(p)))
-    projet = os.path.abspath(projets[0]); ue = os.path.expanduser(os.environ.get("UE", "~/UnrealEngine")); editeur = f"{ue}/Engine/Binaries/Linux/UnrealEditor"
-    if not os.path.isfile(editeur): sys.exit(f"Unreal introuvable dans {ue}. Lance : UE=/chemin/du/moteur python3 unreal/installe.py")
+    projet = os.path.abspath(projets[0]); ue = moteur(maison)
+    if not ue: sys.exit("Unreal introuvable. Lance : UE=/chemin/du/moteur python3 unreal/installe.py   (le dossier qui contient Engine)")
+    editeur = f"{ue}/Engine/Binaries/Linux/UnrealEditor"; print("Projet :", projet, "\nUnreal :", ue)
     cibles = glob.glob(os.path.join(os.path.dirname(projet), "Source/*Editor.Target.cs"))
     if not cibles: sys.exit("Ce projet n'a pas de code C++ : dans Unreal, Tools > New C++ Class, puis relance.")
     if subprocess.run(["pgrep", "-x", "UnrealEditor"], capture_output=True).returncode == 0: sys.exit("Unreal est ouvert : enregistre, ferme-le, puis relance.")
