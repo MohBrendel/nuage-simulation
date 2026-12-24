@@ -75,7 +75,7 @@ Texture3D Im : register(t0); SamplerState ImS : register(s0); Texture3D Gl : reg
 float3 Taille, Mailles, Derive; float Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Vapeur, Etire; float4 Trombe; float2 Tourbillon; float3 Soleil, CoulSoleil, CoulHaut, CoulCiel, EclairLieu, EclairBout, EclairCouleur, oeil, avant, droite, haut; float Relais, Bourgeons, Temps, foc; int2 ecran;
 [numthreads(8, 8, 1)] void m(uint3 id : SV_DispatchThreadID) {
   if (any(int2(id.xy) >= ecran)) return; FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Base; v.Tuiles = Tuiles; v.Epaisseur = Epaisseur; v.Relief = Relief; v.Opacite = Opacite; v.Flou = Flou; v.Vapeur = Vapeur; v.Etire = Etire; v.Trombe = Trombe; v.Tourbillon = Tourbillon; v.Soleil = Soleil; v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps;
-  float2 q = (float2(id.xy) + .5 - .5*float2(ecran))/float(ecran.x)*2.; float3 d = normalize(avant*foc + droite*q.x - haut*q.y); sortie[id.xy] = NuageRend(Im, ImS, Gl, GlS, Br, BrS, v, oeil, d, d.z < 0. ? -oeil.z/d.z : 1e6);
+  float2 q = (float2(id.xy) + .5 - .5*float2(ecran))/float(ecran.x)*2.; float3 d = normalize(avant*foc + droite*q.x - haut*q.y); float loin; float4 r = NuageRend(Im, ImS, Gl, GlS, Br, BrS, v, oeil, d, d.z < 0. ? -oeil.z/d.z : 1e6, loin), g = NuageDevant(Im, ImS, Gl, GlS, Br, BrS, v, oeil, d); sortie[id.xy] = r*(1. - g.a) + g;
 }"""
 
 

@@ -6,6 +6,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "Nuages.generated.h"
 
+class FTextureResource;
 class UAudioComponent;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
@@ -14,6 +15,7 @@ class UPointLightComponent;
 class USoundBase;
 class UStaticMesh;
 class UStaticMeshComponent;
+class UTextureRenderTarget2D;
 class UTextureRenderTargetVolume;
 class SWidget;
 struct FNuageSimu;
@@ -46,6 +48,17 @@ struct FNuageEclair
 	float Force = 1.f;      // 1 : 30 000 amperes, un coup ordinaire
 	FLinearColor Couleur = FLinearColor::White;
 	TArray<FVector2f> Coups;      // instant (s), puissance
+};
+
+/** Ce que la camera voit et ce qui l'eclaire, envoye a Vue.usf a chaque image. Longueurs en metres. */
+struct FNuageRegard
+{
+	FVector3f Oeil = FVector3f::ZeroVector, Avant = FVector3f::ZeroVector, Droite = FVector3f::ZeroVector, Haut = FVector3f::ZeroVector, Derive = FVector3f::ZeroVector, Soleil = FVector3f::ZeroVector, CoulSoleil = FVector3f::ZeroVector, CoulHaut = FVector3f::ZeroVector, CoulCiel = FVector3f::ZeroVector, EclairLieu = FVector3f::ZeroVector, EclairBout = FVector3f::ZeroVector, EclairCouleur = FVector3f::ZeroVector, TrombeBas = FVector3f::ZeroVector, TrombeHaut = FVector3f::ZeroVector;
+	FVector2f Champ = FVector2f(1.f, 1.f);
+	FIntPoint Ecran = FIntPoint(0, 0);
+	float Relais = 0.f, Bourgeons = 1.f, Temps = 0.f;
+	FTextureResource* Vers = nullptr;
+	FTextureResource* VersLoin = nullptr;
 };
 
 /** Un tonnerre qui n'est pas encore arrive jusqu'au joueur. */
@@ -89,7 +102,7 @@ public:
 	FString Depart = TEXT("orage");
 
 	/** Reglages du menu, donnes par la scene. Vitesse : secondes de meteo par seconde reelle. Soleil en degres : hauteur, direction. */
-	float Vitesse = 20.f, HautSoleil = 30.f, CapSoleil = 120.f, Nettete = .6f;
+	float Vitesse = 20.f, HautSoleil = 30.f, CapSoleil = 120.f, Nettete = .75f;
 
 	TArray<FNuageChoix> Choix;
 
@@ -117,6 +130,13 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UTextureRenderTargetVolume> Bruit;
+
+	/** Les nuages vus par la camera, et leur distance. */
+	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
+	TObjectPtr<UTextureRenderTarget2D> Nue;
+
+	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
+	TObjectPtr<UTextureRenderTarget2D> NueLoin;
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UMaterialInterface> Matiere;
@@ -184,6 +204,7 @@ private:
 
 	void Arrete();
 	FVector Eclaire(const FVector& Oeil);
+	void Vise();
 	void Foudre(bool bVite);
 	void Frappe(const FVector& Oeil, FVector2D Foyer);
 	void Branche(FVector P, const FVector& Vise, float Force, int32 Niveau, const FVector& Oeil, TArray<FTransform>& Segments) const;
@@ -196,6 +217,7 @@ private:
 	TArray<FNuageTonnerre> EnRoute;
 	FVector TrombeBas = FVector::ZeroVector, TrombeHaut = FVector::ZeroVector;
 	TSharedPtr<SWidget> Menu;
+	FNuageRegard Regard;
 	bool bAccueil = false;    // le menu a deja ete montre
 	bool bPlace = false;      // le joueur doit etre pose devant la scene
 };

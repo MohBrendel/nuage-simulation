@@ -1,5 +1,5 @@
 """Cree dans Unreal le materiau des nuages et la carte /Game/Nuages/Ciel. Lance par installe.py, dans l'editeur."""
-import os, re
+import os
 import unreal
 
 DOSSIER = "/Game/Nuages"
@@ -21,15 +21,18 @@ def actif(nom, classe, fabrique=None):
 
 # Le rendu est dans Nuages/Shaders/Rendu.ush ; ici on ne fait que lui donner ses textures et ses reglages. « Fond » : ce qu'il y a derriere, pour s'arreter au sol
 VUE = """
-FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = Vapeur; v.Etire = Etire; v.Soleil = Soleil;
-v.Trombe = float4(TrombeBas.xy, TrombeHaut.xy); v.Tourbillon = float2(TrombeHaut.z > 0. ? TrombeBas.z : 0., TrombeHaut.z); v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps;
+FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = 0.; v.Etire = Etire; v.Soleil = Soleil;
 """
+# Vue.usf a deja dessine les nuages : on pose son image dans la direction de chaque pixel, puis les gouttes. Ce qui est devant le nuage le cache
 RENDU = VUE + """
+v.CoulSoleil = CoulSoleil; v.CoulCiel = CoulCiel; v.Temps = Temps;
 float3 d = (WP - Oeil)/100.; float l = length(d); d /= l;
 if (l < NuageSortie(v, Oeil/100., d)*.999 - 2.) return 0.;
-return NuageRend(Im, ImSampler, Gl, GlSampler, Br, BrSampler, v, Oeil/100., d, Fond/Prof*l);
+float4 g = NuageDevant(Im, ImSampler, Gl, GlSampler, Br, BrSampler, v, Oeil/100., d), r = 0.; float z = dot(d, Avant); float2 u = float2(dot(d, Droite), -dot(d, Haut))/max(z, 1e-4)/Champ.xy;
+if (z > 0. && all(abs(u) < 1.)) { u = u*.5 + .5; r = Texture2DSampleLevel(Nue, NueSampler, u, 0); r *= smoothstep(.8, .95, Fond/Prof*l/max(Texture2DSampleLevel(NueLoin, NueLoinSampler, u, 0).x*1000., 1.)); }
+return r*(1. - g.a) + g;
 """
-OMBRE = re.sub(r"v\.(Trombe|Tourbillon|Coul\w+|Eclair\w+|Relais|Bourgeons|Vapeur|Temps) = [^;]+;", "", VUE) + "return NuageOmbre(Im, ImSampler, Im, ImSampler, Im, ImSampler, v, WP/100.);"
+OMBRE = VUE + "return NuageOmbre(Im, ImSampler, Im, ImSampler, Im, ImSampler, v, WP/100.);"
 NUIT = "return NuitCiel(Br, BrSampler, normalize(WP - Oeil), normalize(Lune), Nuit);"
 FORME = dict(Taille=(24000., 24000., 12000.), Mailles=(128, 128, 64), Derive=(0, 0, 0), Forme=(0, 1, 900), Aspect=(1, .15, 0), Soleil=(-.424, .734, .53))
 
@@ -58,13 +61,14 @@ def cree_materiau():
     images = {}
     for nom in ("Image", "Glisse", "Bruit"):
         images[nom] = t = actif("T_" + nom, unreal.TextureRenderTargetVolume, unreal.TextureRenderTargetVolumeFactoryNew()); regle(t, size_x=4, size_y=4, size_z=4, hdr=True); actifs.save_loaded_asset(t)
+    for nom in ("Nue", "NueLoin"): images[nom] = t = actif("T_" + nom, unreal.TextureRenderTarget2D, unreal.TextureRenderTargetFactoryNew()); regle(t, size_x=4, size_y=4, render_target_format=unreal.TextureRenderTargetFormat.RTF_RGBA16F); actifs.save_loaded_asset(t)
     m = actif("M_Rendu", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(m)
     for k, v in dict(blend_mode=unreal.BlendMode.BLEND_ALPHA_COMPOSITE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True, disable_depth_test=True).items(): m.set_editor_property(k, v)
     regle(m, use_translucency_vertex_fog=False)                    # l'air entre nous et le nuage est compte dans Rendu.ush
     noeud = lambda classe, y, x=-800: dessin.create_material_expression(m, classe, x, y)
     e = {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Fond": noeud(unreal.MaterialExpressionSceneDepth, 160), "Prof": noeud(unreal.MaterialExpressionPixelDepth, 240),
-         "Im": image(noeud, images["Image"], 320), "Gl": image(noeud, images["Glisse"], 480), "Br": image(noeud, images["Bruit"], 640), "Relais": nombre(noeud, "Relais", 800, 0.), "Bourgeons": nombre(noeud, "Bourgeons", 880, 1.), "Vapeur": nombre(noeud, "Vapeur", 900, 0.), "Etire": nombre(noeud, "Etire", 910, 0.), "Temps": nombre(noeud, "Temps", 920, 0.)}
-    for i, (nom, v) in enumerate({**FORME, "TrombeBas": (0, 0, 0), "TrombeHaut": (0, 0, 0), "CoulSoleil": (13., 12.2, 11.), "CoulHaut": (13.4, 13.3, 13.2), "CoulCiel": (.2, .27, .4), "EclairLieu": (0, 0, 0), "EclairBout": (1, 0, 0), "EclairCouleur": (0, 0, 0)}.items()): e[nom] = couleur(noeud, nom, 960 + 200 * i, v)
+         "Im": image(noeud, images["Image"], 320), "Gl": image(noeud, images["Glisse"], 480), "Br": image(noeud, images["Bruit"], 640), "Nue": image(noeud, images["Nue"], 720), "NueLoin": image(noeud, images["NueLoin"], 800), "Etire": nombre(noeud, "Etire", 910, 0.), "Temps": nombre(noeud, "Temps", 920, 0.)}
+    for i, (nom, v) in enumerate({**FORME, "Avant": (1, 0, 0), "Droite": (0, 1, 0), "Haut": (0, 0, 1), "Champ": (1, 1, 0), "CoulSoleil": (13., 12.2, 11.), "CoulCiel": (.2, .27, .4)}.items()): e[nom] = couleur(noeud, nom, 960 + 200 * i, v)
     c = calcule(noeud, RENDU, unreal.CustomMaterialOutputType.CMOT_FLOAT4, 300, e, ["/Plugin/Nuages/Rendu.ush"])
     for canaux, propriete, y in (("rgb", unreal.MaterialProperty.MP_EMISSIVE_COLOR, 250), ("a", unreal.MaterialProperty.MP_OPACITY, 400)):
         x = noeud(unreal.MaterialExpressionComponentMask, y, -200); [x.set_editor_property(k, k in canaux) for k in "rgba"]
@@ -123,7 +127,7 @@ def cree_carte(matiere, ombre, nuit, images):
     if actifs.does_asset_exist(carte): niveaux.load_level(carte); [acteurs.destroy_actor(a) for a in acteurs.get_all_level_actors()]
     else: niveaux.new_level(carte)
     pose = lambda classe, x=0., y=0., z=0., **r: acteurs.spawn_actor_from_class(classe, unreal.Vector(x, y, z), unreal.Rotator(**r))
-    n = pose(unreal.Nuages); n.set_editor_property("matiere", matiere); n.set_editor_property("matiere_ombre", ombre); n.set_editor_property("matiere_nuit", nuit); [n.set_editor_property(k, actifs.load_asset(f"/Engine/BasicShapes/{m}")) for k, m in (("cube", "Cube"), ("cylindre", "Cylinder"), ("sphere", "Sphere"))]; n.set_editor_property("image", images["Image"]); n.set_editor_property("glisse", images["Glisse"]); n.set_editor_property("bruit", images["Bruit"])
+    n = pose(unreal.Nuages); n.set_editor_property("matiere", matiere); n.set_editor_property("matiere_ombre", ombre); n.set_editor_property("matiere_nuit", nuit); [n.set_editor_property(k, actifs.load_asset(f"/Engine/BasicShapes/{m}")) for k, m in (("cube", "Cube"), ("cylindre", "Cylinder"), ("sphere", "Sphere"))]; n.set_editor_property("image", images["Image"]); n.set_editor_property("glisse", images["Glisse"]); n.set_editor_property("bruit", images["Bruit"]); n.set_editor_property("nue", images["Nue"]); n.set_editor_property("nue_loin", images["NueLoin"])
     n.set_editor_property("matiere_eclair", cree_eclair()); n.set_editor_property("fonds", importe_sons(("vent", "pluie", "grele", "tempete"), True)); n.set_editor_property("tonnerres", importe_sons([f"tonnerre{i}" for i in range(9)], False))
     # Le ciel : l'air, l'ozone et la brume de la Terre, calcules par Unreal ; aucun nuage d'Unreal. Le menu tourne le soleil et la lune
     for nom, eclat, teinte, rang in (("Soleil", 10., (255, 255, 255), 0), ("Lune", .06, (205, 218, 255), 1)):

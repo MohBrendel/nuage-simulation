@@ -1,0 +1,75 @@
+// Dessine les nuages vus par la camera, en deux temps : un pixel sur quatre est calcule a chaque image, les autres sont repris de l'image d'avant, deplaces avec la camera.
+#include "/Engine/Public/Platform.ush"
+#define Texture3DSampleLevel(T, S, u, l) T.SampleLevel(S, u, l)
+#include "/Plugin/Nuages/Rendu.ush"
+
+float3 Oeil;
+float3 Avant;                                              // directions de la camera ; Champ : tangentes du demi-angle de vue, en largeur et en hauteur
+float3 Droite;
+float3 Haut;
+float2 Champ;
+int2 Ecran;                                                // pixels de l'image complete, pairs
+int2 Decal;                                                // lequel des quatre pixels de chaque carre est calcule cette fois
+RWTexture2D<float4> Sortie;
+RWTexture2D<float4> SortieLoin;                            // distance, en km
+
+float3 Regard(float2 pixel, float3 a, float3 dr, float3 h, float2 champ) { float2 q = (pixel + .5)/float2(Ecran)*2. - 1.; return normalize(a + dr*q.x*champ.x - h*q.y*champ.y); }
+
+#if PASSE == 0
+Texture3D Im;
+Texture3D Gl;
+Texture3D Br;
+SamplerState Lisse;
+float3 Taille;
+float3 Mailles;
+float3 Derive;
+float3 Forme;
+float3 Aspect;
+float3 TrombeBas;
+float3 TrombeHaut;
+float3 Soleil;
+float3 CoulSoleil;
+float3 CoulHaut;
+float3 CoulCiel;
+float3 EclairLieu;
+float3 EclairBout;
+float3 EclairCouleur;
+float Relais;
+float Bourgeons;
+float Vapeur;
+float Etire;
+float Temps;
+[numthreads(8, 8, 1)] void Dessine(uint3 id : SV_DispatchThreadID) {
+  int2 p = int2(id.xy)*2 + Decal; if (any(p >= Ecran)) return;
+  FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = Vapeur; v.Etire = Etire; v.Soleil = Soleil;
+  v.Trombe = float4(TrombeBas.xy, TrombeHaut.xy); v.Tourbillon = float2(TrombeHaut.z > 0. ? TrombeBas.z : 0., TrombeHaut.z); v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps;
+  // shortcut: seul un sol plat arrete les rayons ; donner ici la profondeur de la scene quand il y aura des montagnes
+  float3 d = Regard(float2(p), Avant, Droite, Haut, Champ); float loin; float4 c = NuageRend(Im, Lisse, Gl, Lisse, Br, Lisse, v, Oeil, d, d.z < 0. && Oeil.z > 0. ? -Oeil.z/d.z : 1e6, loin); Sortie[id.xy] = c; SortieLoin[id.xy] = loin*.001;
+}
+#else
+Texture2D<float4> Neuf;                                    // les pixels calcules cette fois, deux fois plus petite
+Texture2D<float4> NeufLoin;
+Texture2D<float4> Vieux;                                   // l'image complete d'avant
+SamplerState Lisse;
+float3 VieilOeil;
+float3 VieilAvant;
+float3 VieilDroite;
+float3 VieilHaut;
+float2 VieuxChamp;
+int Reprend;                                               // 0 : pas d'image d'avant
+[numthreads(8, 8, 1)] void Dessine(uint3 id : SV_DispatchThreadID) {
+  int2 p = int2(id.xy); if (any(p >= Ecran)) return;
+  int2 c = p/2, fin = Ecran/2 - 1; float4 neuf = Neuf[c]; float loin = NeufLoin[c].x; Sortie[p] = neuf; SortieLoin[p] = loin; if (all(p == 2*c + Decal)) return;
+  // Autour : ce que la couleur a le droit d'etre, et le nuage le plus proche, qui mene le mouvement
+  float4 bas = neuf, haut = neuf, somme = 0.; float poids = 0.;
+  for (int k = 0; k < 9; k++) {
+    int2 q = clamp(c + int2(k%3 - 1, k/3 - 1), 0, fin); float4 x = Neuf[q]; bas = min(bas, x); haut = max(haut, x); loin = min(loin, NeufLoin[q].x); float2 e = float2(2*q + Decal - p); float w = exp(-.5*dot(e, e)); somme += w*x; poids += w;
+  }
+  float4 r = somme/poids;
+  if (Reprend > 0) {
+    float3 x = Oeil + Regard(float2(p), Avant, Droite, Haut, Champ)*loin*1000. - VieilOeil; float z = dot(x, VieilAvant); float2 q = float2(dot(x, VieilDroite), -dot(x, VieilHaut))/max(z, 1e-3)/VieuxChamp, bord = abs(q);
+    if (z > 0. && all(bord < 1.)) { float2 u = q*.5 + .5, g = (u*float2(Ecran) - .5), pres = abs(g - round(g)); if (all(pres < .02)) u = (round(g) + .5)/float2(Ecran); float4 marge = .12*(haut - bas) + .002; r = clamp(Vieux.SampleLevel(Lisse, u, 0), bas - marge, haut + marge); }
+  }
+  Sortie[p] = max(r, 0.); SortieLoin[p] = loin;
+}
+#endif
