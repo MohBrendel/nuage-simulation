@@ -90,7 +90,7 @@ TSharedRef<SWidget> NuagesMenu(ANuages* Nuages)
 					+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 20.f, 0.f, 0.f)
 					[
 						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.f)[ Mot(TEXT("Tab ferme le menu"), 9, Moyen) ]
+						+ SHorizontalBox::Slot().FillWidth(1.f)[ Mot(TEXT("Tab : fermer et voler librement\nClic maintenu sur le ciel : regarder\nZQSD, E, A : voler   Maj : plus vite\nMolette : vitesse de vol"), 9, Moyen) ]
 						+ SHorizontalBox::Slot().AutoWidth()[ SNew(SButton).ButtonStyle(&Bouton).IsFocusable(false).OnClicked_Lambda([A] { if (A.IsValid()) A->Quitte(); return FReply::Handled(); })[ Mot(TEXT("Quitter"), 10, Clair) ] ]
 					]
 				]

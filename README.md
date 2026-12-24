@@ -112,7 +112,7 @@ python3 unreal/installe.py "chemin/Nuage.uproject" # si le projet n'est pas trou
 ```
 
 Le script inscrit le plugin dans ton projet C++, le compile, prépare les scènes, crée la carte `Nuages/Ciel` et ouvre l'éditeur. Appuie sur Play.
-ZQSD et souris pour voler, Maj pour aller 6 fois plus vite, E ou Espace pour monter, A ou Ctrl pour descendre. **Tab** (ou M) ouvre le menu : choix de la scène,
+ZQSD et souris pour voler, Maj pour aller 6 fois plus vite, E ou Espace pour monter, A ou Ctrl pour descendre, molette pour régler la vitesse. Menu ouvert, garde un bouton de la souris appuyé sur le ciel pour regarder autour. **Tab** (ou M) ouvre le menu : choix de la scène,
 hauteur et direction du soleil (sous l'horizon : étoiles, Voie lactée, lune), vitesse du temps, son, netteté (la baisser si l'image rame).
 
 Il y a une scène par type de nuage, décrite dans `unreal/catalogue.py` :

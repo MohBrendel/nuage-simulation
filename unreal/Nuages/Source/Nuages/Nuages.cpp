@@ -567,11 +567,18 @@ void ANuagesJoueur::Tick(float Duree)
 	AddMovementInput(FRotationMatrix(GetControlRotation()).GetScaledAxis(EAxis::Y), Appuie({ EKeys::D, EKeys::Right }) - Appuie({ EKeys::Q, EKeys::Left }));
 	AddMovementInput(FVector::UpVector, Appuie({ EKeys::E, EKeys::SpaceBar }) - Appuie({ EKeys::A, EKeys::LeftControl }));
 	float X = 0.f, Y = 0.f; C->GetInputMouseDelta(X, Y);
-	if (!C->ShouldShowMouseCursor()) { AddControllerYawInput(X); AddControllerPitchInput(-Y); }
+	// Menu ouvert, la souris sert au menu : on tourne la tete en gardant un bouton appuye sur le ciel
+	if (!C->ShouldShowMouseCursor() || Appuie({ EKeys::RightMouseButton, EKeys::LeftMouseButton }) > 0.f) { AddControllerYawInput(X); AddControllerPitchInput(-Y); }
 
 	for (TActorIterator<ANuages> Nuage(GetWorld()); Nuage; ++Nuage)
 		if (UFloatingPawnMovement* Vol = FindComponentByClass<UFloatingPawnMovement>())
 		{
+			const float Cran = (C->WasInputKeyJustPressed(EKeys::MouseScrollUp) ? 1.f : 0.f) - (C->WasInputKeyJustPressed(EKeys::MouseScrollDown) ? 1.f : 0.f);
+			if (Cran != 0.f)
+			{
+				Nuage->VitesseVol = FMath::Clamp(Nuage->VitesseVol * FMath::Pow(1.3f, Cran), 5.f, 3000.f);
+				if (GEngine) GEngine->AddOnScreenDebugMessage(3, 1.5f, FColor::White, FString::Printf(TEXT("Vol : %.0f m/s"), Nuage->VitesseVol));
+			}
 			Vol->MaxSpeed = Nuage->VitesseVol * 100.f * (Appuie({ EKeys::LeftShift, EKeys::RightShift }) > 0.f ? 6.f : 1.f);
 			Vol->Acceleration = Vol->Deceleration = Vol->MaxSpeed * 2.f;
 		}
@@ -634,7 +641,7 @@ void ANuages::BeginPlay()
 	for (TActorIterator<AStaticMeshActor> Sol(GetWorld()); Sol; ++Sol) if (Sol->ActorHasTag(TEXT("Sol"))) VueSol = Sol->GetStaticMeshComponent()->CreateDynamicMaterialInstance(0);
 	for (USoundBase* Fond : Fonds) Voix.Add(Fond ? UGameplayStatics::SpawnSound2D(this, Fond, .001f) : nullptr);
 	ChangeScene(Depart);
-	if (GEngine) GEngine->AddOnScreenDebugMessage(2, 8.f, FColor::White, TEXT("Tab : menu des nuages et du soleil"));
+	if (GEngine) GEngine->AddOnScreenDebugMessage(2, 8.f, FColor::White, TEXT("Tab : ouvrir ou fermer le menu. Molette : vitesse de vol"));
 }
 
 void ANuages::ChangeScene(const FString& Cle)
@@ -673,7 +680,7 @@ void ANuages::OuvreMenu()
 	UGameViewportClient* Ecran = GetWorld()->GetGameViewport(); APlayerController* C = UGameplayStatics::GetPlayerController(this, 0);
 	if (!Ecran || !C) return;
 	if (Menu) { Ecran->RemoveViewportWidgetContent(Menu.ToSharedRef()); Menu.Reset(); C->SetShowMouseCursor(false); C->SetInputMode(FInputModeGameOnly()); }
-	else { Menu = NuagesMenu(this); Ecran->AddViewportWidgetContent(Menu.ToSharedRef(), 10); C->SetShowMouseCursor(true); C->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false)); }
+	else { Menu = NuagesMenu(this); Ecran->AddViewportWidgetContent(Menu.ToSharedRef(), 10); C->SetShowMouseCursor(true); C->SetInputMode(FInputModeGameAndUI()); }
 }
 
 void ANuages::Arrete()
