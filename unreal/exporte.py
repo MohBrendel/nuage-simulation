@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Prepare l'etat de depart d'une scene pour le plugin Unreal : python3 unreal/exporte.py orage [resolution]  ->  Nuages/Donnees/orage.bin
-Meme fonction de depart que nuage.py : on l'arrete juste avant le premier pas de temps."""
-import glob, os, shutil, sys, wave
+"""Prepare les scenes du plugin Unreal, decrites dans catalogue.py, dans Nuages/Donnees : python3 unreal/exporte.py [scene ...]"""
+import glob, hashlib, os, shutil, sys, wave, zlib
 import numpy as np
 ICI = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(ICI))
 import carte, nuage
+from catalogue import COMMUN, DESSINEES, SIMULEES, TOURNENT
 
 
 class Pret(Exception): pass
@@ -18,10 +18,6 @@ class Tampon:
 class SansCarte:                                                  # se fait passer pour la carte graphique, et retient ce qu'on lui envoie
     info = {"GL_RENDERER": "export"}; buffer = Tampon
     def compute_shader(self, code): return {}
-
-
-# Ce qui change pour Unreal : une cellule plus large, lancee par une bulle d'air chaud de 10 km. Enclume et foudre en 25 minutes au lieu de 55
-RETOUCHES = {"orage": dict(LARGEUR=24000, RESOLUTION=160, HAUTEUR=12000, BULLE=2, RAYON_CHAUD=6000, CHALEUR_SOL=200, EVAPORATION_SOL=120)}
 
 
 def domes(n=96):
@@ -63,29 +59,83 @@ def sons():
     for f in glob.glob(os.path.join(ICI, "sons/*.wav")): shutil.copy2(f, os.path.join(d, "son_" + os.path.basename(f)))      # un .wav a toi, du meme nom, passe devant : tonnerre0.wav, pluie.wav...
 
 
-def exporte(nom, n=None):
-    c = {**nuage.REGLAGES, **({} if nom == "nuage" else getattr(nuage, nom.upper())), "RESOLUTION": 128, **RETOUCHES.get(nom, {}), "RELIEF": 0, "CARTE": 2}; n = c["RESOLUTION"] = n or c["RESOLUTION"]
-    d = c["LARGEUR"] / n; c["HAUTEUR"] = 16 * d * max(1, round(c["HAUTEUR"] / d / 16))       # la multigrille va plus vite si la hauteur se divise bien par deux
-    # shortcut: ni relief, ni vent venu d'ailleurs, ni cycle du jour ; a lever quand le monde procedural et la planete les fourniront
-    if c["VENT"] or c["CISAILLEMENT"] or c["HEURE"] is not None: sys.exit(f"{nom} : pas encore dans Unreal (vent de fond ou cycle du jour).")
+# Reglages d'une scene, dans l'ordre ou Nuages.cpp les lit
+FLOTTANTS = "dx t00 force seuil echelle Tmer corio vmax Fx Fy base tuiles epaisseur relief opacite flou seuil_vue bourgeons vent intervalle formation vitesse cx cy cz cap site haut azimut eclairs plafond couvert vapeur".split()
+DONNEES = os.path.join(ICI, "Nuages/Donnees")
+
+
+def ecrit(nom, entiers, reglages, tableaux):
+    """Comprime : un ciel est surtout vide."""
+    brut = b"".join([np.array(entiers, np.int32).tobytes(), np.array([reglages[k] for k in FLOTTANTS], np.float32).tobytes(), *(x for a in tableaux for x in (np.array([np.size(a)], np.int32).tobytes(), np.asarray(a).astype(np.int32 if np.asarray(a).dtype.kind == "i" else np.float32).tobytes()))])
+    c = zlib.compress(brut, 4); os.makedirs(DONNEES, exist_ok=True)
+    with open(os.path.join(DONNEES, nom + ".bin"), "wb") as f: f.write(np.array([0x32415541, len(brut), len(c)], np.int32).tobytes()); f.write(c)
+    print(f"{nom:14} {entiers[1]}x{entiers[1]}x{entiers[2]} mailles de {reglages['dx']:.0f} m, {len(c) / 1e6:.1f} Mo", flush=True)
+
+
+def vue(v, dx):
+    v = {**COMMUN, **v}; (cx, cy, cz), (cap, site), (haut, azimut) = v["camera"], v["regard"], v["soleil"]
+    return dict(tuiles=v["tuiles"], epaisseur=6 * dx, relief=v["relief"], opacite=v["opacite"], flou=v["flou"], vapeur=v["vapeur"], bourgeons=v["bourgeons"] * (dx / 150 if v["tuiles"] > 1 and dx < 60 else 1), vent=v.get("vent", 0), formation=v["formation"], vitesse=v["vitesse"], cx=cx, cy=cy, cz=cz, cap=cap, site=site, haut=haut, azimut=azimut)
+
+
+def depart(cle, modele=carte.Carte, **modifs):
+    """L'etat de depart d'une scene simulee : nuage.py est arrete juste avant le premier pas de temps. Rend la Carte, les reglages et le vent du repere."""
+    _, _, base, reglages, v = SIMULEES[cle]; c = {**nuage.REGLAGES, **(getattr(nuage, base.upper()) if base else {}), **reglages, "RELIEF": 0, "CARTE": 2, **modifs}
+    n = c["RESOLUTION"]; d = c["LARGEUR"] / n; c["HAUTEUR"] = 16 * d * max(1, round(c["HAUTEUR"] / d / 16))       # la multigrille va plus vite si la hauteur se divise bien par deux
+    if c["HEURE"] is not None: sys.exit(f"{cle} : le cycle du jour n'est pas encore dans Unreal.")
     vu = {}
-    class Copie(carte.Carte):
-        def __init__(self, *a, **k): super().__init__(*a, **k); vu["g"] = self; raise Pret
-    garde = carte.Carte, carte.contexte; carte.Carte, carte.contexte = Copie, SansCarte
+    class Copie(modele):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k); vu.update(g=self, F=tuple(map(float, sys._getframe(1).f_locals["F"]))); raise Pret
+    garde = carte.Carte, carte.contexte; carte.Carte = Copie
+    if modele is garde[0]: carte.contexte = SansCarte
     try: nuage.simule(False, **c)
     except Pret: pass
     finally: carte.Carte, carte.contexte = garde
+    return vu["g"], c, vu["F"]
+
+
+def plafond(etat, u):
+    """Base des nuages d'un orage qui tourne (m), 125 m par degre d'ecart avec le point de rosee ; 0 sans rotation. Sert a dessiner l'entonnoir."""
+    th, q = (float(np.median(etat[i][0])) for i in (3, 4)); a = np.log(q * 1e5 / .622 / 610.94); return max(125 * (th + u["t00"] - 273.15 - 243.04 * a / (17.625 - a)), 100)
+
+
+def decale(a, forme, v): return np.roll(np.asarray(a).reshape(forme), int(round(v.get("decale", 0) * forme[-1])), -1).ravel()      # l'orage part d'un cote, pour que l'enclume ait la place de s'etaler
+
+
+def exporte_simulee(cle):
+    v = SIMULEES[cle][4]; g, c, F = depart(cle); u, n, nz = g.u, g.n, g.nz; mer = c["MER"] is not None; vent = np.abs(g.etat.a[:3 * g.N]).reshape(3, -1)
+    r = dict({k: u[k] for k in ("dx", "t00", "force", "seuil", "echelle", "Tmer")}, corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., vmax=vent.sum(0).max(), Fx=F[0], Fy=F[1], base=0., seuil_vue=.02, intervalle=0., eclairs=1., plafond=plafond(g.etat.a.reshape(7, nz, n, n), u) if cle in TOURNENT else 0., couvert=.25, **vue(v, u["dx"]))
+    niv = np.array([[a[k] for k in ("m", "mz", "o_ici", "o_prof", "o_sol")] for a in g.niveaux], np.int32); bords = 0 if mer or not (c["VENT"] or c["CISAILLEMENT"]) else 2 if c["CISAILLEMENT"] else 1
+    ecrit(cle, [0, n, nz, mer, bool(mer or c["PERTURBATION"] or c["CISAILLEMENT"]), bords, g.phi.a.size, len(niv), 0], r, [niv, np.array([a["h_max"] for a in g.niveaux]), decale(g.etat.a, (7, nz, n, n), v), g.profils.a, g.niv.a, decale(g.surf.a, (7, n, n), v), np.zeros(1)])
+
+
+def dessine(cle, nb=4, minutes=6):
+    """Les champs d'une scene de l'atlas a nb instants, en kg/kg, coupes a l'epaisseur utile."""
+    import atlas
+    _, _, nom, v = DESSINEES[cle]; m = atlas.analyse(nom); (n, nz, dx), s = atlas.scene(m); g = atlas.Grille(n, nz, dx, 3); rho = 1.225 * np.exp(-g.z / 8500); T = np.where(g.z < 11000, 288.15 - .0065 * g.z, 216.65); im = []
+    for k in range(nb): g.t = float(minutes * k); atlas.peint(g, m, np.zeros((n, n))); im.append(np.stack([g.ql, g.qr, g.qg]) * 1e-3 / rho[:, None, None])
+    im = np.stack(im); plein = np.flatnonzero(im.max((0, 1, 3, 4)) > 1e-7); a, b = max(plein[0] - 4, 0), min(plein[-1] + 5, nz); b -= (b - a) % 2; im, rho, T = im[:, :, a:b].astype(np.float32), rho[a:b], T[a:b]
+    f = np.clip((T - 238.15) / 30, 0, 1)[:, None, None]; x = im[:, 0] * rho[:, None, None]; e = 11.67 * (x * f)**.6667 + 1.5 * x * (1 - f) / .0321 + 5 * 1.5 * im[:, 2] * rho[:, None, None] / .28
+    return im, rho, T, dict(dx=dx, base=a * dx, intervalle=60. * minutes, seuil_vue=.4 * float(np.percentile(e[e > 1e-7], 75)), eclairs=0., t00=273.15, plafond=0., couvert=float((im[0, 0].max(0) > 1e-7).mean()) * min(v["opacite"] / .01, 1), **vue({"tuiles": 2 * int(np.ceil(max(60000, 26 * a * dx) / (n * dx))) + 1, "vitesse": 6, **v}, dx))
+
+
+def exporte_dessinee(cle):
+    im, rho, T, r = dessine(cle); nb, _, nz, n, _ = im.shape; prof = np.zeros((15, nz + 2)); prof[0], prof[3] = np.pad(rho, 1, mode="edge"), 1.
+    ecrit(cle, [1, n, nz, 0, 0, 0, 1, 1, nb], {**dict.fromkeys(FLOTTANTS, 0.), **r}, [np.array([[n, nz, 0, 0, 0]], np.int32), np.zeros(1), T - r["t00"], prof, np.zeros(n * n), np.zeros(1), im])
+
+
+def exporte_tout():
+    """Toutes les scenes, le bruit et la liste du menu. Ne refait que ce qui a change."""
+    sources = [os.path.join(d, f) for d in (ICI, os.path.dirname(ICI)) for f in ("exporte.py", "catalogue.py", "nuage.py", "nuage.c", "carte.py", "atlas.py", "son.py") if os.path.isfile(os.path.join(d, f))]; marque = os.path.join(DONNEES, "version.txt")
+    version = hashlib.sha1(b"".join(open(f, "rb").read() for f in sources)).hexdigest(); cles = [*SIMULEES, *DESSINEES]
+    if os.path.isfile(marque) and open(marque).read() == version and all(os.path.isfile(os.path.join(DONNEES, k + ".bin")) for k in cles): return print("Scenes deja pretes.")
     from visite import bruit3d
-    g, u = vu["g"], vu["g"].u; mer = c["MER"] is not None
-    vent = np.abs(g.etat.a[:3 * g.N]).reshape(3, -1); corio = 2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0.
-    b = bruit3d().astype(np.float32) / 255; b[..., 3] = domes(); b = np.pad(b, ((0, 1),) * 3 + ((0, 0),), mode="wrap")
-    os.makedirs(os.path.join(ICI, "Nuages/Donnees"), exist_ok=True); chemin = os.path.join(ICI, "Nuages/Donnees", nom + ".bin")
-    with open(chemin, "wb") as f:
-        np.array([0x4E554131, n, g.nz, mer, bool(mer or c["PERTURBATION"]), g.phi.a.size, len(g.niveaux)], np.int32).tofile(f)
-        np.array([[a[k] for k in ("m", "mz", "o_ici", "o_prof", "o_sol")] for a in g.niveaux], np.int32).tofile(f); np.array([a["h_max"] for a in g.niveaux], np.float32).tofile(f)
-        np.array([*(u[k] for k in ("dx", "t00", "force", "seuil", "echelle", "Tmer")), corio, vent.sum(0).max()], np.float32).tofile(f)
-        for a in (g.etat.a, g.profils.a, g.niv.a, g.surf.a, b.ravel()): np.array([a.size], np.int32).tofile(f); a.astype(np.float32).tofile(f)
-    print(f"{nom} : {n}x{n}x{g.nz} mailles de {u['dx']:.0f} m, {os.path.getsize(chemin) / 1e6:.0f} Mo"); return chemin
+    b = bruit3d().astype(np.float32) / 255; b[..., 3] = domes(); os.makedirs(DONNEES, exist_ok=True); [os.remove(f) for f in glob.glob(DONNEES + "/*.bin")]; np.pad(b, ((0, 1),) * 3 + ((0, 0),), mode="wrap").astype(np.float32).tofile(os.path.join(DONNEES, "bruit.raw"))
+    sons(); [exporte_simulee(k) for k in SIMULEES]; [exporte_dessinee(k) for k in DESSINEES]
+    with open(os.path.join(DONNEES, "scenes.txt"), "w", encoding="utf-8-sig") as f: f.writelines(f"{k}|{g}|{d[k][0]}|{d[k][1]}\n" for g, d in (("Simulés en direct", SIMULEES), ("Couches et voiles", DESSINEES)) for k in d)
+    open(marque, "w").write(version)
 
 
-if __name__ == "__main__": exporte(sys.argv[1] if len(sys.argv) > 1 else "orage", int(sys.argv[2]) if len(sys.argv) > 2 else None)
+if __name__ == "__main__":
+    if len(sys.argv) > 1: [(exporte_simulee if k in SIMULEES else exporte_dessinee)(k) for k in sys.argv[1:]]
+    else: exporte_tout()

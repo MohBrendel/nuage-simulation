@@ -1,0 +1,32 @@
+// Le ciel de nuit, derriere les nuages : etoiles, Voie lactee, lune. Le jour et le crepuscule sont calcules par l'atmosphere d'Unreal. Lu par le materiau M_Nuit.
+#pragma once
+float NuitHasard(float3 p) { p = frac(p*float3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return frac((p.x + p.y)*p.z); }
+float NuitBruit(Texture3D Br, SamplerState BrS, float3 o) { return Texture3DSampleLevel(Br, BrS, (frac(o)*96. + .5)/97., 0).r; }
+
+// Une grille sur les six faces d'un cube : au plus une etoile par case. fin : cases par face ; part : cases occupees
+float3 NuitEtoiles(float3 d, float fin, float part, float force) {
+  float3 a = abs(d); float m = max(a.x, max(a.y, a.z)); float2 u; float face;
+  if (m == a.x) { u = d.yz/a.x; face = d.x > 0. ? 0. : 1.; } else if (m == a.y) { u = d.xz/a.y; face = d.y > 0. ? 2. : 3.; } else { u = d.xy/a.z; face = d.z > 0. ? 4. : 5.; }
+  float2 g = u*fin*.5, c = floor(g), f = frac(g) - .5; float h = NuitHasard(float3(c, face*17. + fin)); if (h > part) return 0.;
+  float2 ou = (float2(NuitHasard(float3(c, face + 91.)), NuitHasard(float3(c, face + 53.))) - .5)*.6; float x = length(f - ou)*2./fin/.00085;       // en rayons d'etoile, un pixel environ
+  float eclat = pow(NuitHasard(float3(c, face + 7.)), 9.)*3. + .16, chaud = NuitHasard(float3(c, face + 29.));
+  return force*eclat*exp(-x*x)*lerp(float3(1., .78, .58), float3(.72, .84, 1.), smoothstep(.05, .75, chaud));
+}
+
+// d : direction du regard. nuit : 0 le jour, 1 la nuit noire
+float3 NuitCiel(Texture3D Br, SamplerState BrS, float3 d, float3 lune, float nuit) {
+  if (nuit <= 0. || d.z < -.02) return 0.; float3 pole = normalize(float3(.62, -.35, .70)), centre = normalize(cross(pole, float3(.2, .9, .3)));
+  float b = dot(d, pole), l = dot(d, centre), n = NuitBruit(Br, BrS, d*1.3)*.6 + NuitBruit(Br, BrS, d*3.7)*.27 + NuitBruit(Br, BrS, d*9.1)*.13;
+  float bras = exp(-pow(b/(.13 + .07*l + .06*(n - .5)), 2.))*(.35 + .65*smoothstep(-1., 1., l)), sombre = smoothstep(.44, .62, NuitBruit(Br, BrS, d*2.1 + .37)*.6 + NuitBruit(Br, BrS, d*6.3 + .11)*.4)*exp(-pow((b + .015)/.075, 2.));      // des poussieres sombres coupent la bande
+  float lacte = bras*(.45 + 1.1*n)*(1. - .82*sombre);
+  float3 s = NuitEtoiles(d, 90., .16, .55) + NuitEtoiles(d, 260., .10 + .25*lacte, .085) + NuitEtoiles(d, 560., .05 + .5*lacte, .022);
+  s += 1.6*lacte*lerp(float3(.0042, .0047, .0060), float3(.0072, .0060, .0050), smoothstep(.2, 1., l));
+  float air = exp(-.16/max(d.z + .02, .03)); s *= air*air;                             // pres de l'horizon, l'air les eteint
+  float a = acos(clamp(dot(d, lune), -1., 1.)), R = .0062; float3 clair = float3(.95, .97, 1.);
+  if (a < R) {                                                                       // disque de la lune, un peu agrandi : mers sombres, gibbeuse
+    float3 x = normalize(cross(float3(0., 0., 1.), lune)), y = cross(lune, x), e = float3(dot(d, x), dot(d, y), 0.)/R; e.z = sqrt(saturate(1. - dot(e.xy, e.xy)));
+    float mer = smoothstep(.46, .60, NuitBruit(Br, BrS, e*.34 + .21)), crat = NuitBruit(Br, BrS, e*1.6); float jour = smoothstep(-.05, .25, dot(e, normalize(float3(-.55, .2, .8))));
+    s = lerp(s, 1.6*clair*(1. - .48*mer)*(.8 + .4*crat)*jour*exp(-.1/max(d.z, .05)), smoothstep(R, R*.96, a));
+  }
+  return nuit*(s + clair*air*(.012*exp(-a/.02) + .0022*exp(-a/.12)));                 // l'air luit autour d'elle
+}

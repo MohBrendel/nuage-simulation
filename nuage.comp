@@ -248,5 +248,5 @@ void main() { CELLULE; int t = T(); if (k < sol(j,i)) return; s[o] += du(k); s[t
 
 #elif NOYAU == DECALE                                       // on change de point de vue pour suivre l'orage
 TAILLE(8, 8, 4);
-void main() { CELLULE; s[o] -= saute.x; s[T()+o] -= saute.y; }
+void main() { CELLULE; s[o] -= saute.x; s[T()+o] -= saute.y; if (i + j == 0) { prof[7*(nz+2) + k+1] -= saute.x; prof[8*(nz+2) + k+1] -= saute.y; } }      // le vent de reference aussi, comme nuage.py
 #endif
