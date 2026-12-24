@@ -88,7 +88,7 @@ function dessine() {
   const lire = k => vue[k] ?? choix.vue_depart[k], ecrire = (k, x) => { if (x === choix.vue_depart[k]) delete vue[k]; else vue[k] = x; garde(); };
   for (const k in choix.vue) { if (scene === "journee" && k.startsWith("SOLEIL")) continue; v.lastChild.append(champ(k, choix.vue[k], lire, ecrire, k => choix.vue_depart[k])); }
   if (dessin) { $("#reglages").replaceChildren(...(scene === "atlas" ? atlas() : observe()), v); garde(); return; }
-  const jour = scene === "journee", mer = scene === "cyclone", cache = [...(jour || mer ? ["CHALEUR_SOL", "EVAPORATION_SOL", "RAYON_CHAUD"] : ["LATITUDE"]), ...(jour ? [] : ["HEURE", "JOUR"]), ...(mer ? ["RELIEF", "CHAINE", "VENT", "BULLE"] : ["MER", "PERTURBATION", "ECHELLE"])];
+  const jour = scene === "journee", mer = scene === "cyclone", cache = [...(jour || mer ? ["CHALEUR_SOL", "EVAPORATION_SOL", "RAYON_CHAUD"] : ["LATITUDE"]), ...(jour ? [] : ["HEURE", "JOUR"]), ...(mer ? ["RELIEF", "CHAINE", "VENT", "BULLE"] : ["MER", "PERTURBATION", "TOURBILLON", "ECHELLE"])];
   const change = (k, v) => { if (v === base(k)) delete r[k]; else r[k] = v; coupe(); garde(); };
   const blocs = choix.groupes.filter(([, g]) => Object.keys(g).some(k => !cache.includes(k))).map(([titre, g]) => {
     const s = document.createElement("section"); s.innerHTML = `<h2>${titre}</h2><div class="grille"></div>`; const z = s.lastChild;
@@ -170,7 +170,7 @@ function coupe() {
   if (V > 0) for (const z of [.12, .22, .34]) { const L = 16 + V * 1.6; e.push(`<path d="M64 ${316 - z * 292}h${L}m-6 -4l6 4l-6 4" fill="none" stroke="#fff" stroke-width="1.5"/>`); }
   $(".coupe svg").innerHTML = e.join("");
   const ep = sommet - lcl; $("#resume").textContent = lcl === null || lcl >= H ? "Air trop sec : aucun nuage ne devrait se former" : chaine && V > 0 ? `Vent de ${nombre(V)} m/s sur une chaîne de ${nombre(R)} m : nuages au vent, air plus sec derrière` :
-    scene === "cyclone" ? val("LATITUDE") > -5 && val("LATITUDE") < 5 ? "Trop près de l'équateur : la Terre n'y fait pas tourner l'air" : val("MER") < 26 ? "Mer trop froide : le tourbillon devrait s'éteindre" : val("CISAILLEMENT") > 10 ? "Le vent change trop avec l'altitude : le cyclone risque d'être déchiré" : `Mer à ${nombre(val("MER"), 1)} °C : le tourbillon peut devenir cyclone` :
+    scene === "cyclone" ? val("LATITUDE") > -5 && val("LATITUDE") < 5 ? "Trop près de l'équateur : le tourbillon devrait s'user" : val("MER") < 26 ? "Mer trop froide : le tourbillon devrait s'éteindre" : val("CISAILLEMENT") > 10 ? "Le vent change trop avec l'altitude : le cyclone risque d'être déchiré" : `Mer à ${nombre(val("MER"), 1)} °C : le tourbillon peut devenir cyclone` :
     sommet > 8000 && val("CISAILLEMENT") >= 20 ? val("VENT_TOURNE") >= .5 ? "Orage qui tourne, tornade possible" : "Orage organisé, tornade peu probable" :
     sommet > 8000 && gel !== null ? "Nuage très haut et bien au-dessus du gel : orage probable" : ep > 2500 ? "Gros cumulus, averses possibles" : ep > 700 ? "Cumulus de beau temps" : "Petits nuages plats, vite dissipés";
   const n = val("RESOLUTION"), nz = Math.round(H / (val("LARGEUR") / n)), im = val("DUREE") * 60 / val("INTERVALLE") + 1, go = im * n * n * nz * 2 * 1.25 / 1e9;
@@ -194,7 +194,7 @@ function affiche(d) {
   $("#calculer").disabled = occupe; $("#arreter").hidden = !occupe; $("#arreter-visite").hidden = !ouvert; document.querySelectorAll("[data-mode]").forEach(b => b.disabled = ouvert || !d.nuage);
   suivi("#suivi", c, {barre: true, arret: "Arrêté. Le nuage précédent est intact", erreur: "Le calcul s'est arrêté sur une erreur", cours: t => t.part ? `${nombre(t.part * 100)} % de la durée simulée` : t.genre === "atlas" ? "Dessin du nuage, une dizaine de secondes" : "Préparation du relief et de l'air", fini: t => t.genre === "atlas" ? "Nuage dessiné. Lance une visite ou une image" : t.genre === "scenes" ? "Scène prête. Lance la visite, une image ou une vidéo" : ["Calcul terminé", ...t.bilan.slice(1)].join(". ").replace(/(\d)\.(\d)/g, "$1,$2")});
   suivi("#suivi-visite", v, {barre: v?.genre !== "visite", arret: v?.genre === "visite" ? "Visite fermée" : "Rendu arrêté", erreur: "La visite s'est arrêtée sur une erreur", cours: t => t.genre === "visite" ? "Fenêtre ouverte. Échap pour la fermer" : t.genre === "image" ? "Image en cours" : `Vidéo, ${nombre(t.part * 100)} %`, fini: t => t.genre === "visite" ? "Visite fermée" : "Rendu terminé, aussi enregistré dans le dossier rendu"});
-  if (!v && !d.nuage) $("#suivi-visite").innerHTML = `<p class="note" style="margin-top:12px">Calcule d'abord un nuage</p>`;
+  if (!v) $("#suivi-visite").innerHTML = d.nuage ? "" : `<p class="note" style="margin-top:12px">Calcule d'abord un nuage</p>`;
   const neuf = (nom, t) => t?.etat === "fini" && dernier[nom] !== "fini", z = $("#resultat"), montre = (titre, el) => { z.hidden = false; z.replaceChildren(Object.assign(document.createElement("h2"), {textContent: titre}), el); };
   if (neuf("calcul", c) && c.genre !== "atlas" && c.bilan.length) montre(`${NOMS[c.genre === "scenes" ? "observer" : c.genre][0]}, trois moments`, Object.assign(new Image(), {src: "/nuage.png?" + Date.now(), alt: "Aperçu du nuage et coupes avec le vent, la pluie et la glace"}));
   if (neuf("visite", v) && v.genre === "image") montre("Image", Object.assign(new Image(), {src: "/image.png?" + Date.now(), alt: "Rendu du nuage"}));

@@ -50,7 +50,7 @@ REGLAGES = dict(
 )
 ORAGE = dict(                  # remplace les valeurs ci-dessus avec : python3 nuage.py orage
     HUMIDITE_SOL=65, HUMIDITE_ALTITUDE=60, TEMPERATURE_SOL=28, STABILITE=3.5, RAYON_CHAUD=3000,
-    INVERSION=1.5, RELIEF=1500, SEUIL_PLUIE=1, DUREE=80, RESOLUTION=128, LARGEUR=16000, HAUTEUR=12500,
+    INVERSION=1.5, RELIEF=1500, SEUIL_PLUIE=1, DUREE=90, RESOLUTION=128, LARGEUR=16000, HAUTEUR=12500,
 )
 FOEHN = dict(                  # python3 nuage.py foehn
     HUMIDITE_SOL=85, HUMIDITE_ALTITUDE=70, TEMPERATURE_SOL=14, CHALEUR_SOL=40, EVAPORATION_SOL=40, RAYON_CHAUD=1e7, STABILITE=4, COUCHE_BRASSEE=200,
@@ -70,7 +70,7 @@ TORNADE = dict(                # python3 nuage.py tornade. On regarde de pres so
 )
 CYCLONE = dict(                # python3 nuage.py cyclone. Il se forme, ou non, selon la mer, la latitude et le cisaillement
     TEMPERATURE_SOL=27, HUMIDITE_SOL=82, HUMIDITE_ALTITUDE=65, STABILITE=3.9, COUCHE_BRASSEE=500, TROPOPAUSE=14500, CHALEUR_SOL=0, EVAPORATION_SOL=0, RELIEF=0,
-    MER=29, LATITUDE=20, PERTURBATION=12, ECHELLE=10, SEUIL_PLUIE=.7, DUREE=12 * 60, INTERVALLE=240, RESOLUTION=144, LARGEUR=79200, HAUTEUR=16000,
+    MER=30, LATITUDE=20, PERTURBATION=20, TOURBILLON=150, ECHELLE=10, SEUIL_PLUIE=.7, DUREE=6 * 60, INTERVALLE=120, RESOLUTION=128, LARGEUR=80000, HAUTEUR=16000,
 )
 # ==================================================================
 
@@ -481,6 +481,13 @@ def tests():
     assert tb > ta + .5 and hb < ha - 10 and s.erreur_eau < .01
     brise = [simule(False, **{**JOURNEE, "RESOLUTION": 64, "HEURE": h, "DUREE": 240, "INTERVALLE": 1200}).brises[-1, 1] for h in (7, 21)]
     print(f"Brise de pente : {brise[0]:+.2f} m/s a 11 h, {brise[1]:+.2f} m/s a 1 h du matin"); assert brise[0] > .2 and brise[1] < -.03
+    # Tourbillon de circulation connue : retrouve a sa place et avec sa force
+    n, d = 48, 60.; Y, X = np.mgrid[:n, :n] + .5; e = lambda a, b: (a - 30) * d * 2000 / np.maximum(((X - b[0]) * d)**2 + ((Y - b[1]) * d)**2, 90**2)
+    u, v = (np.zeros((8, n + 2 * H, n + 2 * H), np.float32) for _ in range(2)); u[:, H:-H, H:-H] = -e(Y + 10, (24, 20)); v[:, H:-H, H:-H] = e(X + 6, (24, 20))
+    a = axe_tourbillon(u, v, d, [30.], (np.arange(4) + .5) * d)[0]; print(f"Tourbillon : centre {a[0]:.1f}, {a[1]:.1f} (attendu 24, 20), circulation {a[2]:.0f} (attendu 2000)"); assert abs(a[0] - 24) < .6 and abs(a[1] - 20) < .6 and abs(a[2] - 2000) < 300
+    # La tornade nait des conditions : sans la rotation de l'orage, ou dans l'air sec, rien
+    f = lambda **k: simule(False, **{**TORNADE, "RESOLUTION": 64, "DUREE": 13, "INTERVALLE": 60, **k}).suivi[:, 1].min()
+    a, b, c = f(), f(PERTURBATION=.01), f(HUMIDITE_SOL=35, HUMIDITE_ALTITUDE=20, BULLE=0, CHALEUR_SOL=0); print(f"Creux de pression : {a:.1f} hPa, {b:.1f} sans rotation, {c:.1f} dans l'air sec et sans chaleur"); assert a < 1.5 * min(b, c)
     print("Tout est bon.")
 
 

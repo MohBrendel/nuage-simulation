@@ -19,6 +19,27 @@ python3 panneau.py           # ouvre les réglages dans le navigateur
 
 Choisis une scène, règle, calcule, visite. La page n'est visible que de ta machine.
 
+## Une scène prête par phénomène
+
+```bash
+python3 scenes.py            # la liste : tornade, cyclone, grêle, averse, orage de nuit, farfadet...
+python3 scenes.py tornade    # calcule, place la caméra, le soleil et le bon moment
+python3 visite.py
+```
+
+La même liste est dans le panneau, sous « À observer ». Les tempêtes sont simulées, les phénomènes électriques se montrent sur un orage de l'atlas.
+
+## Tornades et cyclones
+
+Ils ne sont pas dessinés d'avance : change les conditions et ils n'apparaissent plus.
+
+- **Cyclone** : mer chaude, rotation de la Terre, léger tourbillon de départ. Avec une mer à 22 °C ou un vent cisaillé, il ne prend pas ; à l'équateur, il s'affaiblit au bout de quelques heures.
+  Il est **réduit dix fois** (`ECHELLE`) : distances et durées divisées par 10, rotation de la Terre et échanges avec la mer multipliés d'autant, comme
+  dans la méthode DARE (Kuang 2005). Un vrai cyclone demanderait un domaine de 800 km.
+- **Tornade** : on regarde de près sous un orage qui tourne. L'air instable et cette rotation large (12 m/s à 1,5 km) sont donnés, le resserrement ne l'est pas.
+  L'entonnoir est plus fin que la grille : sa place et sa largeur sont tirées du tourbillon simulé, là où la pression baisse assez pour que l'air se condense.
+- **Supercellule** : l'orage entier, avec le vent qui change en montant. Il tourne, mais une tornade y reste rare, comme en vrai.
+
 ## En ligne de commande
 
 ```bash
@@ -26,6 +47,7 @@ python3 nuage.py             # calcule un cumulus -> nuage.npz et nuage.png
 python3 nuage.py orage       # ou un orage, avec enclume de glace, pluie et éclairs
 python3 nuage.py foehn       # ou un vent humide qui franchit une chaîne
 python3 nuage.py journee     # ou 24 heures : soleil qui tourne, brises de pente, nuages d'après-midi, nuit
+python3 nuage.py tornade     # ou supercellule, ou cyclone
 python3 atlas.py Altocumulus lenticularis   # ou n'importe quel nuage, dessiné d'après son nom
 python3 atlas.py --liste     # tous les noms possibles
 python3 visite.py            # se promener dedans
@@ -52,8 +74,8 @@ il naît des écarts de température et d'humidité. `RESOLUTION` doit être un 
 | J | remettre le soleil à l'heure simulée (journée) |
 | F / Échap | photo / quitter |
 
-Le tonnerre est calculé d'après la forme de l'éclair et ta distance. Il est joué par `pw-play`, `paplay` ou `aplay`,
-présents sur la plupart des Linux. `SON = 0` le coupe, `BRUME` règle les rayons de soleil.
+Le son est calculé, rien n'est enregistré : vent, pluie, grêle et grondement de la tornade d'après ce qui se passe autour de la caméra, tonnerre d'après
+la forme de l'éclair et ta distance. Il passe par `pacat`, `pw-play`, `paplay` ou `aplay`, présents sur la plupart des Linux, et par la bande-son des vidéos. `SON = 0` le coupe, `BRUME` règle les rayons de soleil.
 
 ## L'atlas
 
@@ -74,6 +96,7 @@ python3 nuage.py --test      # base du nuage, eau et énergie conservées, air a
 python3 nuage.py --equilibre # à la longue, pluie = évaporation (quelques minutes)
 python3 visite.py --test     # lumière renvoyée par une couche nuageuse
 python3 atlas.py --test      # noms admis et refusés
+python3 scenes.py --test ; python3 son.py
 ```
 
 ## Fichiers
@@ -82,6 +105,7 @@ python3 atlas.py --test      # noms admis et refusés
 - `simd.h` : calcul vectoriel AVX2 ou AVX-512 (processeur de 2015 ou plus récent)
 - `lumiere.c` : ombre et diffusion de la lumière (soleil, ciel, éclairs) dans le nuage
 - `atlas.py` : dessin des nuages de l'atlas ; `electrique.py` : phénomènes électriques
+- `scenes.py` : scènes prêtes à observer ; `son.py` : vent, pluie, grêle
 - `visite.py`, `visite.glsl` : rendu sur la carte graphique
 - `vdb.py` : export VDB facultatif pour Unreal, Blender ou Houdini
   (`sudo apt install python3-openvdb`, puis `/usr/bin/python3 vdb.py`)

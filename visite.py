@@ -191,16 +191,23 @@ class Rendu:
         self.qr, self.qg, self.vent, self.taux, self.T = d["pluie_g_kg"], d["glace_g_kg"], d["vent_m_s"], d["eclairs_par_min"], d["temperature_K"]; self.relief, self.humide = d["relief_m"], d["humidite"]; self.face = 40 if d["chaine"] else 0        # devant une chaine, on se place de biais
         masse, maxi = d["resume"].T
         if not maxi.max(): sys.exit("Aucun nuage dans nuage.npz : augmente l'humidite ou la chaleur du sol.")
-        self.meilleur, self.cadre = recentre(self.ql, 1e-9 if self.tuiles > 1 else .08, bouge=not self.relief.any() and "scene" not in d and not ("suivi" in d and d["suivi"].size), masse=masse)        # sur un relief, le nuage garde sa place
+        self.meilleur, self.cadre = recentre(self.ql, 1e-9 if self.tuiles > 1 else .08, bouge=not self.relief.any() and "scene" not in d and not ("suivi" in d and d["suivi"].size) and not ("vue" in d and "cible" in str(d["vue"])), masse=masse)        # sur un relief, le nuage garde sa place
         self.debut = int(np.argmax(maxi > .05))
         # Scene prete a observer (scenes.py) : ou se placer, quand, sous quel soleil. Les tempetes gardent la trace de leur tourbillon
         self.scene.update(json.loads(str(d["vue"])) if "vue" in d else {}); self.suivi = d["suivi"] if "suivi" in d and d["suivi"].size else None
+        from scipy.ndimage import gaussian_filter1d; self.piste = None
         if self.suivi is not None:
-            from scipy.ndimage import gaussian_filter1d
             self.meilleur = int(self.suivi[:, 1].argmin()); self.piste = gaussian_filter1d(self.suivi[:, 3:5], 4, axis=0, mode="nearest")
-        self.axes = d["axes"] if "axes" in d and len(d["axes"]) else None
+        self.axes = d["axes"] if "axes" in d and len(d["axes"]) and self.dx <= 100 else None      # sur une grille trop large, la rotation au sol n'est pas un entonnoir
         if self.axes is not None:
             self.axes = np.concatenate([gaussian_filter1d(self.axes[..., :2], 1.5, axis=0), gaussian_filter1d(self.axes[..., 2:], 3, axis=0)], -1); self.bases = d["bases"]; self.piste = gaussian_filter1d(self.axes[:, 0, :2], 3, axis=0)
+        if self.scene.get("cible") == "pluie":                  # au bord de l'averse, quand elle est la plus forte
+            q = (self.qr[:, 0].astype(np.float32) + self.qg[:, 0])**2; m = q.shape[-1]; c = (np.arange(m) + .5) * 2 * self.dx - m * self.dx; p = q.sum((1, 2)); self.meilleur = int(p.argmax())
+            t = np.stack([(q.sum(1) * c).sum(1), (q.sum(2) * c).sum(1)], 1) / np.maximum(p, 1e-12)[:, None]; bon = p > .05 * p.max(); k = np.arange(len(p)); self.piste = gaussian_filter1d(np.stack([np.interp(k, k[bon], t[bon, a]) for a in (0, 1)], 1), 8, axis=0, mode="nearest")
+        if self.scene.get("cible") == "cyclone":                # le bon moment : l'oeil le plus degage, dans la seconde moitie du calcul
+            n = self.ql.shape[-1]; Y, X = np.ogrid[:n, :n]; R = lambda k: np.hypot((X + .5 - n / 2) * self.dx - self.piste[k, 0], (Y + .5 - n / 2) * self.dx - self.piste[k, 1])
+            def ferme(k): c = self.ql[k].sum(0, dtype=np.float32); r = R(k); return c[r < 1500].mean() / max(c[(r > 3000) & (r < 6000)].mean(), 1e-6)
+            self.meilleur = min(range(len(self.ql) // 2, len(self.ql)), key=ferme)
         t = np.asarray(d["minutes"]) - d["minutes"][self.meilleur]
         if "avant" in self.scene: self.debut = max(self.debut, int(np.searchsorted(t, -self.scene["avant"])))
         self.fin = min(len(t) - 1, int(np.searchsorted(t, self.scene.get("apres", 1e9))))
@@ -439,7 +446,7 @@ class Rendu:
     def vise(self, tour, loin=False):
         """Camera de depart : celle des reglages, de l'atlas, ou tres en retrait pour ce qui se passe au-dessus des orages."""
         cible = self.cible
-        if self.suivi is not None and self.scene.get("cible"):                              # face au tourbillon, ou qu'il aille
+        if self.piste is not None and self.scene.get("cible"):                              # face au tourbillon, ou qu'il aille
             k = int(self.i); w = self.i - k; cible = np.array([*(self.piste[k] * (1 - w) + self.piste[min(k + 1, len(self.piste) - 1)] * w), self.scene.get("vers", 700)])
         recul, haut, tangage = self.scene["camera"] or (DISTANCE, ALTITUDE, None); recul, haut = options().get("DISTANCE", recul), options().get("ALTITUDE", haut)
         if loin == 1: recul, haut, tangage = 150e3 / self.boite[0], .3, 17

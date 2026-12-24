@@ -331,7 +331,7 @@ double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*rest
       float P=force*(1e-3f*fmaxf(l-seuil,0)+2.2f*l*powf(R,.875f))*dt;                 // gouttelettes -> pluie
       float A=force*(2.2f*l*G8+.3f*c*G8                                                // givrage, capture de cristaux
               +1e-3f*expf(.025f*fminf(Tc,0))*fmaxf(c-8e-5f/r[k],0)                    // cristaux agglomeres en neige au-dela de 0,08 g/m3 (Hong 2004)
-              +accel*1.2e-4f*c)*dt;                                                    // les autres tombent de leur voile en deux heures environ
+              +accel*2.5e-4f*c)*dt;                                                    // les autres tombent de leur voile en une heure environ
       float s=P+A>x?x/(P+A):1; R+=s*P; g+=s*A; dq-=s*(P+A);
       if(l>1e-5f) Q+=r[k]*r[k]*g0*c*dx*dt;
     } else {
@@ -344,7 +344,7 @@ double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*rest
       }
     }
     if(Tc<-5&&R>0){ float e=R*(1-expf(-dt*(Tc<-20?.05f:.008f))); R-=e; g+=e; }          // la pluie gele
-    if(Tc>0&&g>0){ float e=fminf(g,CP*Tc/LF*(1-expf(-dt/60))); g-=e; R+=e; }             // la glace fond
+    if(Tc>0&&g>0){ float e=fminf(g,fminf(CP*Tc/LF*(1-expf(-dt/60)),g*dt/(100*powf(1e4f*r[k]*g,.35f)+dt))); g-=e; R+=e; }   // la glace fond ; plus il y en a, plus les grelons sont gros et resistent
     dq+=qr[o]+qg[o]-(R+g)-dq;                                                          // bilan d'eau exact
     qr[o]=R; q[o]+=dq; th[o]+=(-LV*dq+LF*(g-qg[o]))/(CP*ex[k])-dt*froid[k]; qg[o]=g;
   }

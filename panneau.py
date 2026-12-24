@@ -36,7 +36,8 @@ RELIEF = {
 }
 MER = {
     "MER": ("Température de la mer", "°C", 15, 33, .5, "Elle nourrit le cyclone. Dès 26 en général"),
-    "PERTURBATION": ("Tourbillon de départ", "m/s", 0, 20, 1, "Un cyclone ne naît pas de rien"),
+    "PERTURBATION": ("Tourbillon de départ", "m/s", 0, 30, 1, "Un cyclone ne naît pas de rien"),
+    "TOURBILLON": ("Rayon du tourbillon", "km", 30, 300, 10, "Avant réduction. Large : œil plus grand"),
     "ECHELLE": ("Réduction", "×", 1, 20, 1, "Distances et durées divisées d'autant"),
 }
 PLUIE = {
