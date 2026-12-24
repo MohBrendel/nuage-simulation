@@ -469,7 +469,11 @@ void ANuagesJoueur::Tick(float Duree)
 			Vol->MaxSpeed = Nuage->VitesseVol * 100.f * (Appuie({ EKeys::LeftShift, EKeys::RightShift }) > 0.f ? 6.f : 1.f);
 			Vol->Acceleration = Vol->Deceleration = Vol->MaxSpeed * 2.f;
 		}
-	if (C->WasInputKeyJustPressed(EKeys::Tab) || C->WasInputKeyJustPressed(EKeys::M)) for (TActorIterator<ANuages> Nuage(GetWorld()); Nuage; ++Nuage) { Nuage->OuvreMenu(); break; }
+	if (C->WasInputKeyJustPressed(EKeys::Tab) || C->WasInputKeyJustPressed(EKeys::M))
+	{
+		TActorIterator<ANuages> Nuage(GetWorld());
+		if (Nuage) Nuage->OuvreMenu();
+	}
 }
 
 ANuages::ANuages()
