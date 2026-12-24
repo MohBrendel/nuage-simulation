@@ -258,7 +258,7 @@ void main() {
     if (q.r > 1e-4) {
       ds = max(ds*.5, min(ds*3., .6/q.r));                // pas court ou le nuage est dense
       float op = 1. - exp(-q.r*ds);
-      vec3 J = eclaire(p, q, cosinus); if (plafond > 0. && entonnoir(p) >= q.r) J = mix(.75*vec3(1., .99, .97)*dot(J, vec3(.33)), J, smoothstep(.55, 1., p.z/plafond));      // sous l'orage, pas de ciel bleu pour eclairer l'entonnoir
+      vec3 J = eclaire(p, q, cosinus); if (plafond > 0. && entonnoir(p) >= q.r) J = mix(.75, .42, smoothstep(.4, 1., p.z/plafond))*vec3(1., .99, .96)*dot(J, vec3(.33));      // sous l'orage, pas de ciel bleu pour eclairer l'entonnoir
       L += T*op*J;
       tm += T*op*t; pm += T*op; T *= 1. - op;
     } else ds = max(ds*2.5, min(cellule*.13, t*.006));

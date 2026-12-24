@@ -39,7 +39,7 @@ class Ambiance:
         if pluie > .1: self.chocs(large, 25 * pluie**.7 * s, self.goutte, .035)
         if grele > .1: self.chocs(large, 9 * grele**.7 * s, self.grelon, .16)
         q = min(len(large), len(self.reste)); large[:q] += self.reste[:q]; self.reste = np.zeros((TAUX, 2)); self.reste[:len(large) - n] = large[n:]
-        return np.tanh(x + large[:n]).astype(np.float32)
+        return np.tanh(2.5 * (x + large[:n])).astype(np.float32)
 
 
 def diffuse(ecoute, volume, fini):
