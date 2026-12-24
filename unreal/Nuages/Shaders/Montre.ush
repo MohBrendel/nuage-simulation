@@ -9,16 +9,28 @@ int3 p_sonde;
   b_vmax[2] = asuint(e.x*400.); b_vmax[3] = asuint(e.y*400.);
 }
 #else
-// r : opacite du nuage (1/m), g : opacite de la pluie (1/m), b : part de glace
+// Opacite du nuage (1/m) et part de glace. 150 gouttes par cm3, cristaux de 35 microns ; en altitude la grele, melee de neige, fait corps avec le nuage
+float2 opaque(int o, int k) {
+  int t = T(); float T_ = (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(k), f = liquide(T_), x = r(k)*b_eau[o], g = 1.5*r(k)*max(b_s[6*t+o], 0.)/.28;
+  return float2(11.67*pow(max(x*f, 1e-12), .6667) + 1.5*x*(1. - f)/.0321 + 5.*g*saturate((283. - T_)/10.), 1. - f);
+}
+#if NOYAU == COUVRE                                         // chaque maille est-elle dans le nuage ? 0 a 1, rangee dans rhs, libre entre deux pas
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
+  int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
+  int o = I(c.z, c.y, c.x); float2 q = opaque(o, c.z); b_rhs[o] = c.z >= p_nz-3 ? 0. : saturate(q.x/(.02 - .012*q.y));
+}
+#else
 RWTexture3D<float4> image;
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
-#if NOYAU == BRUIT                                          // bruit de detail prepare par visite.py, avec une maille recopiee au bord pour qu'il se repete sans couture
+#if NOYAU == BRUIT                                          // bruit prepare par exporte.py, avec une maille recopiee au bord pour qu'il se repete sans couture
   int o = 4*((int(fil.z)*97 + int(fil.y))*97 + int(fil.x)); if (all(fil < 97u)) image[fil] = float4(b_s[o], b_s[o+1], b_s[o+2], b_s[o+3]);
 #else
-  int i = int(fil.x), j = int(fil.y), k = int(fil.z); if (i >= p_n || j >= p_n || k >= p_nz) return;
-  int o = I(k, j, i), t = T(); float T_ = (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(k), f = liquide(T_), x = r(k)*b_eau[o], g = 1.5*r(k)*max(b_s[6*t+o], 0.)/.28, gel = saturate((283. - T_)/10.);
-  // Comme visite.py : 150 gouttes par cm3, cristaux de 35 microns, grelons de 0,7 mm. En altitude la grele est melee de neige : elle fait corps avec le nuage
-  image[fil] = float4(11.67*pow(max(x*f, 1e-12), .6667) + 1.5*x*(1. - f)/.0321 + 5.*g*gel, (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(k)*b_s[5*t+o], 1e-9), 1.1364), .81) + .2*g), 1. - f, 0.);
+  // r : opacite du nuage, g : opacite de la pluie, b : part de glace, a : couverture adoucie sur deux mailles, qui dit a quelle distance est la surface
+  int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
+  int o = I(c.z, c.y, c.x), t = T(); float2 q = opaque(o, c.z); float gel = saturate((283. - (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(c.z))/10.), S = 0.;
+  for (int e = 1; e < 3; e++) for (int a = 0; a < 27; a++) { int3 d = int3(a%3, a/3%3, a/9) - 1; S += b_rhs[I(clamp(c.z + e*d.z, 0, p_nz-1), tour(c.y + e*d.y), tour(c.x + e*d.x))]/float(2 << (3 + abs(d.x) + abs(d.y) + abs(d.z))); }
+  image[fil] = float4(q.x, (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(c.z)*b_s[5*t+o], 1e-9), 1.1364), .81) + .3*r(c.z)*max(b_s[6*t+o], 0.)/.28), q.y, S);
 #endif
 }
+#endif
 #endif

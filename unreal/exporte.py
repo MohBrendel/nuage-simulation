@@ -24,6 +24,15 @@ class SansCarte:                                                  # se fait pass
 RETOUCHES = {"orage": dict(LARGEUR=24000, RESOLUTION=160, HAUTEUR=12000, BULLE=2, RAYON_CHAUD=6000, CHALEUR_SOL=200, EVAPORATION_SOL=120)}
 
 
+def domes(n=96):
+    """Bourgeons : des spheres serrees les unes contre les autres (bruit de Worley), une grande taille et une petite. Se repete sans couture."""
+    from scipy.spatial import cKDTree
+    alea = np.random.default_rng(7); x = (np.arange(n) + .5) / n; p = np.stack(np.meshgrid(x, x, x, indexing="ij"), -1).reshape(-1, 3); w = 0
+    for m, part in ((5, .72), (11, .28)):
+        c = (np.stack(np.meshgrid(*[np.arange(m)] * 3, indexing="ij"), -1).reshape(-1, 3) + alea.random((m**3, 3))) / m; w = w + part * np.clip(1 - (cKDTree(c, boxsize=1).query(p)[0] * m)**2 / .9, 0, 1)
+    return w.reshape(n, n, n)
+
+
 def sons():
     """Fonds sonores en boucle (son.py) et coups de tonnerre a trois distances (visite.py), en .wav pour scene.py."""
     from son import Ambiance, TAUX
@@ -52,7 +61,7 @@ def exporte(nom, n=None):
     from visite import bruit3d
     g, u = vu["g"], vu["g"].u; mer = c["MER"] is not None
     vent = np.abs(g.etat.a[:3 * g.N]).reshape(3, -1); corio = 2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0.
-    b = np.pad(bruit3d(), ((0, 1),) * 3 + ((0, 0),), mode="wrap").astype(np.float32) / 255
+    b = bruit3d().astype(np.float32) / 255; b[..., 3] = domes(); b = np.pad(b, ((0, 1),) * 3 + ((0, 0),), mode="wrap")
     os.makedirs(os.path.join(ICI, "Nuages/Donnees"), exist_ok=True); chemin = os.path.join(ICI, "Nuages/Donnees", nom + ".bin")
     with open(chemin, "wb") as f:
         np.array([0x4E554131, n, g.nz, mer, bool(mer or c["PERTURBATION"]), g.phi.a.size, len(g.niveaux)], np.int32).tofile(f)

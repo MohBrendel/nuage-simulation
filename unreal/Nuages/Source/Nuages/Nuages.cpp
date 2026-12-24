@@ -44,7 +44,7 @@ class FNuagesModule : public IModuleInterface
 IMPLEMENT_MODULE(FNuagesModule, Nuages)
 
 // Meme ordre que dans Nuage.usf ; traduit.py --test le verifie
-enum class ENoyau : int32 { CONDENSE, ETAPE, DIVERGE, LISSE, DESCEND, MONTE, CORRIGE, ZERO, PLUIE, VITESSE, ECHANGES, FREINE, TOURNE, RENOUVELLE, DECALE, GLISSE, MOYENNE, AJOUTE, MONTRE, BRUIT, SONDE, NOMBRE };
+enum class ENoyau : int32 { CONDENSE, ETAPE, DIVERGE, LISSE, DESCEND, MONTE, CORRIGE, ZERO, PLUIE, VITESSE, ECHANGES, FREINE, TOURNE, RENOUVELLE, DECALE, GLISSE, MOYENNE, AJOUTE, MONTRE, BRUIT, SONDE, COUVRE, NOMBRE };
 
 class FNuageCS : public FGlobalShader
 {
@@ -234,9 +234,11 @@ private:
 	void Dessine(FRDGBuilder& G, ENoyau Noyau, FIntVector Taille, FTextureResource* Vers, FRDGBufferRef Lu)
 	{
 		FRDGTextureRef T = G.CreateTexture(FRDGTextureDesc::Create3D(Taille, PF_FloatRGBA, FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("NuagesImage"));
-		FReglages* P = G.AllocParameters<FReglages>(); *P = Base; P->b_s = G.CreateUAV(Lu); P->image = G.CreateUAV(T);
-		P->b_eau = G.CreateUAV(G.RegisterExternalBuffer(Tampons[EAU])); P->b_prof = G.CreateUAV(G.RegisterExternalBuffer(Tampons[PROF]));
-		Lance(G, Noyau, P, FIntVector(FMath::DivideAndRoundUp(Taille.X, 4), FMath::DivideAndRoundUp(Taille.Y, 4), FMath::DivideAndRoundUp(Taille.Z, 4)));
+		FReglages* P = G.AllocParameters<FReglages>(); *P = Base; P->b_s = G.CreateUAV(Lu);
+		P->b_eau = G.CreateUAV(G.RegisterExternalBuffer(Tampons[EAU])); P->b_prof = G.CreateUAV(G.RegisterExternalBuffer(Tampons[PROF])); P->b_rhs = G.CreateUAV(G.RegisterExternalBuffer(Tampons[RHS]));
+		const FIntVector Groupes(FMath::DivideAndRoundUp(Taille.X, 4), FMath::DivideAndRoundUp(Taille.Y, 4), FMath::DivideAndRoundUp(Taille.Z, 4));
+		if (Noyau == ENoyau::MONTRE) { FReglages* Avant = G.AllocParameters<FReglages>(); *Avant = *P; Lance(G, ENoyau::COUVRE, Avant, Groupes); }
+		P->image = G.CreateUAV(T); Lance(G, Noyau, P, Groupes);
 		FRHICopyTextureInfo Copie; Copie.Size = Taille;
 		AddCopyTexturePass(G, T, RegisterExternalTexture(G, Vers->TextureRHI, TEXT("NuagesVue")), Copie);
 	}

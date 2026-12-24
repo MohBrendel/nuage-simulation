@@ -21,6 +21,7 @@
 #define MONTRE 18
 #define BRUIT 19
 #define SONDE 20
+#define COUVRE 21
 RWStructuredBuffer<float> b_s;
 RWStructuredBuffer<float> b_avant;
 RWStructuredBuffer<float> b_sortie;
