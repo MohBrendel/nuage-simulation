@@ -19,6 +19,13 @@ static inline V flux(V vel,const float*c,long s){
   V a=lit(c-2*s), b=lit(c-s), m=lit(c), p=lit(c+s), g=m-b;
   return vel*pos(vel,b+lim(b-a,g),m-lim(p-m,g));
 }
+// Le vent, lui, n'a pas besoin de limiteur : centre d'ordre 4, avec un quart de la diffusion de l'ordre 3 (Skamarock et Gassmann 2011).
+// Les tourbillons gardent ainsi leur force.
+static inline V flux_vent(V vel,const float*c,long s){
+  V a=lit(c-2*s), b=lit(c-s), m=lit(c), p=lit(c+s);
+  return (vel*(tous(7)*(b+m)-(a+p))+vabs(vel)*tous(.25f)*(p-a-tous(3)*(m-b)))*tous(1/12.f);
+}
+#define FLUX(vent,vel,c,s) ((vent)?flux_vent(vel,c,s):flux(vel,c,s))
 // Part liquide du nuage : tout liquide au-dessus de -5 degres, tout en cristaux sous -35, melange entre les deux
 static inline float liquide(float T){ return fminf(fmaxf((T-238.15f)/30,0),1); }
 static inline float qsat(float T,float p){
@@ -61,12 +68,12 @@ void condense(int nx,int ny,int nz,const float*th,const float*q,float*ql,float*d
 }
 
 // Bilan d'une rangee : sortie = c + a0*(avant-c) - K*transport, forme sans derive d'arrondi. fy, fz : flux deja connus sur les faces du bas.
-static inline void rangee(int nx,const float*c,const float*avant,float*sortie,const float*vx,const float*vy,const float*vz,
+static inline __attribute__((always_inline)) void rangee(const int vent,int nx,const float*c,const float*avant,float*sortie,const float*vx,const float*vy,const float*vz,
                           long Y,long Z,float ir,float hdt,float a0,float*fx,float*fy,float*fz){
-  for(int i=0;i<=nx;i+=W) ecrit(fx+i,flux(lit(vx+i),c+i,1));
+  for(int i=0;i<=nx;i+=W) ecrit(fx+i,FLUX(vent,lit(vx+i),c+i,1));
   V R=tous(ir), K=tous(hdt), A=tous(a0);
   for(int i=0;i<nx;i+=W){
-    V y=flux(lit(vy+i),c+i+Y,Y), z=flux(lit(vz+i),c+i+Z,Z), d=lit(fx+i+1)-lit(fx+i)+y-lit(fy+i)+(z-lit(fz+i))*R;
+    V y=FLUX(vent,lit(vy+i),c+i+Y,Y), z=FLUX(vent,lit(vz+i),c+i+Z,Z), d=lit(fx+i+1)-lit(fx+i)+y-lit(fy+i)+(z-lit(fz+i))*R;
     V a=lit(c+i); ecrit(sortie+i,a+(A*(lit(avant+i)-a)-K*d)); ecrit(fy+i,y); ecrit(fz+i,z);
   }
 }
@@ -99,8 +106,8 @@ void etape(int nx,int ny,int nz,float dx,float dt,float a0,const float**s,const 
       for(int f=0;f<7;f++){
         int m=f<3?f:3; if(f==2&&!k) continue;
         if(kprec!=k-1||(f==2&&k==1)) for(int j=0;j<ny;j++) for(int i=0;i<nx;i+=W){
-          long o=I(k,j,i); ecrit(fz+(f*ny+j)*L+i,flux(vit_z(m,w+o,X,Y,Z,rf+k),s[f]+o,Z)); }
-        for(int i=0;i<nx;i+=W){ long o=I(k,0,i); ecrit(fy+f*L+i,flux(vit_y(m,v+o,X,Y,Z,RW,RB),s[f]+o,Y)); }
+          long o=I(k,j,i); ecrit(fz+(f*ny+j)*L+i,FLUX(f<3,vit_z(m,w+o,X,Y,Z,rf+k),s[f]+o,Z)); }
+        for(int i=0;i<nx;i+=W){ long o=I(k,0,i); ecrit(fy+f*L+i,FLUX(f<3,vit_y(m,v+o,X,Y,Z,RW,RB),s[f]+o,Y)); }
       }
       kprec=k;
       for(int j=0;j<ny;j++){
@@ -111,7 +118,7 @@ void etape(int nx,int ny,int nz,float dx,float dt,float a0,const float**s,const 
         for(int f=0;f<7;f++){
           int m=f<3?f:3; if(f==2&&!k) continue;
           if(f<=3) for(int i=0;i<nx;i+=W) ecrit(vz+i,vit_z(m,w+o+Z+i,X,Y,Z,rf+k+1));
-          rangee(nx,s[f]+o,avant[f]+o,out[f]+o,m==3?u+o:vx[m],m==3?v+o+Y:vy[m],vz,Y,Z,1/(f==2?rf[k]:r[k]),a1/dx,a0,
+          rangee(f<3,nx,s[f]+o,avant[f]+o,out[f]+o,m==3?u+o:vx[m],m==3?v+o+Y:vy[m],vz,Y,Z,1/(f==2?rf[k]:r[k]),a1/dx,a0,
                  fx,fy+f*L,fz+(f*ny+j)*L);
         }
         if(k){                                                       // flottabilite : l'air chaud et humide monte, l'eau pese
@@ -173,14 +180,42 @@ float fuite(int nx,int ny,const int*sol,int ksol,const float*w){
   return m;
 }
 
-// Avec un vent venu d'ailleurs, l'air des bords gauche et droit est ramene peu a peu a son etat d'origine : c'est de l'air
+void bords(int nx,int ny,int nz,float*a,int est_w);
+// Rotation de la Terre (f, en 1/s). Le vent de base u0, v0 est deja en equilibre avec la pression a grande echelle : seul l'ecart tourne.
+void coriolis(int nx,int ny,int nz,float fdt,float*u,float*v,const float*u0,const float*v0){
+  TAILLES;
+  #pragma omp parallel for
+  for(int k=0;k<nz;k++) for(int j=0;j<ny;j++) SIMD for(int i=0;i<nx;i++){ long o=I(k,j,i); u[o]+=fdt*(.25f*(v[o]+v[o-X]+v[o+Y]+v[o+Y-X])-v0[k]); }
+  bords(nx,ny,nz,u,0);
+  #pragma omp parallel for
+  for(int k=0;k<nz;k++) for(int j=0;j<ny;j++) SIMD for(int i=0;i<nx;i++){ long o=I(k,j,i); v[o]-=fdt*(.25f*(u[o]+u[o-Y]+u[o+X]+u[o+X-Y])-u0[k]); }
+  bords(nx,ny,nz,v,0);
+}
+
+// Mer a Ts (K) : plus le vent souffle, plus elle donne chaleur et vapeur, et plus elle freine. accel : voir ECHELLE dans nuage.py.
+void mer(int nx,int ny,float dx,float dt,float accel,float Ts,float t00,float ex,float p,float r,float*u,float*v,const float*th,const float*dth,const float*q,const float*ql,
+         float*chaleur,float*vapeur){
+  TAILLES; float qs=.98f*qsat(Ts,p+r*G*.5f*dx);
+  #pragma omp parallel for
+  for(int j=0;j<ny;j++) for(int i=0;i<nx;i++){
+    long m=(long)j*nx+i, o=I(0,j,i); float a=.5f*(u[o]+u[o+X]), b=.5f*(v[o]+v[o+Y]), V=sqrtf(a*a+b*b+4), C=1.3e-3f*V*r*accel;
+    chaleur[m]=C*CP*(Ts-(th[o]+dth[o]+t00)*ex-G/CP*.5f*dx); vapeur[m]=C*(qs-q[o]+ql[o]);
+  }
+  #pragma omp parallel for
+  for(int j=0;j<ny;j++) for(int i=0;i<nx;i++){
+    long o=I(0,j,i); float V=sqrtf(u[o]*u[o]+v[o]*v[o]), C=1e-3f*fminf(.8f+.065f*V,1.9f), f=1/(1+dt*accel*C*V/dx); u[o]*=f; v[o]*=f;
+  }
+}
+
+// Avec un vent venu d'ailleurs, l'air des bords gauche et droit (et des quatre cotes si quatre) est ramene peu a peu a son etat d'origine : c'est de l'air
 // neuf qui arrive, pas celui qui vient de franchir la montagne. Renvoie l'eau apportee, en kg par maille au sol.
-double renouvelle(int nx,int ny,int nz,float dx,float dt,float**s,const float*r,const float*u0,const float*th0,const float*q0){
+double renouvelle(int nx,int ny,int nz,float dx,float dt,float**s,const float*r,const float*u0,const float*v0,const float*th0,const float*q0,int quatre){
   TAILLES; int bande=nx/12; double eau=0;
   #pragma omp parallel for reduction(+:eau)
-  for(int k=0;k<nz;k++) for(int j=0;j<ny;j++) for(int b=-bande;b<bande;b++){
-    long o=I(k,j,(b+nx)%nx); float x=fabsf(b+.5f)/bande, a=dt/90*(1-x*x); if(a>1) a=1;
-    float cible[7]={u0[k],0,0,th0[k],q0[k],0,0}, avant=s[4][o]+s[5][o]+s[6][o];
+  for(int k=0;k<nz;k++) for(int j=0;j<ny;j++) for(int i=0;i<nx;i++){
+    int e=i<nx-1-i?i:nx-1-i; if(quatre){ int g=j<ny-1-j?j:ny-1-j; if(g<e) e=g; } if(e>=bande) continue;
+    long o=I(k,j,i); float x=(e+.5f)/bande, a=dt/90*(1-x*x); if(a>1) a=1;
+    float cible[7]={u0[k],v0[k],0,th0[k],q0[k],0,0}, avant=s[4][o]+s[5][o]+s[6][o];
     for(int f=0;f<7;f++) s[f][o]+=a*(cible[f]-s[f][o]);
     eau+=(s[4][o]+s[5][o]+s[6][o]-avant)*r[k]*dx;
   }
@@ -284,7 +319,7 @@ static double chute(int nx,int ny,int nz,float dx,float dt,float*restrict a,cons
 // Chaque echange garde l'energie CP*T + LV*vapeur - LF*glace : d'ou la regle unique appliquee a th a la fin.
 // charge : electricite separee par les chocs gresil-cristaux en presence d'eau surfondue (unites arbitraires, par m2).
 double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*restrict q,const float*restrict ql,const float*restrict dth,
-             float*restrict qr,float*restrict qg,const float*ex,const float*p,const float*r,float t00,float force,float seuil,const float*froid,const int*relief,double*charge){
+             float*restrict qr,float*restrict qg,const float*ex,const float*p,const float*r,float t00,float force,float seuil,float accel,const float*froid,const int*relief,double*charge){
   TAILLES; double Q=0;
   #pragma omp parallel for reduction(+:Q)
   for(int k=0;k<nz;k++) for(int j=0;j<ny;j++) for(int i=0;i<nx;i++){
@@ -295,7 +330,8 @@ double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*rest
       float f=liquide(T), l=f*x, c=x-l, G8=powf(g,.875f);
       float P=force*(1e-3f*fmaxf(l-seuil,0)+2.2f*l*powf(R,.875f))*dt;                 // gouttelettes -> pluie
       float A=force*(2.2f*l*G8+.3f*c*G8                                                // givrage, capture de cristaux
-              +1e-3f*expf(.025f*fminf(Tc,0))*fmaxf(c-seuil,0))*dt;                     // cristaux agglomeres en neige
+              +1e-3f*expf(.025f*fminf(Tc,0))*fmaxf(c-8e-5f/r[k],0)                    // cristaux agglomeres en neige au-dela de 0,08 g/m3 (Hong 2004)
+              +accel*2.5e-4f*c)*dt;                                                    // les autres tombent de leur voile en une heure environ
       float s=P+A>x?x/(P+A):1; R+=s*P; g+=s*A; dq-=s*(P+A);
       if(l>1e-5f) Q+=r[k]*r[k]*g0*c*dx*dt;
     } else {
@@ -308,7 +344,7 @@ double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*rest
       }
     }
     if(Tc<-5&&R>0){ float e=R*(1-expf(-dt*(Tc<-20?.05f:.008f))); R-=e; g+=e; }          // la pluie gele
-    if(Tc>0&&g>0){ float e=fminf(g,CP*Tc/LF*(1-expf(-dt/60))); g-=e; R+=e; }             // la glace fond
+    if(Tc>0&&g>0){ float e=fminf(g,fminf(CP*Tc/LF*(1-expf(-dt/60)),g*dt/(100*powf(1e4f*r[k]*g,.35f)+dt))); g-=e; R+=e; }   // la glace fond ; plus il y en a, plus les grelons sont gros et resistent
     dq+=qr[o]+qg[o]-(R+g)-dq;                                                          // bilan d'eau exact
     qr[o]=R; q[o]+=dq; th[o]+=(-LV*dq+LF*(g-qg[o]))/(CP*ex[k])-dt*froid[k]; qg[o]=g;
   }

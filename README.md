@@ -11,13 +11,59 @@ sudo apt install gcc ffmpeg
 pip install -r requirements.txt
 ```
 
-## Utiliser
+## Le plus simple : le panneau
+
+```bash
+python3 panneau.py           # ouvre les réglages dans le navigateur
+```
+
+Choisis une scène, règle, calcule, visite. La page n'est visible que de ta machine.
+
+## Une scène prête par phénomène
+
+```bash
+python3 scenes.py            # la liste : tornade, cyclone, grêle, averse, orage de nuit, farfadet...
+python3 scenes.py tornade    # calcule, place la caméra, le soleil et le bon moment
+python3 visite.py
+```
+
+La même liste est dans le panneau, sous « À observer ». Les tempêtes sont simulées, les phénomènes électriques se montrent sur un orage de l'atlas.
+
+## Tornades et cyclones
+
+Ils ne sont pas dessinés d'avance : change les conditions et ils n'apparaissent plus.
+
+- **Cyclone** : mer chaude, rotation de la Terre, léger tourbillon de départ. Avec une mer à 22 °C ou un vent cisaillé, il ne prend pas ; à l'équateur, il s'affaiblit au bout de quelques heures.
+  Il est **réduit dix fois** (`ECHELLE`) : distances et durées divisées par 10, rotation de la Terre et échanges avec la mer multipliés d'autant, comme
+  dans la méthode DARE (Kuang 2005). Un vrai cyclone demanderait un domaine de 800 km.
+- **Tornade** : on regarde de près sous un orage qui tourne. L'air instable et cette rotation large (12 m/s à 1,5 km) sont donnés, le resserrement ne l'est pas.
+  L'entonnoir est plus fin que la grille : sa place et sa largeur sont tirées du tourbillon simulé, là où la pression baisse assez pour que l'air se condense.
+- **Supercellule** : l'orage entier, avec le vent qui change en montant. Il tourne, mais une tornade y reste rare, comme en vrai.
+
+## Un monde entier
+
+```bash
+python3 monde.py             # deux heures au-dessus d'une terre chaude, puis : python3 visite.py
+python3 monde.py 12 45       # ailleurs : latitude, longitude
+python3 planete.py           # la météo de toute la planète, dans rendu/planete.png
+```
+
+- **La planète** est une vraie sphère, sans pôle ni couture. L'air et l'eau y passent d'une maille à l'autre sans perte : pluie, évaporation, sol, rivières, mer.
+- **Autour de toi**, un domaine fin fait naître les nuages d'après cette météo. Il te suit et rend sa pluie à la planète, qui tient les comptes.
+- Elle est dix fois plus petite que la Terre (4 000 km de tour) et tourne dix fois plus vite sur elle-même, pour garder les mêmes tempêtes. Le jour dure 24 h.
+  `RAYON`, `ROTATION`, `JOUR`, `SAISON` et `MERS` se règlent en tête de `planete.py`.
+- Le relief est provisoire. Pour mettre le tien, il suffit d'une fonction `altitude` qui rend toujours la même hauteur au même endroit.
+
+## En ligne de commande
 
 ```bash
 python3 nuage.py             # calcule un cumulus -> nuage.npz et nuage.png
 python3 nuage.py orage       # ou un orage, avec enclume de glace, pluie et éclairs
 python3 nuage.py foehn       # ou un vent humide qui franchit une chaîne
 python3 nuage.py journee     # ou 24 heures : soleil qui tourne, brises de pente, nuages d'après-midi, nuit
+python3 nuage.py tornade     # ou supercellule, ou cyclone
+python3 atlas.py Altocumulus lenticularis   # ou n'importe quel nuage, dessiné d'après son nom
+python3 atlas.py --liste     # tous les noms possibles
 python3 visite.py            # se promener dedans
 python3 visite.py --image    # rendu/image.png
 python3 visite.py --video    # rendu/video.mp4
@@ -33,12 +79,29 @@ il naît des écarts de température et d'humidité. `RESOLUTION` doit être un 
 | Espace / Ctrl gauche | monter / descendre |
 | Flèches | déplacer le soleil |
 | `+` / `-` | nuage plus ou moins opaque |
-| E | déclencher un éclair |
+| E / N | déclencher un éclair / changer de phénomène électrique |
+| P / R | lecture ou pause / marche arrière |
+| Page haut / Page bas | accélérer / ralentir le temps (de 1/16 à 16 fois) |
+| X / C | image précédente / suivante |
+| Début / Fin | aller au début / à la fin |
+| Clic maintenu | glisser dans la barre du temps |
 | J | remettre le soleil à l'heure simulée (journée) |
-| P / F / Échap | lecture / photo / quitter |
+| F / Échap | photo / quitter |
 
-Le tonnerre est calculé d'après la forme de l'éclair et ta distance. Il est joué par `pw-play`, `paplay` ou `aplay`,
-présents sur la plupart des Linux. `SON = 0` le coupe, `BRUME` règle les rayons de soleil.
+Le son est calculé, rien n'est enregistré : vent, pluie, grêle et grondement de la tornade d'après ce qui se passe autour de la caméra, tonnerre d'après
+la forme de l'éclair et ta distance. Il passe par `pacat`, `pw-play`, `paplay` ou `aplay`, présents sur la plupart des Linux, et par la bande-son des vidéos. `SON = 0` le coupe, `BRUME` règle les rayons de soleil.
+
+## L'atlas
+
+`atlas.py` ne simule rien : il **dessine** un nuage d'après son nom officiel (OMM), avec ses espèces, variétés, particularités,
+nuages annexes et origines. Les codes marchent aussi (`Ac str tr un`), comme les noms courants (`mammatus`, `mer de nuages`).
+Un nom que l'OMM n'admet pas est refusé. Un nuage né d'un autre (`Stratocumulus cumulogenitus`) se transforme au fil du temps.
+
+## Les phénomènes électriques
+
+`PHENOMENE` dans `visite.py`, la touche N ou le panneau : éclairs dans le nuage, de nuage à nuage, vers l'air, vers le sol (négatif, positif,
+par ciel bleu), ascendant, araignée, en chapelet, en nappe, de chaleur, de panache, en boule, feu de Saint-Elme, et au-dessus des orages :
+farfadets, halo, elfe, jet bleu, jet géant. Un elfe dure 1 ms et un farfadet 10 ms : ils sont étirés pour être visibles.
 
 ## Vérifier
 
@@ -46,6 +109,10 @@ présents sur la plupart des Linux. `SON = 0` le coupe, `BRUME` règle les rayon
 python3 nuage.py --test      # base du nuage, eau et énergie conservées, air au repos
 python3 nuage.py --equilibre # à la longue, pluie = évaporation (quelques minutes)
 python3 visite.py --test     # lumière renvoyée par une couche nuageuse
+python3 atlas.py --test      # noms admis et refusés
+python3 scenes.py --test ; python3 son.py
+python3 planete.py --test ; python3 monde.py --test   # conservation, tour du monde
+python3 carte.py             # la carte graphique trouve-t-elle le meme resultat que le processeur, et combien de fois plus vite
 ```
 
 ## Fichiers
@@ -53,6 +120,10 @@ python3 visite.py --test     # lumière renvoyée par une couche nuageuse
 - `nuage.py`, `nuage.c` : simulation de l'air, de l'eau, de la pluie et de la glace
 - `simd.h` : calcul vectoriel AVX2 ou AVX-512 (processeur de 2015 ou plus récent)
 - `lumiere.c` : ombre et diffusion de la lumière (soleil, ciel, éclairs) dans le nuage
+- `atlas.py` : dessin des nuages de l'atlas ; `electrique.py` : phénomènes électriques
+- `scenes.py` : scènes prêtes à observer ; `son.py` : vent, pluie, grêle
+- `carte.py`, `nuage.comp` : la même simulation sur la carte graphique (OpenGL 4.3), utilisée d'office si elle est là ; `CARTE = 0` garde le processeur
+- `planete.py`, `planete.c` : la planète ; `monde.py` : le domaine fin qui suit le joueur
 - `visite.py`, `visite.glsl` : rendu sur la carte graphique
 - `vdb.py` : export VDB facultatif pour Unreal, Blender ou Houdini
   (`sudo apt install python3-openvdb`, puis `/usr/bin/python3 vdb.py`)
