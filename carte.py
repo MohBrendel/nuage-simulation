@@ -3,7 +3,7 @@ import os
 import numpy as np
 
 ICI = os.path.dirname(os.path.abspath(__file__))
-NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE GLISSE MOYENNE AJOUTE".split()
+NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE GLISSE MOYENNE AJOUTE FOND".split()
 f32 = lambda a: np.ascontiguousarray(a, np.float32)
 
 
@@ -16,16 +16,22 @@ def contexte():
         except Exception: pass
 
 
+def largeurs(n, etire):
+    """Largeur de chaque maille, en mailles du centre. etire = 0 : toutes egales ; 4 : quatre fois plus larges au bord."""
+    if not etire: return np.ones(n)
+    return np.diff(np.sinh(etire * (np.arange(n + 1) / n - .5))) * n / etire
+
+
 class Carte:
-    def __init__(self, ctx, etat, profils, surface, relief, nz, n, H, mer=False, **constantes):
+    def __init__(self, ctx, etat, profils, surface, relief, nz, n, H, mer=False, etire=0., **constantes):
         """etat : 7 champs avec leurs bords. profils : r rf tv0 ex p froid eponge u0 v0 th0 q0. surface : chaleur vapeur mouille Ts profond capacite soleil."""
-        self.ctx, self.n, self.nz, self.H, self.N = ctx, n, nz, H, n * n * nz; code = open(os.path.join(ICI, "nuage.comp"), encoding="utf-8").read()
+        self.ctx, self.n, self.nz, self.H, self.N, self.largeurs = ctx, n, nz, H, n * n * nz, largeurs(n, etire); self.etire = etire; code = open(os.path.join(ICI, "nuage.comp"), encoding="utf-8").read()
         noms = "".join(f"#define {k} {i}\n" for i, k in enumerate(NOYAUX)) + ("#define MER\n" if mer else "")
         self.p = {k: ctx.compute_shader(f"#version 430\n{noms}#define NOYAU {k}\n{code}") for k in NOYAUX}
         place = self.multigrille(profils, relief)
         vide = lambda taille: ctx.buffer(np.zeros(taille, np.float32))
         self.etat = ctx.buffer(np.concatenate([self.coeur(a).ravel() for a in etat])); self.A, self.B = (ctx.buffer(reserve=self.etat.size) for _ in range(2))
-        self.eau, self.phi, self.rhs, self.compte = vide(2 * self.N), vide(place), vide(place), vide(4 * n * n); self.profils = ctx.buffer(self.colonnes(profils))
+        self.eau, self.phi, self.rhs, self.compte = vide(2 * self.N), vide(place), vide(place), ctx.buffer(np.concatenate([np.zeros(4 * n * n), np.full((n // 8)**2, 1e6)]).astype(np.float32)); self.profils = ctx.buffer(self.colonnes(profils))
         self.surf = ctx.buffer(np.stack([f32(a) for a in surface])); self.vmax = ctx.buffer(np.zeros(1, np.uint32))
         for i, b in ((3, self.eau), (4, self.profils), (5, self.phi), (6, self.rhs), (7, self.niv), (8, self.surf), (9, self.compte), (10, self.vmax)): b.bind_to_storage_buffer(i)
         self.regles, self.chrono = {}, None
@@ -34,11 +40,11 @@ class Carte:
 
     def multigrille(self, profils, relief):
         """Niveaux de la multigrille : on divise par deux tant que c'est possible. Rend la taille totale."""
-        self.niveaux, m, mz, place, r, rf, h, niv, o = [], self.n, self.nz, 0, f32(profils[0]), f32(profils[1]), f32(relief), [], 0
+        self.niveaux, m, mz, place, r, rf, h, niv, o = [], self.n, self.nz, 0, f32(profils[0]), f32(profils[1]), f32(relief), [], 0; l = self.largeurs
         while True:
-            self.niveaux.append(dict(m=m, mz=mz, o_ici=place, o_prof=o, o_sol=o + 2 * mz + 1, h_max=float(h.max()))); niv += [r[:mz], rf[:mz + 1], h.ravel()]; o += 2 * mz + 1 + m * m; place += m * m * mz
+            self.niveaux.append(dict(m=m, mz=mz, o_ici=place, o_prof=o, o_sol=o + 2 * mz + 1, h_max=float(h.max()))); niv += [r[:mz], rf[:mz + 1], h.ravel(), f32(1 / l), f32(2 / (l + np.roll(l, 1)))]; o += 2 * mz + 1 + m * m + 2 * m; place += m * m * mz
             if m % 2 or mz % 2 or min(m, mz) <= 4: break
-            m, mz, r, rf, h = m // 2, mz // 2, r[:mz].reshape(-1, 2).mean(1), rf[:mz + 1:2], h.reshape(m // 2, 2, m // 2, 2).mean((1, 3)) / 2
+            l = l.reshape(-1, 2).mean(1); m, mz, r, rf, h = m // 2, mz // 2, r[:mz].reshape(-1, 2).mean(1), rf[:mz + 1:2], h.reshape(m // 2, 2, m // 2, 2).mean((1, 3)) / 2
         niv = np.concatenate(niv)
         if hasattr(self, "niv"): self.niv.write(niv)
         else: self.niv = self.ctx.buffer(niv)
@@ -51,7 +57,7 @@ class Carte:
         self.profils.write(self.colonnes(profils)); self.multigrille(profils, relief)
 
     def glisse(self, pas):
-        self.A.bind_to_storage_buffer(2); self.va("GLISSE", self.etat, pas=tuple(map(int, pas))); self.etat, self.A = self.A, self.etat; self.pression = 0.
+        self.A.bind_to_storage_buffer(2); self.va("GLISSE", self.etat, pas=tuple(map(int, pas))); self.etat, self.A = self.A, self.etat; self.pression = 0.; self.compte.write(np.full((self.n // 8)**2, 1e6, np.float32), 16 * self.n**2)      # la carte des pluies n'a pas glisse
 
     def moyennes(self):
         """u, v, th, q moyens a chaque hauteur, hors de la roche."""
@@ -74,9 +80,9 @@ class Carte:
             self.chrono.setdefault(nom, []).append(q)
         self.ctx.memory_barrier()
 
-    def projette(self, s, duree=0., cycles=2):
-        """Retire la partie du vent qui comprimerait l'air. duree : du sous-pas, pour repartir de la pression precedente."""
-        self.va("DIVERGE", s); a = self.niveaux[0]; self.va("ZERO", h_=duree / self.pression if duree and self.pression else 0., **a); self.pression = duree
+    def projette(self, s, duree=0., cycles=1):
+        """Retire la partie du vent qui comprimerait l'air. duree : du sous-pas, pour repartir de la pression precedente : un seul cycle suffit alors."""
+        self.va("DIVERGE", s); a = self.niveaux[0]; self.va("ZERO", h_=duree / self.pression if self.pression else 0., **a); cycles = cycles if self.pression else 2; self.pression = duree
         for _ in range(cycles): self.cycle(0)
         self.va("CORRIGE", s, **a)
 
@@ -85,7 +91,7 @@ class Carte:
 
     def cycle(self, i):
         a = self.niveaux[i]
-        if i == len(self.niveaux) - 1: return self.lisse(a, 2 * max(a["m"], a["mz"]), 1.6)
+        if i == len(self.niveaux) - 1: return self.va("FOND", forme=(1, 1, 1), couleur=4 * max(a["m"], a["mz"]), h_=1.6, **a) if a["m"]**2 * a["mz"] <= 4096 else self.lisse(a, 2 * max(a["m"], a["mz"]), 1.6)
         b = self.niveaux[i + 1]; bas = dict(M=b["m"], MZ=b["mz"], o_bas=b["o_ici"])
         self.lisse(a, 2); self.va("DESCEND", forme=(b["m"], b["m"], b["mz"]), **a, **bas); self.cycle(i + 1)
         self.va("MONTE", forme=(a["m"], a["m"], a["mz"]), **a, **bas); self.lisse(a, 2)
@@ -99,13 +105,13 @@ class Carte:
         """Un pas de temps. terre : le sol a sa propre temperature ; bords : 1 l'air se renouvelle a gauche et a droite, 2 des quatre cotes."""
         va, e = self.va, self.etat; pose = lambda **v: [self.regle(p, v) for p in self.p.values()]; pose(dt=dt)
         if terre or self.u["Tmer"]: self.condense(); va("ECHANGES", e)
+        if bords: va("RENOUVELLE", e, quatre=bords - 1)              # avant le pas : sa projection remet aussi les bords d'accord
         if frotte: va("FREINE", e, repere=tuple(map(float, repere)))
         if corio: va("TOURNE", e, couleur=0, corio=corio * dt); va("TOURNE", e, couleur=1, corio=corio * dt)
         for depart, sortie, a0, part in ((e, self.A, 0., 1.), (self.A, self.B, .75, .25), (self.B, self.A, 1 / 3, 2 / 3)):
             va("CONDENSE", depart); e.bind_to_storage_buffer(1); sortie.bind_to_storage_buffer(2)
-            va("ETAPE", depart, a0=a0, eponge=dt if a0 == 1 / 3 else 0.); self.projette(sortie, part * dt, 1 if a0 != 1 / 3 else 2)
+            va("ETAPE", depart, a0=a0, eponge=dt if a0 == 1 / 3 else 0.); self.projette(sortie, part * dt, 2 if corio and a0 == 1 / 3 else 1)
         self.etat, self.A = self.A, self.etat; va("CONDENSE", self.etat); va("PLUIE", self.etat)
-        if bords: garde = self.pression; va("RENOUVELLE", self.etat, quatre=bords - 1); self.ctx.copy_buffer(self.B, self.phi, 4 * self.N); self.projette(self.etat); self.ctx.copy_buffer(self.phi, self.B, 4 * self.N); self.pression = garde
 
     def decale(self, dF): self.va("DECALE", self.etat, saute=tuple(map(float, dF)))
 
@@ -119,7 +125,7 @@ class Carte:
         for a, b in zip((*etat, ql, dth), (*x, *y)): a[H:-H] = np.pad(b, ((0, 0), (H, H), (H, H)), mode="wrap")
         return np.frombuffer(self.phi.read(4 * self.N), np.float32).reshape(forme)
 
-    def comptes(self): return np.frombuffer(self.compte.read(), np.float32).reshape(4, -1).sum(1, dtype=np.float64)      # kg/m2 cumules, par colonne
+    def comptes(self): return (np.frombuffer(self.compte.read(16 * self.n**2), np.float32).reshape(4, self.n, self.n) * np.outer(self.largeurs, self.largeurs)).sum((1, 2), dtype=np.float64)      # kg/m2 cumules, par colonne
 
 
 def compare(noms=("tornade", "orage", "journee", "cyclone", "supercellule"), n=32):
