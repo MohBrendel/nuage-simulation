@@ -13,6 +13,7 @@ Besoin de : gcc, et des modules Python numpy, scipy, matplotlib.
 import ctypes, json, os, subprocess, sys, time
 from types import SimpleNamespace
 import numpy as np
+import carte
 
 # ============================ REGLAGES ============================
 REGLAGES = dict(
@@ -46,6 +47,7 @@ REGLAGES = dict(
     RESOLUTION        = 96,    # cellules par cote. multiple de 16 : 64 = brouillon, 96 = normal, 192 = fin
     LARGEUR           = 6400,  # m
     HAUTEUR           = 6000,  # m
+    CARTE             = 1,     # 1 : calcul sur la carte graphique si elle le permet, sinon processeur. 0 : toujours le processeur
     GRAINE            = 1,     # change la forme du nuage, pas la meteo
 )
 ORAGE = dict(                  # remplace les valeurs ci-dessus avec : python3 nuage.py orage
@@ -270,6 +272,13 @@ def simule(bavard=True, **modifs):
 
     projette(etat)
     eau = lambda: float((rho[:, None, None] * sum(a[dedans].astype(np.float64) for a in etat[4:])).sum() * d**3)
+    ctx = carte.contexte() if c.CARTE else None
+    if ctx and (c.CARTE == 2 or not any(m in ctx.info["GL_RENDERER"] for m in ("llvmpipe", "softpipe"))):         # une carte simulee par le processeur serait plus lente que nuage.c
+        nul = np.zeros((n, n), np.float32)
+        gpu = carte.Carte(ctx, etat, (rf, rff, tv0, exf, pf, froid, eponge, u0, v0, th0 - t00, q0), (chaleur, vapeur, mouille, Ts, profond, capacite, nul) if jour else (chaleur, vapeur, plaine, nul, nul, nul + 1, nul), sol, nz, n, H,
+                          mer=c.MER is not None, dx=d, t00=t00, force=c.PLUIE, seuil=c.SEUIL_PLUIE * 1e-3, echelle=c.ECHELLE, Tmer=0. if c.MER is None else c.MER + 273.15, diffus=0.)
+        if bavard: print("Calcul sur la carte graphique :", ctx.info["GL_RENDERER"], flush=True)
+    else: gpu = None
     eau0, apport, tombe, neuf = eau(), 0., 0., 0.; lib.renouvelle.restype = ctypes.c_double
     charge, charge_avant = ctypes.c_double(0), 0.
     # Champs gardes pour la visite : nuage, pluie et glace (moitie de resolution), vent (quart)
@@ -278,12 +287,25 @@ def simule(bavard=True, **modifs):
     pluies, glaces = (np.zeros((nb, nz // 2, n // 2, n // 2), np.float16) for _ in range(2))
     vent = np.zeros((nb, 3, nz // 4, n // 4, n // 4), np.float16); humide = np.zeros((nb, nz // 4, n // 4, n // 4), np.float16)
     garde = lambda a, m, f, s: lib.garde(*dims, m, cf(f), *ptr(a), s.ctypes.data_as(ctypes.POINTER(ctypes.c_ushort)))
+    def suit(tranche):
+        """Suit l'ascendance qui tourne le plus, pour qu'elle reste au milieu. Rend le changement de vitesse du point de vue."""
+        nonlocal lieu
+        a, b, e = tranche; ou = lieu[0] if lieu else (0, 0); poids = (np.maximum(e, 0) * np.maximum(np.gradient(b, axis=1) - np.gradient(a, axis=0), 0))**2 * np.exp(-(np.hypot(X - ou[0], Y - ou[1]) / 5000)**2 / 2); m = poids.sum()
+        ici = (np.array([(X * poids).sum(), (Y * poids).sum()]) / m if m > 0 else np.zeros(2)) if t > 600 else np.zeros(2); duree = max(t - (lieu[1] if lieu else -1), 1)
+        vite = (ici - lieu[0]) / duree if lieu else np.zeros(2); lieu = ici, t
+        dF = np.clip(duree * (ici / 400**2 + 2 * np.clip(vite, -15, 15) / 400), -.03 * duree, .03 * duree).astype(np.float32); F[:] += dF; u0[:] -= dF[0]; v0[:] -= dF[1]
+        return dF
+
     eclairs, cumul, vents, resume, suivi, axes, bases = [], [], [], [], [], [], []
     t, pas, debut, temps, wmax, annonce = 0., 0, time.time(), [], 0., 0
     fin = c.DUREE * 60
     while True:
         if t >= len(temps) * c.INTERVALLE - 1e-6:
-            condense(etat); u, v, w, th, q, qr, qg = etat
+            if gpu:
+                presse[0] = gpu.lit(etat, ql, dth); tombe, charge.value, neuf, recu = gpu.comptes() * d**2; wmax = max(wmax, float(etat[2].max())); apport = recu if jour or c.MER is not None else t * float(vapeur.sum(dtype=np.float64)) * d**2
+                if jour: Ts[:] = np.frombuffer(gpu.surf.read(), np.float32).reshape(7, n, n)[3]
+            else: condense(etat)
+            u, v, w, th, q, qr, qg = etat
             m = len(temps); temps.append(t / 60)
             if not np.isfinite(w.sum(dtype=np.float64)): sys.exit("Calcul instable : essaie des reglages moins extremes.")
             resume.append((float(ql[dedans].sum(dtype=np.float32)) * 1000, float(ql.max()) * 1000))         # masse et maximum du nuage
@@ -313,7 +335,7 @@ def simule(bavard=True, **modifs):
                 print(f"{t/60:4.0f} min | montee max {w.max():5.1f} m/s | eau liquide max "
                       f"{ql.max()*1000:4.2f} g/kg | glace {qg.max()*1000:4.1f} g/kg | pluie {tombe/c.LARGEUR**2:5.2f} mm | {f:4.1f} eclairs/min | au sol : vent {suivi[-1][0]:3.0f} m/s, pression {suivi[-1][1]:+5.1f} hPa, rotation {suivi[-1][2]:.3f} /s | {time.time()-debut:4.0f} s", flush=True)
         if t >= fin - 1e-6: break
-        vit = lib.vitesse(*dims, *ptr(*etat[:3]))
+        vit = gpu.vitesse() if gpu else lib.vitesse(*dims, *ptr(*etat[:3]))
         if jour:
             if t - quand >= 300:                                                        # soleil et ombres des montagnes, toutes les 5 minutes
                 quand = t; haut, _, s = position_soleil(c.HEURE + t / 3600, c.LATITUDE, c.JOUR); direct = np.zeros((n, n), np.float32); diffus = 0.
@@ -321,19 +343,21 @@ def simule(bavard=True, **modifs):
                     lum.ombre_relief(ctypes.c_int(256), cf(4 * c.LARGEUR / 256), *ptr(petit, f32(s), ombre))
                     masse_air = 1 / (s[2] + .15 * (haut + 3.885)**-1.253); fort = 1361 * .7**(masse_air**.678)
                     direct = f32(fort * np.maximum(s[2] - s[0] * pente[0] - s[1] * pente[1], 0) * ombre[np.ix_(vers_petit, vers_petit)]); diffus = .12 * 1361 * s[2] + 5
-            condense(etat)
+                if gpu: gpu.surf.write(direct, 24 * n * n); [gpu.regle(q_, {"diffus": diffus}) for q_ in gpu.p.values()]
+            if not gpu: condense(etat)
         dt = min(1. * d / max(vit, 1e-6), 20., len(temps) * c.INTERVALLE - t, fin - t)
+        if gpu:
+            if F.any() and tempete and not jour and pas % 10 == 0: dF = suit(gpu.tranche(int(4000 / d))); gpu.decale(dF)
+            gpu.pas(dt, terre=jour, frotte=bool(tempete or jour), corio=coriolis, repere=F, bords=0 if c.MER is not None or not (c.VENT or c.CISAILLEMENT) else 2 if c.CISAILLEMENT else 1)
+            if not np.isfinite(vit): sys.exit("Calcul instable : essaie des reglages moins extremes.")
+            t += dt; pas += 1; pas_p = 2 / 3 * dt; continue
         if jour: lib.surface(*dims, cf(d), cf(dt), psol, *ptr(etat[0], etat[1], etat[3], dth, etat[4], ql, exf, pf, rf), cf(t00), *ptr(direct), cf(diffus),
                              *ptr(profond, mouille, capacite, Ts, chaleur, vapeur))
         if c.MER is not None: lib.mer(*dims[:2], cf(d), cf(dt), cf(c.ECHELLE), cf(c.MER + 273.15), cf(t00), cf(ex[0]), cf(p[0]), cf(rho[0]), *ptr(etat[0], etat[1], etat[3], dth, etat[4], ql, chaleur, vapeur))
         elif tempete and not jour:                                                                  # le sol freine l'air qui bouge par rapport a lui, pas par rapport a l'orage
             etat[0][H] += F[0]; etat[1][H] += F[1]; lib.frottement(*dims[:2], cf(d), cf(dt), psol, *ptr(plaine, etat[0], etat[1])); etat[0][H] -= F[0]; etat[1][H] -= F[1]
             if F.any() and pas % 10 == 0:                                                       # on suit l'ascendance qui tourne le plus, pour qu'elle reste au milieu
-                ou = lieu[0] if lieu else (0, 0); a, b, e = (q[H + int(4000 / d), H:-H, H:-H] for q in etat[:3]); poids = (np.maximum(e, 0) * np.maximum(np.gradient(b, axis=1) - np.gradient(a, axis=0), 0))**2 * np.exp(-(np.hypot(X - ou[0], Y - ou[1]) / 5000)**2 / 2); m = poids.sum()
-                ici = (np.array([(X * poids).sum(), (Y * poids).sum()]) / m if m > 0 else np.zeros(2)) if t > 600 else np.zeros(2); duree = max(t - (lieu[1] if lieu else -1), 1)
-                vite = (ici - lieu[0]) / duree if lieu else np.zeros(2); lieu = ici, t
-                dF = np.clip(duree * (ici / 400**2 + 2 * np.clip(vite, -15, 15) / 400), -.03 * duree, .03 * duree).astype(np.float32); F += dF
-                etat[0] -= dF[0]; u0 -= dF[0]; etat[1] -= dF[1]; v0 -= dF[1]
+                dF = suit([q[H + int(4000 / d), H:-H, H:-H] for q in etat[:3]]); etat[0] -= dF[0]; etat[1] -= dF[1]
         if coriolis: lib.coriolis(*dims, cf(coriolis * dt), *ptr(etat[0], etat[1], u0, v0))
         if jour: lib.frottement(*dims[:2], cf(d), cf(dt), psol, *ptr(mouille, etat[0], etat[1])); [lib.bords(*dims, *ptr(etat[a]), 0) for a in (0, 1)]
         for depart, sortie, a0 in ((etat, A, 0), (A, B, .75), (B, A, 1/3)):               # Runge-Kutta d'ordre 3
@@ -456,6 +480,7 @@ def base_simulee(s):
 
 
 def tests():
+    REGLAGES["CARTE"] = 0                                    # la carte graphique a ses propres tests : carte.py --test
     # Valeurs de reference de l'atlas (document de conception), a 1 % pres : saturation, condensation, chute de la pluie
     melange = lambda q: 1e3 * q / (1 - q)
     for t, attendu in ((20, 14.88), (30, 27.58)): x = melange(qsat(t + 273.15, 1e5)); print(f"Vapeur maximale a {t} degC : {x:.2f} g/kg (attendu {attendu})"); assert abs(x / attendu - 1) < .01

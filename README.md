@@ -97,7 +97,7 @@ python3 nuage.py --equilibre # à la longue, pluie = évaporation (quelques minu
 python3 visite.py --test     # lumière renvoyée par une couche nuageuse
 python3 atlas.py --test      # noms admis et refusés
 python3 scenes.py --test ; python3 son.py
-python3 essai_gpu.py         # ce que gagnerait le calcul sur la carte graphique
+python3 carte.py             # la carte graphique trouve-t-elle le meme resultat que le processeur, et combien de fois plus vite
 ```
 
 ## Fichiers
@@ -107,6 +107,7 @@ python3 essai_gpu.py         # ce que gagnerait le calcul sur la carte graphique
 - `lumiere.c` : ombre et diffusion de la lumière (soleil, ciel, éclairs) dans le nuage
 - `atlas.py` : dessin des nuages de l'atlas ; `electrique.py` : phénomènes électriques
 - `scenes.py` : scènes prêtes à observer ; `son.py` : vent, pluie, grêle
+- `carte.py`, `nuage.comp` : la même simulation sur la carte graphique (OpenGL 4.3), utilisée d'office si elle est là ; `CARTE = 0` garde le processeur
 - `visite.py`, `visite.glsl` : rendu sur la carte graphique
 - `vdb.py` : export VDB facultatif pour Unreal, Blender ou Houdini
   (`sudo apt install python3-openvdb`, puis `/usr/bin/python3 vdb.py`)

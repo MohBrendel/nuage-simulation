@@ -1,0 +1,120 @@
+"""Fait tourner la simulation de nuage.py sur la carte graphique (nuage.comp). Le processeur ne sert plus qu'a enregistrer les images."""
+import os
+import numpy as np
+
+ICI = os.path.dirname(os.path.abspath(__file__))
+NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE".split()
+f32 = lambda a: np.ascontiguousarray(a, np.float32)
+
+
+def contexte():
+    """La carte graphique, ou None si elle ne sait pas calculer (OpenGL 4.3 au moins)."""
+    try: import moderngl
+    except ImportError: return None
+    for options in (dict(backend="egl"), {}):
+        try: return moderngl.create_standalone_context(require=430, **options)
+        except Exception: pass
+
+
+class Carte:
+    def __init__(self, ctx, etat, profils, surface, relief, nz, n, H, mer=False, **constantes):
+        """etat : 7 champs avec leurs bords. profils : r rf tv0 ex p froid eponge u0 v0 th0 q0. surface : chaleur vapeur mouille Ts profond capacite soleil."""
+        self.ctx, self.n, self.nz, self.H, self.N = ctx, n, nz, H, n * n * nz; code = open(os.path.join(ICI, "nuage.comp"), encoding="utf-8").read()
+        noms = "".join(f"#define {k} {i}\n" for i, k in enumerate(NOYAUX)) + ("#define MER\n" if mer else "")
+        self.p = {k: ctx.compute_shader(f"#version 430\n{noms}#define NOYAU {k}\n{code}") for k in NOYAUX}
+        # Niveaux de la multigrille : on divise par deux tant que c'est possible
+        self.niveaux, m, mz, place, r, rf, h = [], n, nz, 0, f32(profils[0]), f32(profils[1]), f32(relief); niv = []; o = 0
+        while True:
+            self.niveaux.append(dict(m=m, mz=mz, o_ici=place, o_prof=o, o_sol=o + 2 * mz + 1)); niv += [r[:mz], rf[:mz + 1], h.ravel()]; o += 2 * mz + 1 + m * m; place += m * m * mz
+            if m % 2 or mz % 2 or min(m, mz) <= 4: break
+            m, mz, r, rf, h = m // 2, mz // 2, r[:mz].reshape(-1, 2).mean(1), rf[:mz + 1:2], h.reshape(m // 2, 2, m // 2, 2).mean((1, 3)) / 2
+        plein = lambda a: np.pad(f32(a), (1, nz + 1 - len(a)), mode="edge"); vide = lambda taille: ctx.buffer(np.zeros(taille, np.float32))
+        self.etat = ctx.buffer(np.concatenate([self.coeur(a).ravel() for a in etat])); self.A, self.B = (ctx.buffer(reserve=self.etat.size) for _ in range(2))
+        self.eau, self.phi, self.rhs, self.compte = vide(2 * self.N), vide(place), vide(place), vide(4 * n * n); self.profils = ctx.buffer(np.concatenate([plein(a) for a in profils]))
+        self.surf = ctx.buffer(np.stack([f32(a) for a in surface])); self.vmax = ctx.buffer(np.zeros(1, np.uint32))
+        for i, b in ((3, self.eau), (4, self.profils), (5, self.phi), (6, self.rhs), (7, ctx.buffer(np.concatenate(niv))), (8, self.surf), (9, self.compte), (10, self.vmax)): b.bind_to_storage_buffer(i)
+        self.dx = constantes["dx"]; self.u = dict(n=n, nz=nz, **self.niveaux[0], **constantes); self.pression = 0.; self.restes = []
+        for p in self.p.values(): self.regle(p, self.u)
+
+    coeur = lambda self, a: f32(a[self.H:self.H + self.nz, self.H:-self.H, self.H:-self.H])
+
+    def regle(self, p, valeurs):
+        for k, v in valeurs.items():
+            if k in p: p[k] = v                            # une constante inutile a ce noyau n'y existe pas
+
+    def va(self, nom, s=None, forme=None, **valeurs):
+        p = self.p[nom]; self.regle(p, valeurs); s and s.bind_to_storage_buffer(0); x, y, z = forme or (self.n, self.n, self.nz)
+        if nom in ("PLUIE", "ECHANGES", "FREINE", "RENOUVELLE"): p.run((x + 7) // 8, (y + 7) // 8, 1)
+        else: p.run((x + 7) // 8, (y + 7) // 8, (z + 3) // 4)
+        self.ctx.memory_barrier()
+
+    def projette(self, s, duree=0., cycles=2):
+        """Retire la partie du vent qui comprimerait l'air. duree : du sous-pas, pour repartir de la pression precedente."""
+        self.va("DIVERGE", s); a = self.niveaux[0]; self.va("ZERO", h_=duree / self.pression if duree and self.pression else 0., **a); self.pression = duree
+        for _ in range(cycles): self.cycle(0)
+        self.va("CORRIGE", s, **a)
+
+    def lisse(self, a, fois, w=1.):
+        for i in range(2 * fois): self.va("LISSE", forme=((a["m"] + 1) // 2, a["m"], a["mz"]), couleur=i % 2, h_=w, **a)
+
+    def cycle(self, i):
+        a = self.niveaux[i]
+        if i == len(self.niveaux) - 1: return self.lisse(a, 2 * max(a["m"], a["mz"]), 1.6)
+        b = self.niveaux[i + 1]; bas = dict(M=b["m"], MZ=b["mz"], o_bas=b["o_ici"])
+        self.lisse(a, 2); self.va("DESCEND", forme=(b["m"], b["m"], b["mz"]), **a, **bas); self.cycle(i + 1)
+        self.va("MONTE", forme=(a["m"], a["m"], a["mz"]), **a, **bas); self.lisse(a, 2)
+
+    def vitesse(self):
+        self.vmax.write(b"\0\0\0\0"); self.va("VITESSE", self.etat); return float(np.frombuffer(self.vmax.read(), np.float32)[0])
+
+    def condense(self): self.va("CONDENSE", self.etat)
+
+    def pas(self, dt, terre=False, frotte=False, corio=0., repere=(0, 0), bords=0):
+        """Un pas de temps. terre : le sol a sa propre temperature ; bords : 1 l'air se renouvelle a gauche et a droite, 2 des quatre cotes."""
+        va, e = self.va, self.etat; pose = lambda **v: [self.regle(p, v) for p in self.p.values()]; pose(dt=dt)
+        if terre or self.u["Tmer"]: self.condense(); va("ECHANGES", e)
+        if frotte: va("FREINE", e, repere=tuple(map(float, repere)))
+        if corio: va("TOURNE", e, couleur=0, corio=corio * dt); va("TOURNE", e, couleur=1, corio=corio * dt)
+        for depart, sortie, a0, part in ((e, self.A, 0., 1.), (self.A, self.B, .75, .25), (self.B, self.A, 1 / 3, 2 / 3)):
+            va("CONDENSE", depart); e.bind_to_storage_buffer(1); sortie.bind_to_storage_buffer(2)
+            va("ETAPE", depart, a0=a0, eponge=dt if a0 == 1 / 3 else 0.); self.projette(sortie, part * dt)
+        self.etat, self.A = self.A, self.etat; va("CONDENSE", self.etat); va("PLUIE", self.etat)
+        if bords: garde = self.pression; va("RENOUVELLE", self.etat, quatre=bords - 1); self.ctx.copy_buffer(self.B, self.phi, 4 * self.N); self.projette(self.etat); self.ctx.copy_buffer(self.phi, self.B, 4 * self.N); self.pression = garde
+
+    def decale(self, dF): self.va("DECALE", self.etat, saute=tuple(map(float, dF)))
+
+    def tranche(self, k):
+        """u, v, w a la hauteur k."""
+        t = self.n * self.n; return [np.frombuffer(self.etat.read(4 * t, 4 * (f * self.N + k * t)), np.float32).reshape(self.n, self.n) for f in range(3)]
+
+    def lit(self, etat, ql, dth):
+        """Recopie l'etat vers les tableaux du processeur, bords compris. Rend la pression."""
+        self.condense(); H, forme = self.H, (self.nz, self.n, self.n); x = np.frombuffer(self.etat.read(), np.float32).reshape(7, *forme); y = np.frombuffer(self.eau.read(), np.float32).reshape(2, *forme)
+        for a, b in zip((*etat, ql, dth), (*x, *y)): a[H:-H] = np.pad(b, ((0, 0), (H, H), (H, H)), mode="wrap")
+        return np.frombuffer(self.phi.read(4 * self.N), np.float32).reshape(forme)
+
+    def comptes(self): return np.frombuffer(self.compte.read(), np.float32).reshape(4, -1).sum(1, dtype=np.float64)      # kg/m2 cumules, par colonne
+
+
+def compare(noms=("tornade", "orage", "journee", "cyclone", "supercellule"), n=32):
+    """Meme calcul sur le processeur et sur la carte : les vents doivent coincider."""
+    import nuage
+    for nom in noms:
+        f = lambda c: nuage.simule(False, **{**getattr(nuage, nom.upper()), "RESOLUTION": n, "DUREE": 6, "INTERVALLE": 180, "RELIEF": 0, "CARTE": c}); a, b = f(0), f(2)
+        x, y = (s.vent[-1].astype(float) for s in (a, b)); ecart = np.sqrt(((x - y)**2).mean() / (x**2).mean())
+        print(f"{nom:13} ecart du vent {ecart:.0e}, eau perdue {b.erreur_eau:.0e}, air comprime {b.div:.0e}"); assert ecart < 1e-2 and b.erreur_eau < 1e-3 and b.div < 1e-2
+    b = nuage.simule(False, **{**nuage.ORAGE, "RESOLUTION": n, "DUREE": 6, "INTERVALLE": 180, "CARTE": 2}); print(f"{'relief':13} vent a travers la roche {b.fuite:.0e} m/s"); assert b.fuite < 1e-6
+
+
+if __name__ == "__main__":
+    # python3 carte.py : la carte trouve-t-elle le meme resultat que le processeur, et combien de fois plus vite ?
+    import sys, nuage
+    ctx = contexte()
+    if not ctx: sys.exit("Cette carte graphique ne sait pas calculer : OpenGL 4.3 est necessaire.")
+    print("Carte :", ctx.info["GL_RENDERER"]); limite = ctx.info["GL_MAX_SHADER_STORAGE_BLOCK_SIZE"]; compare()
+    if "--test" in sys.argv: sys.exit(print("Tout est bon."))
+    for n in [int(a) for a in sys.argv[1:]] or (128, 192, 256):
+        if 28 * n**3 > limite: print(f"{n} : trop grand pour un bloc de memoire de cette carte ({limite / 1e9:.1f} Go)"); continue
+        t = []
+        for c in (0, 2): s = nuage.simule(False, **{**nuage.TORNADE, "RESOLUTION": n, "DUREE": 2, "INTERVALLE": 120, "CARTE": c}); t.append(s.secondes / s.pas * 1000)
+        print(f"{n} x {n} x {n}, cellules de {9600 / n:.0f} m : processeur {t[0]:.0f} ms par pas, carte {t[1]:.0f} ms, soit {t[0] / t[1]:.1f} fois plus vite")
