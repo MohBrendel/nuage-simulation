@@ -57,6 +57,7 @@ struct FNuageScience
 {
 	int32 Grandeur = 1, Vecteurs = 2, Couches = 1, Coupes = 8 | 1;      // Couches : 1 isobares, 2 bord du nuage. Coupes : 1 horizontale, 2 verticale, 4 en vue separee, 8 tout le volume au lieu des coupes
 	float Altitude = 1000.f, Position = 0.f, Zoom = 1.f, Densite = .25f;      // Densite : part des lignes de vent tracees
+	bool bNuage = true;                                 // garder le nuage derriere
 	FVector2f Champ = FVector2f(1.f, 1.f);
 	FIntPoint Ecran = FIntPoint(0, 0);
 	FTextureResource* Vers = nullptr;
@@ -77,6 +78,7 @@ struct FNuageRegard
 	FIntPoint Ecran = FIntPoint(0, 0);
 	float Relais = 0.f, Bourgeons = 1.f, Temps = 0.f, Jour = 0.f;      // Jour : sinus de la hauteur du soleil
 	FVector4f Aspect = FVector4f(1.f, .15f, 0.f, 0.f);      // relief, opacite, flou, vapeur
+	bool bNuage = true;                                 // dessiner le nuage et son ombre
 	bool bMarques = false;                              // montrer au sol ce qu'on a pose
 	FTextureResource* Vers = nullptr;
 	FTextureResource* VersLoin = nullptr;

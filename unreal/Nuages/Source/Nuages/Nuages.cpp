@@ -157,6 +157,7 @@ public:
 		SHADER_PARAMETER(float, ReliefMax)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, Marques)
 		SHADER_PARAMETER(int32, MarquesN)
+		SHADER_PARAMETER(int32, Cache)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, Neuf)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, NeufLoin)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, Vieux)
@@ -570,7 +571,7 @@ private:
 			P->Oeil = R.Oeil; P->Avant = R.Avant; P->Droite = R.Droite; P->Haut = R.Haut; P->Champ = R.Champ;
 			if (Passe_ == 0)
 			{
-				P->Im = Nuage; P->Gl = Air; P->Br = G.RegisterExternalTexture(TextureBruit); P->Fi = Fine; P->Relief = G.CreateSRV(FRDGBufferSRVDesc(G.RegisterExternalBuffer(Tampons[RELIEF]))); P->ReliefN = ReliefN; P->ReliefMax = ReliefMax; P->Marques = G.CreateSRV(FRDGBufferSRVDesc(G.RegisterExternalBuffer(Tampons[MARQUES]))); P->MarquesN = R.bMarques ? NbMarques : 0; P->Fin = Scene.Fin; P->Sortie = G.CreateUAV(Neuf); P->SortieLoin = G.CreateUAV(NeufLoin);
+				P->Im = Nuage; P->Gl = Air; P->Br = G.RegisterExternalTexture(TextureBruit); P->Fi = Fine; P->Relief = G.CreateSRV(FRDGBufferSRVDesc(G.RegisterExternalBuffer(Tampons[RELIEF]))); P->ReliefN = ReliefN; P->ReliefMax = ReliefMax; P->Marques = G.CreateSRV(FRDGBufferSRVDesc(G.RegisterExternalBuffer(Tampons[MARQUES]))); P->MarquesN = R.bMarques ? NbMarques : 0; P->Cache = R.bNuage ? 0 : 1; P->Fin = Scene.Fin; P->Sortie = G.CreateUAV(Neuf); P->SortieLoin = G.CreateUAV(NeufLoin);
 				P->Taille = FVector3f(Cote(), Cote(), Hauteur()); P->Mailles = FVector3f(N, N, Nz); P->Derive = R.Derive; P->Forme = FVector3f(Scene.Base, Scene.Tuiles, Scene.Epaisseur); P->Aspect = FVector3f(R.Aspect.X, R.Aspect.Y, R.Aspect.Z);
 				P->Soleil = R.Soleil; P->CoulSoleil = R.CoulSoleil; P->CoulHaut = R.CoulHaut; P->CoulCiel = R.CoulCiel;
 				P->EclairLieu = R.EclairLieu; P->EclairBout = R.EclairBout; P->EclairCouleur = R.EclairCouleur; P->Relais = R.Relais; P->Bourgeons = R.Bourgeons; P->Vapeur = R.Aspect.W; P->Etire = Scene.Etire; P->EtireZ = Scene.Etire_Z; P->Temps = R.Temps;
@@ -1033,7 +1034,7 @@ FVector ANuages::Eclaire(const FVector& Oeil)
 		ULightComponent* Lampe = L->GetLightComponent(); if (!Lampe) continue;
 		L->SetActorRotation(((bElle ? Lune : Soleil) * -1.).Rotation());
 		if (bElle) { Lampe->SetVisibility(bLune); Lampe->SetIntensity(.06f * Nuit); }      // le soleil couche eclaire encore le crepuscule
-		if (VueOmbre && bElle == bLune && Lampe->LightFunctionMaterial.Get() != VueOmbre.Get()) Lampe->SetLightFunctionMaterial(VueOmbre);
+		UMaterialInterface* const Voile = Regard.bNuage ? VueOmbre.Get() : nullptr; if (VueOmbre && bElle == bLune && Lampe->LightFunctionMaterial.Get() != Voile) Lampe->SetLightFunctionMaterial(Voile);
 	}
 	const FNuageScene& R = Simu->Scene;
 	for (TActorIterator<ASkyLight> L(GetWorld()); L; ++L) if (USkyLightComponent* C = L->GetLightComponent()) C->SetIntensity(1.f - .55f * R.Couvert);
@@ -1096,6 +1097,7 @@ void ANuages::Tick(float Duree)
 	auto Aspect = [&](const TCHAR* Quoi, float Sinon) { const float* V = Atelier.Find(Quoi); return V ? *V : Sinon; };
 	Regard.Aspect = FVector4f(Aspect(TEXT("relief"), R.Relief), Aspect(TEXT("opacite"), R.Opacite), R.Flou, Aspect(TEXT("vapeur"), R.Vapeur));
 	const TMap<FString, float>* O = Origines.Find(Depart); const float* Gros = O ? O->Find(TEXT("bourgeons")) : nullptr; Regard.Bourgeons = Bourgeons * R.Bourgeons * (Gros && *Gros > 0.f ? Aspect(TEXT("bourgeons"), *Gros) / *Gros : 1.f);
+	Regard.bNuage = !VoitScience() || Science.bNuage;
 	const FNuageSimu::FHeures H = Simu->Lis();
 	const bool bVite = H.Apres < R.Formation * 60.;
 	Horloge = bVite ? H.Apres : FMath::Min(Horloge + Duree * Vitesse, H.Apres);

@@ -137,7 +137,7 @@ Le bac fait 20 km de côté, avec des mailles de 128 m : pour l'air, une montagn
 - la couleur de l'air : température (avec une surface tous les quelques degrés), écart de température, vent, pression, humidité, montée de l'air ou eau ;
 - les lignes de vent, partout, qui avancent dans le sens du vent ; leur couleur donne la vitesse, et elles sont plus vives là où l'air monte ou descend ;
 - des surfaces de même pression, violettes où elle est basse, blanches où elle est haute. C'est l'écart avec l'air au repos : la pression totale ne montrerait que l'altitude ;
-- le bord du nuage.
+- le bord du nuage. Le nuage lui-même, avec son ombre, se garde ou se cache (« Nuage » dans le menu) ; il revient quand on ferme la vue.
 
 Elle se pose dans le ciel, ou à part sur la moitié droite de l'écran, où tout le domaine tient dans une boîte. « Des coupes » rend les deux tranches, plus précises pour lire une valeur (`Nuages/Shaders/Science.usf`).
 
