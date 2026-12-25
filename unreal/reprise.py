@@ -10,7 +10,7 @@ from PIL import Image
 W,H=640,360
 src=open(R+"unreal/Nuages/Shaders/Vue.usf").read().replace('#include "/Engine/Public/Platform.ush"',"").replace('#include "/Plugin/Nuages/Rendu.ush"',open(R+"unreal/Nuages/Shaders/Rendu.ush").read().replace("#pragma once",""))
 def prog(c,k):
-    s=f"#define PASSE {k}\n"+src; T=(["Im","Gl","Br"],["Neuf","NeufLoin","Vieux"])[k]
+    s=f"#define PASSE {k}\n"+src; T=(["Im","Gl","Br","Fi"],["Neuf","NeufLoin","Vieux"])[k]
     for i,n in enumerate(T): s=re.sub(rf"(Texture[23]D(?:<float4>)? {n});",rf"\1 : register(t{i});",s)
     s=s.replace("SamplerState Lisse;","SamplerState Lisse : register(s5);").replace("RWTexture2D<float4> Sortie;","RWTexture2D<float4> Sortie : register(u0);").replace("RWTexture2D<float4> SortieLoin;","RWTexture2D<float4> SortieLoin : register(u1);")
     g=apercu.glsl(s,"Dessine"); 

@@ -18,16 +18,92 @@ float p_suivi;
   b_compte[j*n + i] = max(champ(2,h,j,i), 0.)*max((champ(1,h,j,i+1) - champ(1,h,j,i-1))*serre(i) - (champ(0,h,j+1,i) - champ(0,h,j-1,i))*serre(j), 0.);
 }
 #else
+// La peau : pres de la surface du nuage, et autour de ses poches, chaleur et eau sont transportees sur des mailles deux fois plus fines par le vent calcule, puis recalees sur la grille.
+// On transporte l'ecart avec l'air ambiant : interpoler l'air ambiant lui-meme entre deux couches le ferait croire sature. Dedans et dans le ciel clair, rien a voir de plus : la grille suffit.
+// Rangement : 2 champs de 8 T, couverture 8 T, ecart avec la grille 2 T, zone T (2 peau, 1 lisiere, 0 ailleurs)
+int F(int3 a) { int m = 2*p_n; return (a.z*m + (a.y%m + m)%m)*m + (a.x%m + m)%m; }
 // Opacite du nuage (1/m) et part de glace. 150 gouttes par cm3, cristaux de 35 microns ; en altitude la grele, melee de neige, fait corps avec le nuage
 float2 opaque(int o, int k) {
   int t = T(); float T_ = (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(k), f = liquide(T_), x = r(k)*b_eau[o], g = 1.5*r(k)*max(b_s[6*t+o], 0.)/.28;
   return float2(11.67*pow(max(x*f, 1e-12), .6667) + 1.5*x*(1. - f)/.0321 + 5.*g*saturate((283. - T_)/10.), 1. - f);
 }
+// Par bloc de 4 x 4 x 4 mailles, range apres la couverture : la plus petite et la plus grande. Un groupe entoure de blocs tous pleins ou tous vides n'a pas de surface a chercher
+int bloc(int3 b) { int m = p_n/4; return T() + 2*((clamp(b.z, 0, p_nz/4-1)*m + (b.y + m)%m)*m + (b.x + m)%m); }
+#if NOYAU == COUVRE
+groupshared uint g_bas;
+groupshared uint g_haut;
+#elif NOYAU == FIN || NOYAU == MONTRE
+groupshared uint g_bord;
+bool uni(int3 groupe, uint rang) {                          // vrai : rien que du plein, ou rien que du vide, a la ronde
+  if (rang == 0u) g_bord = 0u; GroupMemoryBarrierWithGroupSync();
+  if (rang < 27u) { int a = int(rang), b = bloc(groupe + int3(a%3, a/3%3, a/9) - 1); InterlockedOr(g_bord, (b_rhs[b+1] > .001 ? 1u : 0u) | (b_rhs[b] < .999 ? 2u : 0u)); }
+  GroupMemoryBarrierWithGroupSync(); return g_bord != 3u;
+}
+#endif
 float2 p_vue;                                              // opacite (1/m) a partir de laquelle une maille est pleine ; opacite du nuage montre, comparee a un cumulus
 #if NOYAU == COUVRE                                         // chaque maille est-elle dans le nuage ? 0 a 1, rangee dans rhs, libre entre deux pas
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID, uint3 groupe : SV_GroupID, uint rang : SV_GroupIndex) {
+  if (rang == 0u) { g_bas = 0xffffffffu; g_haut = 0u; } GroupMemoryBarrierWithGroupSync();
+  int3 c = int3(fil); if (all(c.xy < p_n) && c.z < p_nz) { int o = I(c.z, c.y, c.x); float2 q = opaque(o, c.z); float x = c.z == p_nz-1 ? 0. : saturate(q.x/(p_vue.x*(1. - .6*q.y))); b_rhs[o] = x; InterlockedMin(g_bas, asuint(x)); InterlockedMax(g_haut, asuint(x)); }
+  GroupMemoryBarrierWithGroupSync(); if (rang == 0u) { int b = bloc(int3(groupe)); b_rhs[b] = asfloat(g_bas); b_rhs[b+1] = asfloat(g_haut); }
+}
+#elif NOYAU == FIN                                          // transport dans la peau. s : le nouvel etat, avant : l'ancienne peau, sortie : la nouvelle, rhs : couverture. p_couleur : 1 au depart, tout vient de la grille
+float pente(float a, float b, float c) { float x = b - a, y = c - b; return x*y > 0. ? sign(x)*min(min(2.*abs(x), 2.*abs(y)), .5*abs(x + y)) : 0.; }
+float2 ambiant(float z) { int k = clamp(int(floor(z)), 0, p_nz-2); float w = saturate(z - float(k)); return float2(lerp(th0(k), th0(k+1), w), lerp(q0(k), q0(k+1), w)); }
+float3 vent(int3 c) {                                       // au centre d'une maille, en mailles par pas de temps
+  int k = clamp(c.z, 0, p_nz-1); return .5*float3(champ(0,k,c.y,c.x) + champ(0,k,c.y,c.x+1), champ(1,k,c.y,c.x) + champ(1,k,c.y+1,c.x), champ(2,k,c.y,c.x) + champ(2,k+1,c.y,c.x))*float3(serre(tour(c.x)), serre(tour(c.y)), 1./epais(k))*p_dt/p_dx;
+}
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID, uint3 groupe : SV_GroupID, uint rang : SV_GroupIndex) {
+  bool vide = uni(int3(groupe), rang); int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
+  int o = I(c.z, c.y, c.x), t = T(), e, a, f; float2 vu = b_rhs[o]; float zone = vide ? 0. : 1.;
+  if (!vide) for (e = 1; e < 3 && zone < 2.; e++) { for (a = 0; a < 27; a++) { float x = b_rhs[I(clamp(c.z + e*(a/9 - 1), 0, p_nz-1), tour(c.y + e*(a/3%3 - 1)), tour(c.x + e*(a%3 - 1)))]; vu = float2(min(vu.x, x), max(vu.y, x)); } if (vu.y > .001 && vu.x < .999) zone = 2.; }
+  b_sortie[26*t + o] = zone; b_sortie[24*t + o] = b_sortie[25*t + o] = 0.; if (zone == 0.) return;
+  float2 moyen = 0., loin_ = float2(th0(c.z), q0(c.z)), grille = float2(b_s[3*t+o], b_s[4*t+o]) - loin_, px, py, pz; float2 neuf[8];
+  for (f = 0; f < 2; f++) { float l = loin_[f]; int z0 = max(c.z-1, 0), z1 = min(c.z+1, p_nz-1); px[f] = .25*pente(champ(3+f,c.z,c.y,c.x-1) - l, grille[f], champ(3+f,c.z,c.y,c.x+1) - l); py[f] = .25*pente(champ(3+f,c.z,c.y-1,c.x) - l, grille[f], champ(3+f,c.z,c.y+1,c.x) - l); pz[f] = .25*pente(champ(3+f,z0,c.y,c.x) - (f == 0 ? th0(z0) : q0(z0)), grille[f], champ(3+f,z1,c.y,c.x) - (f == 0 ? th0(z1) : q0(z1))); }
+  float3 u = vent(c), ux = .5*(vent(c + int3(1,0,0)) - vent(c - int3(1,0,0))), uy = .5*(vent(c + int3(0,1,0)) - vent(c - int3(0,1,0))), uz = .5*(vent(c + int3(0,0,1)) - vent(c - int3(0,0,1)));
+  for (a = 0; a < 8; a++) {
+    int3 g = int3(a&1, a>>1&1, a>>2); float3 s = float3(g)*2. - 1.;
+    if (zone < 2. || p_couleur == 1) { neuf[a] = grille + px*s.x + py*s.y + pz*s.z; moyen += .125*neuf[a]; continue; }
+    float3 x = float3(c) + .25*s, e_ = .25*s, y = u + ux*e_.x + uy*e_.y + uz*e_.z; e_ -= .5*y; y = 2.*(x - u - ux*e_.x - uy*e_.y - uz*e_.z) + .5;      // vent a mi-chemin
+    y.z = clamp(y.z, 0., float(2*p_nz - 1));      // d'ou vient cet air
+    float3 b = floor(y), w = y - b, w2 = w*w, w3 = w2*w, p[4] = {-.5*w3 + w2 - .5*w, 1.5*w3 - 2.5*w2 + 1., -1.5*w3 + 2.*w2 + .5*w, .5*w3 - .5*w2}; float2 somme = 0., bas = 1e9, haut = -1e9; int m = 2*p_n, X[4], Y[4], Z[4];
+    for (int q = 0; q < 4; q++) { X[q] = (int(b.x) + q - 1 + m)%m; Y[q] = (int(b.y) + q - 1 + m)%m*m; Z[q] = clamp(int(b.z) + q - 1, 0, 2*p_nz - 1)*m*m; }
+    float3 L[4] = {0.*w, 1. - w, w, 0.*w};
+    for (int h = 0; h < 32; h++) {                          // quasi cubique (32 points au lieu de 64, comme les modeles meteo), bornee par les huit voisins : nette et sans rebond
+      int e_ = h>>3, i = 1 + (h&1), j = 1 + (h>>1&1), k = 1 + (h>>2&1); float z;
+      if (e_ == 0) z = p[i].x*L[j].y*L[k].z + L[i].x*p[j].y*L[k].z + L[i].x*L[j].y*p[k].z - 2.*L[i].x*L[j].y*L[k].z;
+      else if (e_ == 1) { i = 3*(h&1); z = p[i].x*L[j].y*L[k].z; } else if (e_ == 2) { j = 3*(h>>1&1); z = L[i].x*p[j].y*L[k].z; } else { k = 3*(h>>2&1); z = L[i].x*L[j].y*p[k].z; }
+      int l = Z[k] + Y[j] + X[i]; float2 v = float2(b_avant[l], b_avant[8*t + l]); somme += v*z; if (e_ == 0) { bas = min(bas, v); haut = max(haut, v); }
+    }
+    neuf[a] = clamp(somme, bas, haut) + ambiant(.5*y.z - .25) - ambiant(x.z); moyen += .125*neuf[a];
+  }
+  for (a = 0; a < 8; a++) { int h = F(2*c + int3(a&1, a>>1&1, a>>2)); b_sortie[h] = neuf[a].x; b_sortie[8*t + h] = neuf[a].y; }
+  b_sortie[24*t + o] = grille.x - moyen.x; b_sortie[25*t + o] = grille.y - moyen.y;
+}
+#elif NOYAU == RECOLLE                                      // la peau garde les memes totaux que la grille ; puis meme condensation que CONDENSE, et couverture. s : la peau, avant : l'etat, rhs : couverture de la grille
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
   int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
-  int o = I(c.z, c.y, c.x); float2 q = opaque(o, c.z); b_rhs[o] = c.z == p_nz-1 ? 0. : saturate(q.x/(p_vue.x*(1. - .6*q.y)));
+  int o = I(c.z, c.y, c.x), t = T(); if (b_s[26*t + o] == 0.) return; float gros = 5.*1.5*r(c.z)*max(b_avant[6*t+o], 0.)/.28;
+  for (int a = 0; a < 8; a++) {
+    int3 g = int3(a&1, a>>1&1, a>>2), d = g*2 - 1; int h = F(2*c + g); float2 e = 0.; if (b_s[26*t + o] < 2.) { b_s[16*t + h] = b_rhs[o]; continue; }      // lisiere : tout plein ou tout vide
+    for (int m = 0; m < 8; m++) { int3 q = int3(m&1, m>>1&1, m>>2), k = c + q*d; float3 v = lerp(.75, .25, float3(q)); int l = I(clamp(k.z, 0, p_nz-1), tour(k.y), tour(k.x)); e += v.x*v.y*v.z*float2(b_s[24*t + l], b_s[25*t + l]); }
+    float2 q = float2(b_s[h], b_s[8*t + h]) + e; b_s[h] = q.x; b_s[8*t + h] = q.y;
+    q += float2(th0(c.z), q0(c.z)); float E = ex(c.z), P = pr(c.z), x = 0., L = LV;
+    if (p_creux > 0.) { float dp = r(c.z)*(b_phi[o] - b_phi[c.z*p_n*p_n])*p_creux; dp = clamp(dp, -.3*P, .3*P); E *= pow(1. + dp/P, .2857); P += dp; }
+    float T0 = (q.x + p_t00)*E, T_ = T0;
+    for (int n = 0; n < 4; n++) {
+      T_ = T0 + L*x/CP; float f = liquide(T_), y = T_ - 30.11, j = T_ + .7, w = qsat(T_, P)*f, s = qsat_glace(T_, P)*(1. - f), exces = q.y - w - s - x; if (n == 0 && exces <= 0.) break;
+      L = LV + (1. - f)*LF; x = max(x + exces/(1. + L/CP*(w*4283.7/(y*y) + s*6185.3/(j*j))), 0.);
+    }
+    float f = liquide(T_), m_ = r(c.z)*x; b_s[16*t + h] = c.z == p_nz-1 ? 0. : saturate((11.67*pow(max(m_*f, 1e-12), .6667) + 1.5*m_*(1. - f)/.0321 + gros*saturate((283. - T_)/10.))/(p_vue.x*(1. - .6*(1. - f))));
+  }
+}
+#elif NOYAU == PEAU                                         // la peau en image : couverture adoucie sur deux mailles fines
+RWTexture3D<float4> image;
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
+  int3 c = int3(fil), g = c/2; if (any(g.xy >= p_n) || g.z >= p_nz) return; int t = T(), o = I(g.z, g.y, g.x); if (b_s[26*t + o] < 2.) { image[fil] = b_rhs[o]; return; }
+  float S = 0.; for (int e = 1; e < 3; e++) for (int a = 0; a < 27; a++) { int3 d = int3(a%3, a/3%3, a/9) - 1; S += b_s[16*t + F(int3(c.xy + e*d.xy, clamp(c.z + e*d.z, 0, 2*p_nz-1)))]/float(2 << (3 + abs(d.x) + abs(d.y) + abs(d.z))); }
+  image[fil] = S;
 }
 #elif NOYAU == POSE                                         // scene dessinee par l'atlas : une image de nuage, pluie et grele, prise dans avant
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
@@ -41,8 +117,10 @@ float3 chemin(int a, int3 c) { int m = p_n/2, o = a + 6*((clamp(c.z, 0, p_nz/2-1
   int k = 2*c.z, j = 2*c.y, i = 2*c.x; float3 u = 0.;
   for (int a = 0; a < 8; a++) { int z = k + (a>>2), y = j + (a>>1&1), x = i + (a&1); u += .125*float3(.5*(champ(0,z,y,x) + champ(0,z,y,x+1)), .5*(champ(1,z,y,x) + champ(1,z,y+1,x)), .5*(champ(2,z,y,x) + champ(2,z+1,y,x))); }
   float3 pas = u*p_dt, f = float3(c) - pas*float3(serre(i), serre(j), 1./epais(k))/(2.*p_dx), b = floor(f), w = f - b;
+  // Un bourgeon est porte d'un bloc par sa tourelle : a chaque pas le chemin se moyenne un peu avec ses voisins, sur 500 m en 25 s. Sinon le vent qui change le long de la surface etire les bourgeons en meches
+  float3 flou = p_etire_z > 0. ? 0.*w : min(500.*sqrt(p_dt/25.)/(2.*p_dx)*float3(serre(i), serre(j), 1./epais(k)), 1.2);
   for (int s = 0; s < 2; s++) {
-    float3 q = 0.; for (int n = 0; n < 8; n++) { int3 g = int3(n&1, n>>1&1, n>>2); float3 v = lerp(1. - w, w, float3(g)); q += v.x*v.y*v.z*chemin(3*s, int3(b) + g); }
+    float3 q = 0.; for (int h = 0; h < 8; h++) { float3 y = f + flou*(float3(int3(h&1, h>>1&1, h>>2))*2. - 1.); b = floor(y); w = y - b; for (int n = 0; n < 8; n++) { int3 g = int3(n&1, n>>1&1, n>>2); float3 v = lerp(1. - w, w, float3(g)); q += .125*v.x*v.y*v.z*chemin(3*s, int3(b) + g); } }
     if (((p_couleur>>s) & 1) != 0) q = 0.; else q += pas;
     int o = 3*s + 6*((c.z*m + c.y)*m + c.x); b_sortie[o] = q.x; b_sortie[o+1] = q.y; b_sortie[o+2] = q.z;
   }
@@ -71,14 +149,14 @@ float couvre(float3 f) {                                    // couverture en un 
   for (int a = 0; a < 8; a++) { int3 g = int3(a&1, a>>1&1, a>>2), c = int3(b) + g; float3 v = lerp(1. - w, w, float3(g)); s += v.x*v.y*v.z*b_rhs[I(clamp(c.z, 0, p_nz-1), (c.y%p_n + p_n)%p_n, (c.x%p_n + p_n)%p_n)]; }
   return s;
 }
-[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
+[numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID, uint3 groupe : SV_GroupID, uint rang : SV_GroupIndex) {
 #if NOYAU == BRUIT                                          // bruit prepare par exporte.py, avec une maille recopiee au bord pour qu'il se repete sans couture
   int o = 4*((int(fil.z)*97 + int(fil.y))*97 + int(fil.x)); if (all(fil < 97u)) image[fil] = float4(b_s[o], b_s[o+1], b_s[o+2], b_s[o+3]);
 #else
   // r : epaisseur du nuage vers le soleil, en log2(1 + x) ; g : opacite de la pluie ; b : part de ciel visible ; a : couverture adoucie sur deux mailles, qui dit a quelle distance est la surface
-  int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
-  int o = I(c.z, c.y, c.x), t = T(); float2 q = opaque(o, c.z); float gel = saturate((283. - (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(c.z))/10.), S = 0.;
-  for (int e = 1; e < 3; e++) for (int a = 0; a < 27; a++) { int3 d = int3(a%3, a/3%3, a/9) - 1; S += b_rhs[I(clamp(c.z + e*d.z, 0, p_nz-1), tour(c.y + e*d.y), tour(c.x + e*d.x))]/float(2 << (3 + abs(d.x) + abs(d.y) + abs(d.z))); }
+  bool vide = uni(int3(groupe), rang); int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
+  int o = I(c.z, c.y, c.x), t = T(); float2 q = opaque(o, c.z); float gel = saturate((283. - (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(c.z))/10.), S = vide ? b_rhs[o] : 0.;
+  if (!vide) for (int e = 1; e < 3; e++) for (int a = 0; a < 27; a++) { int3 d = int3(a%3, a/3%3, a/9) - 1; S += b_rhs[I(clamp(c.z + e*d.z, 0, p_nz-1), tour(c.y + e*d.y), tour(c.x + e*d.x))]/float(2 << (3 + abs(d.x) + abs(d.y) + abs(d.z))); }
   float tau = 0., dessus = 0., long_ = .8*p_dx, x = 0., ici = hauteur(float(c.z)), saut = p_etire_z > 0. ? 60./p_dx : 1.; for (int n = 0; n < 12; n++) { float3 loin = p_soleil*(x + .5*long_)/p_dx; tau += .06*p_vue.y*long_*couvre(float3(maille(place(float2(c.xy)) + loin.xy), couche(ici + loin.z))); x += long_; long_ *= p_etire_z > 0. ? 1.45 : 1.32; }
   // Pluie, grele et neige au-dessus retiennent bien plus de lumiere que le nuage seul : la base d'un orage est sombre
   for (int h = 0; h < 6; h++) { float vers = couche(ici + float(h*h)*.6*saut); int z = min(int(vers + .001), p_nz-1), m = I(z, c.y, c.x); dessus += (h > 0 ? couvre(float3(float2(c.xy), vers)) : 0.)*min(p_vue.y*p_dx*saut/110., 1.) + 170.*r(z)*max(b_s[5*t+m] + b_s[6*t+m], 0.); }

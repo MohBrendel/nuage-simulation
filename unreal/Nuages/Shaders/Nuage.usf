@@ -28,6 +28,9 @@
 #define MELANGE 25
 #define POSE 26
 #define AXE 27
+#define FIN 28
+#define RECOLLE 29
+#define PEAU 30
 RWStructuredBuffer<float> b_s;
 RWStructuredBuffer<float> b_avant;
 RWStructuredBuffer<float> b_sortie;

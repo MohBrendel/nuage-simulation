@@ -21,18 +21,18 @@ def actif(nom, classe, fabrique=None):
 
 # Le rendu est dans Nuages/Shaders/Rendu.ush ; ici on ne fait que lui donner ses textures et ses reglages. « Fond » : ce qu'il y a derriere, pour s'arreter au sol
 VUE = """
-FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = 0.; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil;
+FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = 0.; v.Etire = Etire; v.EtireZ = EtireZ; v.Fin = 0.; v.Soleil = Soleil;
 """
 # Vue.usf a deja dessine les nuages : on pose son image dans la direction de chaque pixel, puis les gouttes. Ce qui est devant le nuage le cache
 RENDU = VUE + """
 v.CoulSoleil = CoulSoleil; v.CoulCiel = CoulCiel; v.Temps = Temps;
 float3 d = (WP - Oeil)/100.; float l = length(d); d /= l;
 if (l < NuageSortie(v, Oeil/100., d)*.999 - 2.) return 0.;
-float4 g = NuageDevant(Im, ImSampler, Gl, GlSampler, Br, BrSampler, v, Oeil/100., d), r = 0.; float z = dot(d, Avant); float2 u = float2(dot(d, Droite), -dot(d, Haut))/max(z, 1e-4)/Champ.xy;
+float4 g = NuageDevant(Im, ImSampler, Gl, GlSampler, Br, BrSampler, Im, ImSampler, v, Oeil/100., d), r = 0.; float z = dot(d, Avant); float2 u = float2(dot(d, Droite), -dot(d, Haut))/max(z, 1e-4)/Champ.xy;
 if (z > 0. && all(abs(u) < 1.)) { u = u*.5 + .5; r = Texture2DSampleLevel(Nue, NueSampler, u, 0); r *= smoothstep(.8, .95, Fond/Prof*l/max(Texture2DSampleLevel(NueLoin, NueLoinSampler, u, 0).x*1000., 1.)); }
 return r*(1. - g.a) + g;
 """
-OMBRE = VUE + "return NuageOmbre(Im, ImSampler, Im, ImSampler, Im, ImSampler, v, WP/100.);"
+OMBRE = VUE + "return NuageOmbre(Im, ImSampler, Im, ImSampler, Im, ImSampler, Im, ImSampler, v, WP/100.);"
 NUIT = "return NuitCiel(Br, BrSampler, normalize(WP - Oeil), normalize(Lune), Nuit);"
 FORME = dict(Taille=(24000., 24000., 12000.), Mailles=(128, 128, 64), Derive=(0, 0, 0), Forme=(0, 1, 900), Aspect=(1, .15, 0), Soleil=(-.424, .734, .53))
 

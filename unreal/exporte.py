@@ -21,10 +21,10 @@ class SansCarte:                                                  # se fait pass
 
 
 def domes(n=96):
-    """Bourgeons : des spheres serrees les unes contre les autres (bruit de Worley), une grande taille et une petite. Se repete sans couture."""
+    """Bourgeons : six spheres serrees par cote (bruit de Worley), sommets ronds et sillons nets. Le rendu en empile cinq tailles. Se repete sans couture."""
     from scipy.spatial import cKDTree
     alea = np.random.default_rng(7); x = (np.arange(n) + .5) / n; p = np.stack(np.meshgrid(x, x, x, indexing="ij"), -1).reshape(-1, 3); w = 0
-    for m, part in ((5, .72), (11, .28)):
+    for m, part in ((6, 1.),):
         c = (np.stack(np.meshgrid(*[np.arange(m)] * 3, indexing="ij"), -1).reshape(-1, 3) + alea.random((m**3, 3))) / m; w = w + part * np.clip(1 - (cKDTree(c, boxsize=1).query(p)[0] * m)**2 / .9, 0, 1)
     return w.reshape(n, n, n)
 
@@ -60,7 +60,7 @@ def sons():
 
 
 # Reglages d'une scene, dans l'ordre ou Nuages.cpp les lit
-FLOTTANTS = "dx t00 force seuil echelle Tmer corio vmax Fx Fy base tuiles epaisseur relief opacite flou seuil_vue bourgeons vent intervalle formation vitesse cx cy cz cap site haut azimut eclairs couvert vapeur etire etire_z creux frein suivi".split()
+FLOTTANTS = "dx t00 force seuil echelle Tmer corio vmax Fx Fy base tuiles epaisseur relief opacite flou seuil_vue bourgeons vent intervalle formation vitesse cx cy cz cap site haut azimut eclairs couvert vapeur etire etire_z creux frein suivi fin".split()
 DONNEES = os.path.join(ICI, "Nuages/Donnees")
 
 
@@ -72,9 +72,12 @@ def ecrit(nom, entiers, reglages, tableaux):
     print(f"{nom:14} {entiers[1]}x{entiers[1]}x{entiers[2]} mailles de {reglages['dx']:.0f} m, {len(c) / 1e6:.1f} Mo", flush=True)
 
 
-def vue(v, dx):
+def vue(v, dx, fin=False):
     v = {**COMMUN, **v}; (cx, cy, cz), (cap, site), (haut, azimut) = v["camera"], v["regard"], v["soleil"]
-    return dict(tuiles=v["tuiles"], epaisseur=6 * dx, relief=v["relief"], opacite=v["opacite"], flou=v["flou"], vapeur=v["vapeur"], bourgeons=v["bourgeons"] * (dx / 150 if v["tuiles"] > 1 and dx < 60 else 1), vent=v.get("vent", 0), formation=v["formation"], vitesse=v["vitesse"], suivi=v["suivi"], cx=cx, cy=cy, cz=cz, cap=cap, site=site, haut=haut, azimut=azimut)
+    return dict(tuiles=v["tuiles"], fin=float(fin), epaisseur=(3.5 if fin else 6) * dx, relief=v["relief"], opacite=v["opacite"], flou=v["flou"], vapeur=v["vapeur"], bourgeons=v["bourgeons"] * (.6 if fin else 1) * (dx / 150 if v["tuiles"] > 1 and dx < 60 else 1), vent=v.get("vent", 0), formation=v["formation"], vitesse=v["vitesse"], suivi=v["suivi"], cx=cx, cy=cy, cz=cz, cap=cap, site=site, haut=haut, azimut=azimut)
+
+
+fine = lambda c: c["MER"] is None      # la peau du nuage, deux fois plus fine que la grille
 
 
 def depart(cle, modele=carte.Carte, **modifs):
@@ -122,7 +125,7 @@ def exporte_simulee(cle):
         for k, a in lu.items(): setattr(g, k, Tampon(a))
         g.niv, g.phi, v = Tampon(niv0), Tampon(reserve=4 * taille), {**v, "formation": 0, "decale": 0}
     u, n, nz = g.u, g.n, g.nz; mer = c["MER"] is not None; vent = np.abs(g.etat.a[:3 * g.N]).reshape(3, -1)
-    r = dict({k: u[k] for k in ("dx", "t00", "force", "seuil", "echelle", "Tmer")}, corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., vmax=vent.sum(0).max(), Fx=F[0], Fy=F[1], base=0., seuil_vue=.02, intervalle=0., eclairs=1., couvert=.25, etire=c["ETIRE"], etire_z=c["ETIRE_Z"], creux=c["CREUX"], frein=c["FREIN"], **vue(v, u["dx"]))
+    r = dict({k: u[k] for k in ("dx", "t00", "force", "seuil", "echelle", "Tmer")}, corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., vmax=vent.sum(0).max(), Fx=F[0], Fy=F[1], base=0., seuil_vue=.02, intervalle=0., eclairs=1., couvert=.25, etire=c["ETIRE"], etire_z=c["ETIRE_Z"], creux=c["CREUX"], frein=c["FREIN"], **vue(v, u["dx"], fine(c)))
     niv = np.array([[a[k] for k in ("m", "mz", "o_ici", "o_prof", "o_sol")] for a in g.niveaux], np.int32); bords = 0 if mer or not (c["VENT"] or c["CISAILLEMENT"]) else 2 if c["CISAILLEMENT"] else 1
     ecrit(cle, [0, n, nz, mer, bool(mer or c["PERTURBATION"] or c["CISAILLEMENT"]), bords, g.phi.a.size, len(niv), 0], r, [niv, np.array([a["h_max"] for a in g.niveaux]), decale(g.etat.a, (7, nz, n, n), v), g.profils.a, g.niv.a, decale(g.surf.a, (7, n, n), v), np.zeros(1)])
 
