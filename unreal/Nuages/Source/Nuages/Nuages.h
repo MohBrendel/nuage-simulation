@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/DefaultPawn.h"
 #include "GameFramework/GameModeBase.h"
+#include "HAL/PlatformProcess.h"
 #include "Nuages.generated.h"
 
 class FTextureResource;
@@ -67,6 +68,7 @@ struct FNuageRegard
 	FVector2f Champ = FVector2f(1.f, 1.f);
 	FIntPoint Ecran = FIntPoint(0, 0);
 	float Relais = 0.f, Bourgeons = 1.f, Temps = 0.f, Jour = 0.f;      // Jour : sinus de la hauteur du soleil
+	FVector4f Aspect = FVector4f(1.f, .15f, 0.f, 0.f);      // relief, opacite, flou, vapeur
 	FTextureResource* Vers = nullptr;
 	FTextureResource* VersLoin = nullptr;
 	FNuageScience Science;
@@ -78,6 +80,14 @@ struct FNuageTonnerre
 	double Quand = 0.;
 	float Volume = 1.f, Ton = 1.f;
 	int32 Lequel = 0;
+};
+
+/** Un reglage de l'atelier, decrit par unreal/atelier.py. */
+struct FNuageCurseur
+{
+	FString Cle, Groupe, Nom, Unite;
+	float Min = 0.f, Max = 1.f;
+	int32 Decimales = 0;
 };
 
 /** Une ligne du menu, preparee par unreal/exporte.py. */
@@ -112,6 +122,18 @@ public:
 	void OuvreScience();
 	bool VoitScience() const { return PanneauScience.IsValid(); }
 	FString MesureIci() const;
+
+	/** L'atelier : on change l'air de la scene ouverte, et atelier.py calcule la scene qui en nait. */
+	bool bAtelier = false;
+	TArray<FNuageCurseur> Curseurs;
+	TMap<FString, TMap<FString, float>> Origines;      // par scene, ses reglages d'origine
+	TMap<FString, float> Atelier;                       // ceux du panneau
+	FString NomScene, Etat;
+	float Progres = 0.f;                                // 0 a 1 ; -1 : echec, dit par Etat
+	void Genere();
+	void Annule();
+	void RemetAtelier() { const TMap<FString, float>* O = Origines.Find(Depart); Atelier = O ? *O : TMap<FString, float>(); }
+	bool Travaille() const { return Travail.IsValid(); }
 	FNuageScience Science;
 	FVector2f Bornes = FVector2f(0.f, 0.f);
 	float Plancher = 0.f, Plafond = 1000.f, Demi = 1000.f;      // du domaine calcule, en metres
@@ -225,6 +247,11 @@ private:
 	TArray<TObjectPtr<UAudioComponent>> Voix;
 
 	void Arrete();
+	void LitScenes();
+	void Surveille();
+	FString Python, Programme;
+	FProcHandle Travail;
+	double DernierRegard = -1.;
 	FVector Eclaire(const FVector& Oeil);
 	void Vise();
 	void Foudre(bool bVite);

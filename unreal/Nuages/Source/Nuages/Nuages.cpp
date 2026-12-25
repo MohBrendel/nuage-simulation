@@ -511,9 +511,9 @@ private:
 			if (Passe_ == 0)
 			{
 				P->Im = Nuage; P->Gl = Air; P->Br = G.RegisterExternalTexture(TextureBruit); P->Fi = Fine; P->Fin = Scene.Fin; P->Sortie = G.CreateUAV(Neuf); P->SortieLoin = G.CreateUAV(NeufLoin);
-				P->Taille = FVector3f(Cote(), Cote(), Hauteur()); P->Mailles = FVector3f(N, N, Nz); P->Derive = R.Derive; P->Forme = FVector3f(Scene.Base, Scene.Tuiles, Scene.Epaisseur); P->Aspect = FVector3f(Scene.Relief, Scene.Opacite, Scene.Flou);
+				P->Taille = FVector3f(Cote(), Cote(), Hauteur()); P->Mailles = FVector3f(N, N, Nz); P->Derive = R.Derive; P->Forme = FVector3f(Scene.Base, Scene.Tuiles, Scene.Epaisseur); P->Aspect = FVector3f(R.Aspect.X, R.Aspect.Y, R.Aspect.Z);
 				P->Soleil = R.Soleil; P->CoulSoleil = R.CoulSoleil; P->CoulHaut = R.CoulHaut; P->CoulCiel = R.CoulCiel;
-				P->EclairLieu = R.EclairLieu; P->EclairBout = R.EclairBout; P->EclairCouleur = R.EclairCouleur; P->Relais = R.Relais; P->Bourgeons = R.Bourgeons; P->Vapeur = Scene.Vapeur; P->Etire = Scene.Etire; P->EtireZ = Scene.Etire_Z; P->Temps = R.Temps;
+				P->EclairLieu = R.EclairLieu; P->EclairBout = R.EclairBout; P->EclairCouleur = R.EclairCouleur; P->Relais = R.Relais; P->Bourgeons = R.Bourgeons; P->Vapeur = R.Aspect.W; P->Etire = Scene.Etire; P->EtireZ = Scene.Etire_Z; P->Temps = R.Temps;
 			}
 			else
 			{
@@ -692,13 +692,67 @@ void ANuages::RegleNettete(float Part)
 
 void ANuages::Quitte() { UKismetSystemLibrary::QuitGame(this, UGameplayStatics::GetPlayerController(this, 0), EQuitPreference::Quit, false); }
 
+/** La liste du menu et l'atelier, ecrits par exporte.py et atelier.py. */
+void ANuages::LitScenes()
+{
+	TArray<FString> Lignes, Mots;
+	FFileHelper::LoadFileToStringArray(Lignes, *FPaths::Combine(Donnees(), TEXT("scenes.txt")));
+	Choix.Reset(); Curseurs.Reset(); Origines.Reset(); Python.Empty();
+	for (const FString& Ligne : Lignes) if (Ligne.ParseIntoArray(Mots, TEXT("|")) == 4) Choix.Add(FNuageChoix{ Mots[0], Mots[1], Mots[2], Mots[3] });
+	Lignes.Reset(); FFileHelper::LoadFileToStringArray(Lignes, *FPaths::Combine(Donnees(), TEXT("atelier.txt")));
+	for (const FString& Ligne : Lignes)
+	{
+		const int32 Combien = Ligne.ParseIntoArray(Mots, TEXT("|"), false);
+		if (Combien == 3 && Mots[0].EndsWith(TEXT("X"))) { Python = Mots[1]; Programme = Mots[2]; }      // EndsWith : le fichier commence par une marque d'encodage
+		else if (Combien == 8 && Mots[0] == TEXT("P")) Curseurs.Add(FNuageCurseur{ Mots[1], Mots[2], Mots[3], Mots[4], FCString::Atof(*Mots[5]), FCString::Atof(*Mots[6]), FCString::Atoi(*Mots[7]) });
+		else if (Combien == 4 && Mots[0] == TEXT("S")) Origines.FindOrAdd(Mots[1]).Add(Mots[2], FCString::Atof(*Mots[3]));
+	}
+}
+
+/** Lance atelier.py avec les reglages du panneau : il calcule la scene pendant que celle-ci continue. Le point de vue et le soleil du moment deviennent ceux de la nouvelle scene. */
+void ANuages::Genere()
+{
+	if (Travail.IsValid() || Python.IsEmpty() || !Origines.Contains(Depart)) return;
+	auto Propre = [](const FString& S) { return S.Replace(TEXT("\\"), TEXT(" ")).Replace(TEXT("\""), TEXT(" ")); };
+	FString Demande = FString::Printf(TEXT("{\"nom\": \"%s\", \"base\": \"%s\", \"valeurs\": {"), *Propre(NomScene), *Depart); bool bPremier = true;
+	for (const TPair<FString, float>& V : Atelier) { Demande += FString::Printf(TEXT("%s\"%s\": %.6g"), bPremier ? TEXT("") : TEXT(", "), *V.Key, V.Value); bPremier = false; }
+	Demande += TEXT("}, \"vue\": {");
+	if (const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0))
+	{
+		const FVector O = Camera->GetCameraLocation() / 100.; const FRotator A = Camera->GetCameraRotation();
+		Demande += FString::Printf(TEXT("\"camera\": [%.1f, %.1f, %.1f], \"regard\": [%.1f, %.1f], "), O.X, O.Y, O.Z, A.Yaw, FRotator::NormalizeAxis(A.Pitch));
+	}
+	Demande += FString::Printf(TEXT("\"soleil\": [%.1f, %.1f], \"vitesse\": %.2f}}"), HautSoleil, CapSoleil, FMath::Max(Vitesse, .5f));
+	const FString Fichier = FPaths::ConvertRelativePathToFull(FPaths::Combine(Donnees(), TEXT("demande.json"))), Dossier = FPaths::ConvertRelativePathToFull(Donnees());
+	Progres = 0.f; Etat = TEXT("Lancement"); FFileHelper::SaveStringToFile(FString(TEXT("0|Lancement")), *FPaths::Combine(Donnees(), TEXT("progres.txt")));
+	if (!FFileHelper::SaveStringToFile(Demande, *Fichier, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)) { Etat = TEXT("Impossible d'écrire la demande"); Progres = -1.f; return; }
+	Travail = FPlatformProcess::CreateProc(*Python, *FString::Printf(TEXT("\"%s\" \"%s\" \"%s\""), *Programme, *Fichier, *Dossier), true, true, true, nullptr, 0, nullptr, nullptr);
+	if (!Travail.IsValid()) { Etat = TEXT("Python introuvable : relance unreal/installe.py"); Progres = -1.f; }
+}
+
+void ANuages::Annule()
+{
+	if (!Travail.IsValid()) return;
+	FPlatformProcess::TerminateProc(Travail, true); FPlatformProcess::CloseProc(Travail); Travail.Reset(); Progres = 0.f; Etat = TEXT("Annulé");
+}
+
+/** Ou en est la scene demandee. Finie, elle s'ouvre. */
+void ANuages::Surveille()
+{
+	const double Ici = GetWorld()->GetTimeSeconds(); if (!Travail.IsValid() || Ici - DernierRegard < .5) return;
+	DernierRegard = Ici; const bool bCourt = FPlatformProcess::IsProcRunning(Travail);      // avant de lire : ce qui est ecrit au dernier moment n'est pas perdu
+	FString Ligne, Part, Texte; if (FFileHelper::LoadFileToString(Ligne, *FPaths::Combine(Donnees(), TEXT("progres.txt"))) && Ligne.Split(TEXT("|"), &Part, &Texte)) { Progres = FCString::Atof(*Part); Etat = Texte; }
+	if (bCourt) return;
+	FPlatformProcess::CloseProc(Travail); Travail.Reset();
+	if (Progres < 1.f) { Etat = Progres < 0.f ? FString::Printf(TEXT("Échec : %s"), *Etat) : FString(TEXT("Échec : le calcul s'est arrêté")); Progres = -1.f; return; }
+	const FString Cle = Etat; Etat = TEXT("Scène prête"); LitScenes(); ChangeScene(Cle);
+	if (Menu) { OuvreMenu(); OuvreMenu(); }      // la liste a change
+}
+
 void ANuages::BeginPlay()
 {
 	Super::BeginPlay();
-	TArray<FString> Lignes, Mots;
-	FFileHelper::LoadFileToStringArray(Lignes, *FPaths::Combine(Donnees(), TEXT("scenes.txt")));
-	Choix.Reset();
-	for (const FString& Ligne : Lignes) if (Ligne.ParseIntoArray(Mots, TEXT("|")) == 4) Choix.Add(FNuageChoix{ Mots[0], Mots[1], Mots[2], Mots[3] });
+	LitScenes();
 	RegleNettete(Nettete);
 	Canal->SetStaticMesh(Cylindre);
 	if (MatiereEclair) { VueEclair = UMaterialInstanceDynamic::Create(MatiereEclair, this); Canal->SetMaterial(0, VueEclair); }
@@ -742,6 +796,7 @@ void ANuages::ChangeScene(const FString& Cle)
 	if (VueSol) VueSol->SetScalarParameterValue(TEXT("Mer"), S->Mer ? 1.f : 0.f);
 	HautSoleil = R.Haut; CapSoleil = R.Azimut; Vitesse = R.Vitesse; bPlace = true;
 	Plancher = R.Base; Plafond = Dessus; Demi = .5f * Cote; Science.Altitude = R.Base + .3f * Haut; Science.Position = 0.f;
+	RemetAtelier();
 	Simu = S; Horloge = ChargeVue = 0.; Reserve = 0.f; Eclair = FNuageEclair(); EnRoute.Reset();
 }
 
@@ -775,6 +830,7 @@ void ANuages::Arrete()
 
 void ANuages::EndPlay(const EEndPlayReason::Type Raison)
 {
+	Annule();
 	if (Menu) OuvreMenu();
 	if (PanneauScience) OuvreScience();
 	for (UAudioComponent* V : Voix) if (V) V->Stop();
@@ -853,12 +909,17 @@ void ANuages::Vise()
 void ANuages::Tick(float Duree)
 {
 	Super::Tick(Duree);
+	Surveille();
 	if (!Simu) return;
 
 	const FNuageScene& R = Simu->Scene;
 	APawn* Joueur = UGameplayStatics::GetPlayerPawn(this, 0);
 	if (bPlace && Joueur && Joueur->GetController()) { Joueur->SetActorLocation(FVector(R.Cx, R.Cy, R.Cz) * 100.); Joueur->GetController()->SetControlRotation(FRotator(R.Site, R.Cap, 0.)); bPlace = false; }
 	if (!bAccueil && Joueur) { bAccueil = true; if (!GIsEditor && !Menu) OuvreMenu(); }      // le jeu compile s'ouvre sur son menu
+	// Les reglages d'aspect se voient tout de suite : le nuage calcule reste le meme
+	auto Aspect = [&](const TCHAR* Quoi, float Sinon) { const float* V = Atelier.Find(Quoi); return V ? *V : Sinon; };
+	Regard.Aspect = FVector4f(Aspect(TEXT("relief"), R.Relief), Aspect(TEXT("opacite"), R.Opacite), R.Flou, Aspect(TEXT("vapeur"), R.Vapeur));
+	const TMap<FString, float>* O = Origines.Find(Depart); const float* Gros = O ? O->Find(TEXT("bourgeons")) : nullptr; Regard.Bourgeons = Bourgeons * R.Bourgeons * (Gros && *Gros > 0.f ? Aspect(TEXT("bourgeons"), *Gros) / *Gros : 1.f);
 	const FNuageSimu::FHeures H = Simu->Lis();
 	const bool bVite = H.Apres < R.Formation * 60.;
 	Horloge = bVite ? H.Apres : FMath::Min(Horloge + Duree * Vitesse, H.Apres);

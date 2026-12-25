@@ -62,10 +62,11 @@ class Images:
 
 def calcule(cle, minutes=None, n=None):
     """Mene une scene jusqu'a l'instant voulu et garde ses images 3D."""
-    os.makedirs(DOSSIER, exist_ok=True); t = 0.
-    v = SIMULEES[cle][4]; g, c, F = exporte.depart(cle, type("Vraie", (carte.Carte,), {}), **({"RESOLUTION": n} if n else {})); images = Images(g); r = dict(base=exporte.plancher(c), etire=c["ETIRE"], etire_z=c["ETIRE_Z"], **exporte.vue(v, g.dx, exporte.fine(c), c["LARGEUR"], exporte.plancher(c))); images.vue = (r["seuil_vue"], r["opacite"] / .15) if r["fin"] else None; fin = 60 * (minutes or v["formation"] + 8); t0 = time.time()
-    exporte.forme(cle, g, c, F, fin, images.suit); t = fin
-    print(f"{cle} : {t / 60:.0f} min calculees en {time.time() - t0:.0f} s", flush=True)
+    os.makedirs(DOSSIER, exist_ok=True); v = SIMULEES[cle][4]; fin, t0, vu = 60 * (minutes or v["formation"] + 8), time.time(), {}
+    def suivi(g, c):
+        images = Images(g); r = dict(base=exporte.plancher(c), etire=c["ETIRE"], etire_z=c["ETIRE_Z"], **exporte.vue(v, g.dx, exporte.fine(c), c["LARGEUR"], exporte.plancher(c))); images.vue = (r["seuil_vue"], r["opacite"] / .15) if r["fin"] else None; vu.update(images=images, r=r); return images.suit
+    g, c, F = exporte.mene(cle, fin, suivi, **({"RESOLUTION": n} if n else {})); images, r = vu["images"], vu["r"]
+    print(f"{cle} : {fin / 60:.0f} min calculees en {time.time() - t0:.0f} s", flush=True)
     im, gl, fi = images.montre(r); np.savez(f"{DOSSIER}/{cle}.npz", im=im, gl=gl, fi=fi[..., :1], t=images.t, dx=g.dx, **{"r_" + k: x for k, x in r.items() if k != "dx"})
 
 

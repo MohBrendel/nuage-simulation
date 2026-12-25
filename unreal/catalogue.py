@@ -2,9 +2,9 @@
 Les couches (stratus, altocumulus, cirrus...) partent d'un sondage : l'air mesure ou publie a chaque altitude. Leur sommet se refroidit en rayonnant, un front souleve l'air, le vent l'etire.
 FINESSE=1.5 python3 unreal/installe.py : mailles 1,5 fois plus fines dans toutes les scenes, si ta carte suit ; 0.75 : plus fluide.
 
-Vue commune : camera (x, y, altitude en m), regard (cap, site en degres), soleil (hauteur, azimut en degres), vitesse (secondes de meteo par seconde), relief (0 lisse, 1 choux-fleurs), opacite (1/m), flou du bord (m), vapeur (0 bourgeons nets, 1 meches effilochees), suivi (altitude de l'ascendance que le domaine suit), seuil (1/m) : opacite a partir de laquelle l'air compte comme du nuage. tuiles : combien de fois la couche se repete, jusqu'a l'horizon."""
+Vue commune : camera (x, y, altitude en m), regard (cap, site en degres), soleil (hauteur, azimut en degres), vitesse (secondes de meteo par seconde), relief (0 lisse, 1 choux-fleurs), opacite (1/m), flou du bord (m), vapeur (0 bourgeons nets, 1 meches effilochees), suivi (altitude de l'ascendance que le domaine suit), seuil (1/m) : opacite a partir de laquelle l'air compte comme du nuage. tuiles : combien de fois la couche se repete, jusqu'a l'horizon. ebauche : minutes calculees d'abord sur des mailles 1,5 fois plus larges."""
 import math
-COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=10, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0., suivi=4000, seuil=.02)
+COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=10, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0., suivi=4000, seuil=.02, ebauche=0)
 
 
 

@@ -8,6 +8,7 @@
 #include "Styling/SlateTypes.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SSlider.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -15,6 +16,7 @@
 #include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
+#include "Widgets/Notifications/SProgressBar.h"
 #include "Widgets/Text/STextBlock.h"
 
 namespace
@@ -94,6 +96,68 @@ namespace
 		return SNew(SVerticalBox)
 			+ SVerticalBox::Slot().AutoHeight()[ Boutons(TEXT("Vue scientifique (V)"), { TEXT("Cachée"), TEXT("Montrée") }, [A](int32 I) { return A.IsValid() && A->VoitScience() == (I == 1); }, [A](int32 I) { if (A.IsValid() && A->VoitScience() != (I == 1)) A->OuvreScience(); }) ]
 			+ SVerticalBox::Slot().AutoHeight()[ Reglages ];
+	}
+}
+
+namespace
+{
+	float Valeur(const ANuages& N, const TCHAR* Cle, float Sinon = 0.f) { const float* V = N.Atelier.Find(Cle); return V ? *V : Sinon; }
+
+	/** Combien de mailles donneraient ces reglages, en millions, et leur taille au centre (m). Meme calcul que largeurs() et couches() de carte.py. */
+	FVector2f Mailles(const ANuages& N)
+	{
+		auto Serre = [](float E) { return E > 0.f ? FMath::Sinh(E * .5f) / (E * .5f) : 1.f; }; const float Ez = Valeur(N, TEXT("ETIRE_Z")), C = FMath::RoundToFloat(Valeur(N, TEXT("RESOLUTION"), 96.f) / 16.f) * 16.f;
+		const float Dx = Valeur(N, TEXT("LARGEUR"), 10.f) * 1000.f / C / Serre(Valeur(N, TEXT("ETIRE"))), Nz = Valeur(N, TEXT("HAUTEUR"), 10.f) * 1000.f / Dx / (Ez > 0.f ? FMath::Sinh(Ez) / Ez : 1.f);
+		return FVector2f(C * C * Nz * 1e-6f, Dx);
+	}
+
+	/** L'atelier : l'air de la scene ouverte, et le bouton qui calcule la scene qui en nait. */
+	TSharedRef<SWidget> PanneauAtelier(TWeakObjectPtr<ANuages> A)
+	{
+		TSharedRef<SScrollBox> Liste = SNew(SScrollBox); FString Groupe;
+		auto Sert = [A](const FString& Cle) { return A.IsValid() && A->Atelier.Contains(Cle); };
+		for (const FNuageCurseur& R : A->Curseurs)
+		{
+			if (R.Groupe != Groupe) { Liste->AddSlot().Padding(0.f, Groupe.IsEmpty() ? 0.f : 24.f, 8.f, 0.f)[ Mot(R.Groupe, 9, Moyen) ]; Groupe = R.Groupe; }
+			const bool bLog = R.Min > 0.f && R.Max / R.Min > 100.f;
+			Liste->AddSlot().Padding(0.f, 0.f, 8.f, 0.f)
+			[
+				SNew(SBox).Visibility_Lambda([Sert, Cle = R.Cle] { return Sert(Cle) ? EVisibility::Visible : EVisibility::Collapsed; })
+				[
+					Curseur(R.Nom,
+						[A, R] { if (!A.IsValid()) return FString(); FString S = FString::SanitizeFloat(FMath::RoundToDouble(Valeur(*A, *R.Cle) * FMath::Pow(10., double(R.Decimales))) / FMath::Pow(10., double(R.Decimales)), 0); if (!R.Unite.IsEmpty()) S += TEXT(" ") + R.Unite; return S; },
+						[A, R, bLog] { const float V = A.IsValid() ? FMath::Clamp(Valeur(*A, *R.Cle, R.Min), R.Min, R.Max) : R.Min; return bLog ? FMath::Loge(V / R.Min) / FMath::Loge(R.Max / R.Min) : (V - R.Min) / (R.Max - R.Min); },
+						[A, R, bLog](float V) { if (A.IsValid()) { const float X = bLog ? R.Min * FMath::Pow(R.Max / R.Min, V) : FMath::Lerp(R.Min, R.Max, V), P = FMath::Pow(10.f, float(R.Decimales)); A->Atelier.Add(R.Cle, FMath::RoundToFloat(X * P) / P); } })
+				]
+			];
+		}
+		auto Lance = [A](const FString& Texte, TFunction<bool()> Voit, TFunction<void()> Fait)
+		{
+			static const FSlateRoundedBoxBrush Plein(FLinearColor(.075f, .076f, .080f), 6.f);
+			return SNew(SButton).ButtonStyle(&Bouton()).IsFocusable(false).ContentPadding(FMargin(0.f)).Visibility_Lambda([Voit] { return Voit() ? EVisibility::Visible : EVisibility::Collapsed; }).OnClicked_Lambda([Fait] { Fait(); return FReply::Handled(); })
+				[ SNew(SBorder).Padding(FMargin(12.f, 8.f)).BorderImage(&Plein)[ Mot(Texte, 10, Clair) ] ];
+		};
+		TSharedRef<SVerticalBox> Bas = SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 16.f, 0.f, 4.f)[ SNew(STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Mono", 9)).ColorAndOpacity_Lambda([A] { return FSlateColor(A.IsValid() && Mailles(*A).X > 12.f ? Accent : Moyen); }).Text_Lambda([A]
+			{
+				if (!A.IsValid()) return FText::GetEmpty();
+				const FVector2f M = Mailles(*A); return FText::FromString(FString::Printf(TEXT("Mailles de %.0f m au centre, %.1f millions, %.1f Go%s"), M.Y, M.X, M.X * .41f, M.X > 12.f ? TEXT(" : trop pour la carte") : TEXT("")));
+			}) ]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 8.f, 0.f, 8.f)[ SNew(SEditableTextBox).HintText(FText::FromString(TEXT("Nom de la scène"))).Text_Lambda([A] { return A.IsValid() ? FText::FromString(A->NomScene) : FText::GetEmpty(); }).OnTextChanged_Lambda([A](const FText& T) { if (A.IsValid()) A->NomScene = T.ToString().Left(40); }) ]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 4.f, 0.f)[ Lance(TEXT("Générer"), [A] { return A.IsValid() && !A->Travaille(); }, [A] { if (A.IsValid() && Mailles(*A).X <= 12.f) A->Genere(); }) ]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 4.f, 0.f)[ Lance(TEXT("Annuler"), [A] { return A.IsValid() && A->Travaille(); }, [A] { if (A.IsValid()) A->Annule(); }) ]
+				+ SHorizontalBox::Slot().AutoWidth()[ Lance(TEXT("Remettre d'origine"), [] { return true; }, [A] { if (A.IsValid()) A->RemetAtelier(); }) ]
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 12.f, 0.f, 0.f)[ SNew(SProgressBar).Percent_Lambda([A] { return TOptional<float>(A.IsValid() ? FMath::Max(A->Progres, 0.f) : 0.f); }).FillColorAndOpacity(FSlateColor(Accent)).Visibility_Lambda([A] { return A.IsValid() && A->Travaille() ? EVisibility::Visible : EVisibility::Collapsed; }) ]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 8.f, 0.f, 0.f)[ SNew(STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Regular", 9)).ColorAndOpacity_Lambda([A] { return FSlateColor(A.IsValid() && A->Progres < 0.f ? Accent : Moyen); }).Text_Lambda([A] { return A.IsValid() ? FText::FromString(A->Etat) : FText::GetEmpty(); }) ];
+		auto Ouvert = [A] { return A.IsValid() && A->bAtelier ? EVisibility::Visible : EVisibility::Collapsed; };
+		return SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[ Boutons(TEXT("Atelier : créer une scène"), { TEXT("Fermé"), TEXT("Ouvert") }, [A](int32 I) { return A.IsValid() && A->bAtelier == (I == 1); }, [A](int32 I) { if (A.IsValid()) A->bAtelier = I == 1; }) ]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 16.f, 0.f, 0.f)[ SNew(SBox).MaxDesiredHeight(560.f).Visibility_Lambda(Ouvert)[ Liste ] ]
+			+ SVerticalBox::Slot().AutoHeight()[ SNew(SBox).Visibility_Lambda(Ouvert)[ Bas ] ];
 	}
 }
 
@@ -205,5 +269,9 @@ TSharedRef<SWidget> NuagesMenu(ANuages* Nuages)
 	+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(8.f, 0.f, 0.f, 0.f)
 	[
 		SNew(SBox).WidthOverride(300.f)[ SNew(SBorder).BorderImage(&Fond).Padding(FMargin(16.f, 8.f, 16.f, 24.f))[ PanneauDeScience(A) ] ]
+	]
+	+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(8.f, 0.f, 0.f, 0.f)
+	[
+		SNew(SBox).WidthOverride(320.f)[ SNew(SBorder).BorderImage(&Fond).Padding(FMargin(16.f, 8.f, 16.f, 24.f))[ PanneauAtelier(A) ] ]
 	];
 }

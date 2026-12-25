@@ -62,6 +62,7 @@ def sons():
 # Reglages d'une scene, dans l'ordre ou Nuages.cpp les lit
 FLOTTANTS = "dx t00 force seuil echelle Tmer corio vmax Fx Fy base tuiles epaisseur relief opacite flou seuil_vue bourgeons vent formation vitesse cx cy cz cap site haut azimut eclairs couvert vapeur etire etire_z creux frein suivi fin rayon_haut rayon_bas rappel".split()
 DONNEES = os.path.join(ICI, "Nuages/Donnees")
+AVANCE, PRET = lambda part: None, 1.      # atelier.py y suit la formation du nuage, de 0 a 1 ; PRET : sa duree, en s
 
 
 def ecrit(nom, entiers, reglages, tableaux):
@@ -103,28 +104,52 @@ def depart(cle, modele=carte.Carte, **modifs):
 def decale(a, forme, v): return np.roll(np.asarray(a).reshape(forme), int(round(v.get("decale", 0) * forme[-1])), -1).ravel()      # l'orage part d'un cote, pour que l'enclume ait la place de s'etaler
 
 
-def forme(cle, g, c, F, fin, chaque=lambda dt: None):
+def forme(cle, g, c, F, fin, chaque=lambda dt: None, debut=0.):
     """Mene une scene simulee jusqu'a l'instant fin (s) sur la carte graphique, comme nuage.py. Rend la vitesse du repere, qui suit l'orage."""
     v = SIMULEES[cle][4]; mer = c["MER"] is not None; bords = 0 if mer or not (c["VENT"] or c["CISAILLEMENT"]) else 2 if c["CISAILLEMENT"] else 1
-    for b, dims in ((g.etat, (7, g.nz, g.n, g.n)), (g.surf, (7, g.n, g.n))): b.write(decale(np.frombuffer(b.read(), np.float32), dims, v).tobytes())
-    X = (np.cumsum(g.largeurs) - .5 * g.largeurs - .5 * g.largeurs.sum()) * g.dx; lieu, quand, F, t = np.zeros(2), 0., np.array(F), 0.; s = v.get("suivi", COMMUN["suivi"]); k = int(np.searchsorted(np.cumsum(g.epais) * g.dx, s))
+    for b, dims in ((g.etat, (7, g.nz, g.n, g.n)), (g.surf, (7, g.n, g.n))) if debut == 0 else (): b.write(decale(np.frombuffer(b.read(), np.float32), dims, v).tobytes())
+    X = (np.cumsum(g.largeurs) - .5 * g.largeurs - .5 * g.largeurs.sum()) * g.dx; lieu, quand, F, t = np.zeros(2), debut, np.array(F), debut; s = v.get("suivi", COMMUN["suivi"]); k = int(np.searchsorted(np.cumsum(g.epais) * g.dx, s))
     while t < fin:
         if bords and t - quand >= 40:                              # le domaine suit l'ascendance qui tourne le plus
             a, b, e = g.tranche(k); w = (np.maximum(e, 0) * np.maximum(np.gradient(b, axis=1) / g.largeurs - np.gradient(a, axis=0) / g.largeurs[:, None], 0))**2 * np.outer(g.largeurs, g.largeurs) * np.exp(-((X - lieu[0])**2 + (X[:, None] - lieu[1])**2) / (3.1 * s * s)); d = t - quand
             ici = np.array([(w * X).sum(), (w * X[:, None]).sum()]) / w.sum() if t > .15 * s and w.sum() > 0 else np.zeros(2); dF = np.clip(d * (ici / (40 * s) + 2 * np.clip((ici - lieu) / d, -15, 15) / 400), -.03 * d, .03 * d); lieu, quand = ici, t; F += dF; g.decale(dF)
         dt = min(.8 * g.dx / max(g.vitesse(), 1e-6), 20., fin - t)
         if not np.isfinite(dt): sys.exit(f"{cle} : calcul instable.")
-        g.pas(dt, frotte=bool(mer or c["PERTURBATION"] or c["CISAILLEMENT"]), corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., repere=F, bords=bords); chaque(dt); t += dt
+        g.pas(dt, frotte=bool(mer or c["PERTURBATION"] or c["CISAILLEMENT"]), corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., repere=F, bords=bords); chaque(dt); t += dt; AVANCE(t / PRET)
     g.condense(); return F
+
+
+def resserre(a, b, F):
+    """Copie dans la Carte b, aux mailles plus fines, l'etat releve sur une autre : a = (etat, profils, largeurs, epais, dx). F : vitesse du repere atteinte, comptee depuis celle de depart de b."""
+    s, prof, l, e, dx = a; g = b; nz0 = len(e); g.decale(F); P = lambda x, nz, k: x.reshape(-1, nz + 2)[k, 1:-1][:, None, None]; neuf = np.empty((7, g.nz, g.n, g.n), np.float32)
+    def poids(l, dx, large, face, tourne):                       # ou tombe chaque point de la grille fine : maille de gauche, et part de celle de droite
+        x = np.cumsum(large[0]) * large[1] - large[0] * large[1] * (1. if face else .5); y = np.cumsum(l) * dx - l * dx * (1. if face else .5); D = (l * dx).sum()
+        if tourne: y = np.concatenate([[y[-1] - D], y, [y[0] + D]])
+        i = np.clip(np.searchsorted(y, x) - 1, 0, len(y) - 2); w = np.clip((x - y[i]) / (y[i + 1] - y[i]), 0, 1).astype(np.float32); return ((i - 1) % len(l), i % len(l), w) if tourne else (i, i + 1, w)
+    for f in range(7):
+        x = s[f] - P(prof, nz0, 9 if f == 3 else 10) if f in (3, 4) else s[f]
+        for axe, (i, j, w) in enumerate((poids(e, dx, (g.epais, g.dx), f == 2, False), poids(l, dx, (g.largeurs, g.dx), f == 1, True), poids(l, dx, (g.largeurs, g.dx), f == 0, True))): w = w.reshape([-1 if m == axe else 1 for m in range(3)]); x = np.take(x, i, axe) * (1 - w) + np.take(x, j, axe) * w
+        neuf[f] = x + P(np.frombuffer(g.profils.read(), np.float32), g.nz, 9 if f == 3 else 10) if f in (3, 4) else x
+    g.etat.write(neuf)
+
+
+def mene(cle, fin, suivi=lambda g, c: (lambda dt: None), **modifs):
+    """La scene formee jusqu'a fin (s). Avec une ebauche, le nuage nait sur des mailles 1,5 fois plus larges, resserrees ensuite : bien plus rapide, et le tourbillon d'une tornade s'y noue mieux. suivi : ce qu'il faut faire a chaque pas de la grille fine."""
+    global PRET; PRET = max(fin, 1.); v = {**COMMUN, **SIMULEES[cle][4]}; Vraie = type("Vraie", (carte.Carte,), {}); tot = min(60. * v["ebauche"], fin); n = depart(cle, **modifs)[0].n
+    if tot > 0:
+        g, c, F0 = depart(cle, Vraie, **{**modifs, "RESOLUTION": 16 * round(n / 24)}); F = forme(cle, g, c, F0, tot); garde = np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n).copy(), np.frombuffer(g.profils.read(), np.float32).copy(), g.largeurs, g.epais, g.dx; dF = F - np.array(F0); g.ctx.release()
+    g, c, F = depart(cle, Vraie, **modifs)
+    if tot > 0: resserre(garde, g, dF); F = np.array(F) + dF
+    return g, c, forme(cle, g, c, F, fin, suivi(g, c), tot)
 
 
 def exporte_simulee(cle):
     """Avec une vraie carte graphique, le nuage est forme d'avance : la scene s'ouvre toute prete. Sinon Unreal le forme au lancement."""
     v = SIMULEES[cle][4]; ctx = carte.contexte(); vraie = ctx is not None and "llvmpipe" not in ctx.info["GL_RENDERER"]
     if ctx: ctx.release()
-    g, c, F = depart(cle, type("Vraie", (carte.Carte,), {})) if vraie else depart(cle)
-    if vraie:
-        F = forme(cle, g, c, F, 60 * v["formation"]); lu = {k: np.frombuffer(getattr(g, k).read(), np.float32) for k in ("etat", "surf", "profils")}; niv0 = np.frombuffer(g.niv.read(), np.float32); taille = g.phi.size // 4; g.ctx.release()
+    if not vraie: g, c, F = depart(cle)
+    else:
+        g, c, F = mene(cle, 60 * v["formation"]); lu = {k: np.frombuffer(getattr(g, k).read(), np.float32) for k in ("etat", "surf", "profils")}; niv0 = np.frombuffer(g.niv.read(), np.float32); taille = g.phi.size // 4; g.ctx.release()
         for k, a in lu.items(): setattr(g, k, Tampon(a))
         g.niv, g.phi, v = Tampon(niv0), Tampon(reserve=4 * taille), {**v, "formation": 0, "decale": 0}
     u, n, nz = g.u, g.n, g.nz; mer = c["MER"] is not None; vent = np.abs(g.etat.a[:3 * g.N]).reshape(3, -1)
@@ -133,16 +158,23 @@ def exporte_simulee(cle):
     ecrit(cle, [0, n, nz, mer, bool(mer or c["PERTURBATION"] or c["CISAILLEMENT"]), bords, g.phi.a.size, len(niv)], r, [niv, np.array([a["h_max"] for a in g.niveaux]), decale(g.etat.a, (7, nz, n, n), v), g.profils.a, g.niv.a, decale(g.surf.a, (7, n, n), v)])
 
 
+def prudent(cle):
+    """Une scene personnelle qui ne se calcule plus ne doit pas empecher l'installation."""
+    try: exporte_simulee(cle)
+    except (Exception, SystemExit) as e: print(f"Scene personnelle ignoree : {cle} ({e})")
+
+
 def exporte_tout():
     """Toutes les scenes, le bruit et la liste du menu. Ne refait que ce qui a change."""
     sources = [os.path.join(d, f) for d in (ICI, os.path.dirname(ICI)) for f in ("exporte.py", "catalogue.py", "nuage.py", "nuage.c", "carte.py", "nuage.comp", "son.py") if os.path.isfile(os.path.join(d, f))]; marque = os.path.join(DONNEES, "version.txt")
-    version = hashlib.sha1(b"".join(open(f, "rb").read() for f in sources)).hexdigest(); cles = [*SIMULEES]; version += os.environ.get("FINESSE", "")
-    if os.path.isfile(marque) and open(marque).read() == version and all(os.path.isfile(os.path.join(DONNEES, k + ".bin")) for k in cles): return print("Scenes deja pretes.")
+    version = hashlib.sha1(b"".join(open(f, "rb").read() for f in sources)).hexdigest(); import atelier; miennes = atelier.lit(); cles = [*SIMULEES]; version += os.environ.get("FINESSE", "")
+    fini = lambda: (atelier.scenes(DONNEES, [k for k in miennes if os.path.isfile(os.path.join(DONNEES, k + ".bin"))]), atelier.decrit(DONNEES, [k for k in cles if os.path.isfile(os.path.join(DONNEES, k + ".bin"))]))
+    if os.path.isfile(marque) and open(marque).read() == version and all(os.path.isfile(os.path.join(DONNEES, k + ".bin")) for k in cles if k not in miennes): [prudent(k) for k in miennes if not os.path.isfile(os.path.join(DONNEES, k + ".bin"))]; fini(); return print("Scenes deja pretes.")
     from visite import bruit3d
     b = bruit3d().astype(np.float32) / 255; b[..., 3] = domes(); os.makedirs(DONNEES, exist_ok=True); [os.remove(f) for f in glob.glob(DONNEES + "/*.bin")]; np.pad(b, ((0, 1),) * 3 + ((0, 0),), mode="wrap").astype(np.float32).tofile(os.path.join(DONNEES, "bruit.raw"))
-    sons(); [exporte_simulee(k) for k in SIMULEES]
-    with open(os.path.join(DONNEES, "scenes.txt"), "w", encoding="utf-8-sig") as f: f.writelines(f"{k}|{g}|{SIMULEES[k][0]}|{SIMULEES[k][1]}\n" for g, d in (("Cumulus et orages", [k for k in SIMULEES if k not in COUCHES]), ("Couches et voiles", COUCHES)) for k in d)
-    open(marque, "w").write(version)
+    sons(); [exporte_simulee(k) if k not in miennes else prudent(k) for k in cles]
+    with open(os.path.join(DONNEES, "scenes.txt"), "w", encoding="utf-8-sig") as f: f.writelines(f"{k}|{g}|{SIMULEES[k][0]}|{SIMULEES[k][1]}\n" for g, d in (("Cumulus et orages", [k for k in SIMULEES if k not in COUCHES and k not in miennes]), ("Couches et voiles", COUCHES)) for k in d)
+    fini(); open(marque, "w").write(version)
 
 
 def verifie():

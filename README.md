@@ -121,6 +121,9 @@ Il y a une scène par type de nuage, décrite dans `unreal/catalogue.py` :
 
 Aucun nuage n'est dessiné : tous sont calculés, formés d'avance par ta carte graphique, puis continuent d'évoluer pendant la visite. `FINESSE=1.5 python3 unreal/installe.py` resserre toutes les mailles 1,5 fois ; `FINESSE=0.75` allège si l'image rame.
 
+**L'atelier**, dans le menu, crée tes propres scènes. Pars d'une scène, change son air (température, humidité, stabilité, vent, rotation…) et la finesse du calcul, donne un nom, puis « Générer ». Le jeu lance `unreal/atelier.py`, qui calcule le nuage sur ta carte pendant que la scène ouverte continue ; la nouvelle s'ouvre ensuite toute seule, avec ton point de vue et ton soleil du moment. Les réglages d'aspect (relief, bords, opacité) agissent tout de suite, sans rien recalculer.
+Chaque recette est gardée dans `unreal/mes_scenes` et survit aux mises à jour ; le même nom remplace la scène, effacer le fichier la retire à la prochaine installation. « Ébauche rapide » fait naître le nuage sur des mailles 1,5 fois plus larges avant de les resserrer : c'est ainsi que la tornade garde sa trompe avec des mailles fines.
+
 **V** ouvre la vue scientifique : température, écart de température, vent, pression, humidité, montée de l'air, eau, sur une coupe horizontale et une coupe verticale. Flèches ou lignes de courant, isobares et bord du nuage se superposent. Elle se pose dans le ciel, ou à part sur la moitié droite de l'écran (`Nuages/Shaders/Science.usf`).
 
 Les éclairs suivent la charge calculée dans le nuage ; leur couleur va du blanc doré (courant faible) au bleu violet (courant fort), et le tonnerre arrive à 340 m/s.
@@ -153,6 +156,7 @@ python3 atlas.py --test      # noms admis et refusés
 python3 scenes.py --test ; python3 son.py
 python3 planete.py --test ; python3 monde.py --test   # conservation, tour du monde
 python3 unreal/traduit.py --test ; python3 unreal/installe.py --test   # shaders d'Unreal comparés au processeur
+python3 unreal/atelier.py --test   # recettes, bornes, generation d'une petite scene
 python3 unreal/reprise.py    # dessin partiel des nuages compare au dessin complet
 python3 carte.py             # la carte graphique trouve-t-elle le meme resultat que le processeur, et combien de fois plus vite
 ```
