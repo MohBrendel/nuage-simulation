@@ -354,10 +354,13 @@ TSharedRef<SWidget> NuagesMenu(ANuages* Nuages)
 	{
 		if (C.Cle == TEXT("bac")) continue;      // il a son onglet
 		if (C.Groupe != Groupe) { Liste->AddSlot().Padding(12.f, Groupe.IsEmpty() ? 0.f : 24.f, 0.f, 8.f)[ Titre(C.Groupe) ]; Groupe = C.Groupe; }
+		int32 Tiret = 0; const bool bVariante = C.Cle.FindChar(TEXT('-'), Tiret); const FString Mere = bVariante ? C.Cle.Left(Tiret) : C.Cle;      // cumulus-petits : une variante, montree sous la scene ouverte
 		auto Ici = [A, Cle = C.Cle] { return A.IsValid() && A->Depart == Cle; };
 		Liste->AddSlot().Padding(0.f, 0.f, 8.f, 2.f)
 		[
-			SNew(SButton).ButtonStyle(&Bouton()).IsFocusable(false).ContentPadding(FMargin(0.f)).OnClicked_Lambda([A, Cle = C.Cle] { if (A.IsValid()) A->ChangeScene(Cle); return FReply::Handled(); })
+			SNew(SButton).ButtonStyle(&Bouton()).IsFocusable(false).ContentPadding(FMargin(bVariante ? 16.f : 0.f, 0.f, 0.f, 0.f))
+			.Visibility_Lambda([A, Mere, bVariante] { return !bVariante || (A.IsValid() && (A->Depart == Mere || A->Depart.StartsWith(Mere + TEXT("-")))) ? EVisibility::Visible : EVisibility::Collapsed; })
+			.OnClicked_Lambda([A, Cle = C.Cle] { if (A.IsValid()) A->ChangeScene(Cle); return FReply::Handled(); })
 			[
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth()[ SNew(SBox).WidthOverride(2.f)[ SNew(SBorder).BorderImage_Lambda([Ici]() -> const FSlateBrush* { return Ici() ? &Filet : &Vide; }) ] ]

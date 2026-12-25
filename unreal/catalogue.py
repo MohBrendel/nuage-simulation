@@ -71,4 +71,14 @@ COUCHES = {
               dict(AIR, LARGEUR=6400, RESOLUTION=128, HAUTEUR=4800, SONDAGE=sondage((4000, 315.5, 12, -3), (6500, 325.4, 15, 0), (6600, 326, 20, 0), (6700, 327, 100, 0), (6800, 327.5, 280, 0), (8200, 334, 320, 3), (8300, 338, 30, 4), (9500, 350, 10, 6)), RAPPEL=.5),
               dict(VOILE, vapeur=.35, camera=(0, 0, 2500), regard=(30, 40), soleil=(12, 215), relief=.3, opacite=.06, flou=40, seuil=.004, formation=14)),
 }
+VARIANTES = {   # cle de la scene mere, un tiret, puis le nom : le menu ne les montre que sous leur mere. Meme physique, un autre air au depart ; reglages et vue ne disent que ce qui change
+    "cumulus-petits": ("Petits cumulus", "Un couvercle d'air chaud les arrête à peine nés", dict(HUMIDITE_SOL=68, HUMIDITE_ALTITUDE=35, INVERSION=4, CHALEUR_SOL=220, EVAPORATION_SOL=120), dict(formation=30)),
+    "cumulus-serres": ("Cumulus bourgeonnants", "Un air humide et sans couvercle : ils se pressent et montent", dict(HUMIDITE_SOL=74, HUMIDITE_ALTITUDE=52, INVERSION=0, STABILITE=4.9, CHALEUR_SOL=260, EVAPORATION_SOL=180), dict(bourgeons=.6)),
+    "averse-tropicale": ("Averse tropicale", "Un air à 29 °C, chargé d'eau : des tours serrées, une base basse, des rideaux de pluie", dict(TEMPERATURE_SOL=29, HUMIDITE_SOL=82, HUMIDITE_ALTITUDE=80, STABILITE=4.4, HAUTEUR=12000, BULLE=.5, CISAILLEMENT=5), dict(formation=26, camera=(-15000, -3000, 300), regard=(11, 14))),
+    "averse-neige": ("Averse de neige", "Un air polaire sur un sol à peine moins froid : les flocons ne fondent pas", dict(TEMPERATURE_SOL=1, HUMIDITE_SOL=88, HUMIDITE_ALTITUDE=70, STABILITE=2.6, INVERSION=0, BULLE=2, COUCHE_BRASSEE=600, TROPOPAUSE=6000, EVAPORATION_SOL=120), dict(formation=22, soleil=(14, 130))),
+    "orage-violent": ("Orage violent", "Plus d'humidité, plus de vent en altitude : il penche et dure", dict(HUMIDITE_SOL=80, BULLE=3, CISAILLEMENT=16), {}),
+    "orage-sec": ("Orage sec", "Base à 2 km sur un sol brûlant : une partie de la pluie s'évapore avant le sol", dict(TEMPERATURE_SOL=34, HUMIDITE_SOL=40, HUMIDITE_ALTITUDE=45, STABILITE=3.4, BULLE=4, INVERSION=0, COUCHE_BRASSEE=2300), dict(formation=24, soleil=(12, 215))),
+}
+def variante(k, titre, phrase, reglages, vue): _, _, base, r, v = SIMULEES[k.split("-")[0]]; return titre, phrase, base, {**r, **reglages}, {**v, **vue}
+SIMULEES = {c: x for k in SIMULEES for c, x in [(k, SIMULEES[k])] + [(c, variante(c, *a)) for c, a in VARIANTES.items() if c.split("-")[0] == k]}
 SIMULEES.update(COUCHES)
