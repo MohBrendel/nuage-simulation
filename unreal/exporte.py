@@ -29,7 +29,7 @@ def domes(n=96):
     return w.reshape(n, n, n)
 
 
-# Reglages d'une scene, dans l'ordre ou Nuages.cpp les lit
+# Reglages d'une scene, dans l'ordre ou Simu.h les lit
 FLOTTANTS = "dx t00 force seuil echelle Tmer corio vmax Fx Fy base tuiles epaisseur relief opacite flou seuil_vue bourgeons vent formation vitesse cx cy cz cap site haut azimut eclairs couvert vapeur etire etire_z creux frein suivi fin rayon_haut rayon_bas rappel".split()
 DONNEES = os.path.join(ICI, "Nuages/Donnees")
 AVANCE, PRET = lambda part: None, 1.      # atelier.py y suit la formation du nuage, de 0 a 1 ; PRET : sa duree, en s
@@ -81,7 +81,7 @@ def forme(cle, g, c, F, fin, chaque=lambda dt: None, debut=0.):
     for b, dims in ((g.etat, (7, g.nz, g.n, g.n)), (g.surf, (7, g.n, g.n))) if debut == 0 else (): b.write(decale(np.frombuffer(b.read(), np.float32), dims, v).tobytes())
     X = (np.cumsum(g.largeurs) - .5 * g.largeurs - .5 * g.largeurs.sum()) * g.dx; lieu, quand, F, t = np.zeros(2), debut, np.array(F), debut; s = v.get("suivi", COMMUN["suivi"]); k = int(np.searchsorted(np.cumsum(g.epais) * g.dx, s))
     terre = bool(v.get("terre")); soleil = max(np.sin(np.radians(v["soleil"][0])), 0)
-    if terre: [g.regle(p, dict(diffus=1000 * soleil**1.1)) for p in g.p.values()]      # comme Chauffe() dans Nuages.cpp
+    if terre: [g.regle(p, dict(diffus=1000 * soleil**1.1)) for p in g.p.values()]      # comme Chauffe() dans Simu.h
     while t < fin:
         if bords and s > 0 and t - quand >= 40:                              # le domaine suit l'ascendance qui tourne le plus
             a, b, e = g.tranche(k); w = (np.maximum(e, 0) * np.maximum(np.gradient(b, axis=1) / g.largeurs - np.gradient(a, axis=0) / g.largeurs[:, None], 0))**2 * np.outer(g.largeurs, g.largeurs) * np.exp(-((X - lieu[0])**2 + (X[:, None] - lieu[1])**2) / (3.1 * s * s)); d = t - quand

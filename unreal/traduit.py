@@ -38,8 +38,8 @@ def verifie():
     import subprocess, tempfile
     assert open(SORTIE, encoding="utf-8").read() == traduit(), "Nuage.usf n'est plus a jour : relance traduit.py"
     assert not re.search(r"^(static const|groupshared) [^;(]*,", traduit(), re.M), "Unreal ne garde que le premier nom d'une declaration globale multiple"
-    cpp = open(os.path.join(ICI, "Nuages/Source/Nuages/Nuages.cpp"), encoding="utf-8").read(); assert ", ".join(NOYAUX) in cpp, "la liste des noyaux de Nuages.cpp a change"
-    from exporte import FLOTTANTS; assert re.search(r"struct FNuageScene\s*\{\s*float ([^;]+);", cpp)[1].lower().replace("\n", " ").replace("\t", "").split(", ") == [k.lower() for k in FLOTTANTS], "les reglages de scene de Nuages.cpp ne sont plus ceux de exporte.py"
+    cpp = open(os.path.join(ICI, "Nuages/Source/Nuages/Simu.h"), encoding="utf-8").read(); assert ", ".join(NOYAUX) in cpp, "la liste des noyaux de Simu.h a change"
+    from exporte import FLOTTANTS; assert re.search(r"struct FNuageScene\s*\{\s*float ([^;]+);", cpp)[1].lower().replace("\n", " ").replace("\t", "").split(", ") == [k.lower() for k in FLOTTANTS], "les reglages de scene de Simu.h ne sont plus ceux de exporte.py"
     source = traduit().replace('#include "/Engine/Public/Platform.ush"', "")
     for i, n in enumerate(TAMPONS): source = source.replace(f"> b_{n};", f"> b_{n} : register(u{i});")
     source = source.replace('#include "/Plugin/Nuages/Montre.ush"', open(os.path.join(ICI, "Nuages/Shaders/Montre.ush"), encoding="utf-8").read())

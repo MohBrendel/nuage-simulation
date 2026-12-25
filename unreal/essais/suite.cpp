@@ -1,8 +1,7 @@
 // Ce que le jeu fait de lui-meme : heure et saisons, mailles plus fines en route, bac a sable, calcul qui s'emballe
 #define private public
 #define protected public
-#include "../Nuages/Source/Nuages/Nuages.cpp"
-#include "../Nuages/Source/Nuages/Menu.cpp"
+#include "plugin.h"
 static void ici(const char*n){printf("ETAPE %s\n",n);fflush(stdout);}
 static bool pres(double a,double b,double e=1.){if(std::abs(a-b)<=e)return true;fprintf(stderr,"%g au lieu de %g\n",a,b);return false;}
 int main(){

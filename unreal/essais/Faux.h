@@ -25,6 +25,8 @@ typedef int32_t int32; typedef uint32_t uint32; typedef int64_t int64; typedef u
 #define GENERATED_BODY() typedef AActor Super;
 #define UE_LOG(c,v,f,...) printf(f "\n", ##__VA_ARGS__)
 #define DEFINE_LOG_CATEGORY_STATIC(...)
+#define DECLARE_LOG_CATEGORY_EXTERN(...)
+#define DEFINE_LOG_CATEGORY(...)
 #define IMPLEMENT_MODULE(...)
 #define RDG_EVENT_NAME(f,...) (snprintf(gNom,64,f,__VA_ARGS__),gNom)
 inline char gNom[64];

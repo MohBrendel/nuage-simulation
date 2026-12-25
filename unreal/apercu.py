@@ -10,7 +10,7 @@ import numpy as np
 ICI = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [ICI, os.path.dirname(ICI)]
 import carte, exporte, traduit
 from catalogue import SIMULEES
-relais = lambda etire_z, dt: max(8. if etire_z else 25., 8. * dt)      # s, comme dans Nuages.cpp
+relais = lambda etire_z, dt: max(8. if etire_z else 25., 8. * dt)      # s, comme dans Simu.h
 DOSSIER = os.path.join(ICI, "apercu")
 
 
@@ -45,12 +45,12 @@ class Images:
         if self.vue: self.peau(dt)
 
     def peau(self, dt):
-        """La peau du nuage, apres chaque pas : meme ordre que dans Nuages.cpp."""
+        """La peau du nuage, apres chaque pas : meme ordre que dans Simu.h."""
         g, (a, b), forme = self.g, self.fin, (self.g.n, self.g.n, self.g.nz); g.condense(); self.va("COUVRE", forme, vue=self.vue); a.bind_to_storage_buffer(1); b.bind_to_storage_buffer(2); self.va("FIN", forme, dt=dt, couleur=self.neuve); self.neuve = 0
         b.bind_to_storage_buffer(0); g.etat.bind_to_storage_buffer(1); self.va("RECOLLE", forme, vue=self.vue, creux=1 / g.pression if g.vraie and g.pression else 0.); self.fin = b, a
 
     def reprend(self, v):
-        """L'air d'une autre Carte v passe sur les mailles de celle-ci, comme Herite() dans Nuages.cpp."""
+        """L'air d'une autre Carte v passe sur les mailles de celle-ci, comme Herite() dans Simu.h."""
         g = self.g; tout = ((3, g.eau), (4, g.profils), (5, g.phi), (6, g.rhs), (7, g.niv), (8, g.surf), (9, g.compte), (10, g.vmax))
         for quoi, neuf, vieux in ((2, g.profils, v.profils), (1, g.surf, v.surf), (0, g.etat, v.etat)):
             neuf.bind_to_storage_buffer(0); vieux.bind_to_storage_buffer(1); g.profils.bind_to_storage_buffer(4); v.profils.bind_to_storage_buffer(5)
