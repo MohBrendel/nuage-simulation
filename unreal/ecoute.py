@@ -5,13 +5,13 @@
 import os, subprocess, sys, tempfile, wave
 import numpy as np
 ICI = os.path.dirname(os.path.abspath(__file__)); DOSSIER, DONNEES = os.path.join(ICI, "apercu"), os.path.join(ICI, "Nuages/Donnees"); T = 48000
-# Une commande par ligne : « vent s v0 v1 cote » (un vent qui passe de v0 a v1 ; cote : secteur d'une tornade, -1 sans), « tonnerre distance graine », « eclair graine eta », « genre numero graine » (EGenre dans Foudre.h)
+# Une commande par ligne : « vent s v0 v1 cote neige » (un vent qui passe de v0 a v1 ; cote : secteur d'une tornade, -1 sans ; neige : 1 si le sol en est couvert), « tonnerre distance graine », « eclair graine eta », « salve n » (n coups de 25 s, un par seconde), « genre numero graine » (EGenre dans Foudre.h)
 CODE = r"""
 #include "Son.h"
 #include <cstdlib>
 #include <string>
 using namespace NuagesSon;
-int main(int, char** A)
+int main(int Combien, char** A)
 {
 	const std::string Q = A[1]; const auto F = [&](int I) { return float(std::atof(A[I])); };
 	const auto Eclair = [](uint32_t G, float Eta) { return NuagesFoudre::Claque({ 0.f, 0.f, 5200.f }, { 0.f, 0.f, -5200.f }, true, Eta, G); };
@@ -19,7 +19,7 @@ int main(int, char** A)
 	if (Q == "vent")
 	{
 		FMoteur M(3); const int N = 480, Tout = int(F(2) * TAUX / N); std::vector<float> X(2 * N);
-		for (int I = 0; I < Tout; ++I) { FReglages R; const float P = float(I) / float(Tout), V = F(3) + (F(4) - F(3)) * P; R.Ici = V; const int C = std::atoi(A[5]); if (C >= 0) for (int S = 0; S < SOURCES; ++S) { const int E = std::abs((S - C + 12) % 8 - 4); R.Autour[S] = 70.f * std::exp(-8.f * (P - .5f) * (P - .5f)) * (E == 0 ? 1.f : E == 1 ? .6f : .2f); } M.Regle(R); M.Rend(X.data(), N); Ecrit(X.data(), X.size()); }
+		for (int I = 0; I < Tout; ++I) { FReglages R; const float P = float(I) / float(Tout), V = F(3) + (F(4) - F(3)) * P; R.Ici = V; R.Neige = Combien > 6 ? F(6) : 0.f; const int C = std::atoi(A[5]); if (C >= 0) for (int S = 0; S < SOURCES; ++S) { const int E = std::abs((S - C + 12) % 8 - 4); R.Autour[S] = 70.f * std::exp(-8.f * (P - .5f) * (P - .5f)) * (E == 0 ? 1.f : E == 1 ? .6f : .2f); } M.Regle(R); M.Rend(X.data(), N); Ecrit(X.data(), X.size()); }
 	}
 	else if (Q == "tonnerre")
 	{
@@ -28,6 +28,10 @@ int main(int, char** A)
 		for (float P = 0.f; P < D; X0 += 10.f) { P = 1e9f; for (const FBout& B : C) P = std::min(P, Longueur(B.B - FPoint{ Pied.X + X0, Pied.Y, 2.f })); }      // le canal penche : on recule jusqu'a etre vraiment a cette distance
 		auto X = Tonnerre(C, { Pied.X + X0, Pied.Y, 2.f }, 1.57f, { { 0.f, 1.f }, { .07f, .6f }, { .16f, .7f } }, 1.f, V, G, Quand);
 		FMoteur M(3); const size_t N = X.size() / 2; std::vector<float> Y(X.size()); M.Ajoute(std::move(X), 0.); M.Rend(Y.data(), int(N)); Ecrit(Y.data(), Y.size());
+	}
+	else if (Q == "salve")
+	{
+		FMoteur M(3); std::vector<float> X(2 * size_t(TAUX)); for (int I = 0; I < std::atoi(A[2]); ++I) { std::vector<float> C(50 * size_t(TAUX), 0.f); for (int K = 0; K < 4800; ++K) C[size_t(K)] = .5f * std::sin(.06f * float(K)); M.Ajoute(std::move(C), 0.); M.Rend(X.data(), TAUX); Ecrit(X.data(), X.size()); }
 	}
 	else if (Q == "genre") for (const FBout& B : NuagesFoudre::Compose(NuagesFoudre::EGenre(std::atoi(A[2])), { 0.f, 0.f, 5200.f }, 1200.f, 11000.f, uint32_t(std::atoi(A[3]))).Bouts) { const float V[8] = { B.A.X, B.A.Y, B.A.Z, B.B.X, B.B.Y, B.B.Z, B.Chemin, B.bTronc ? 1.f : 0.f }; Ecrit(V, 8); }
 	else for (const FBout& B : Eclair(uint32_t(std::atoi(A[2])), F(3))) { const float V[8] = { B.A.X, B.A.Y, B.A.Z, B.B.X, B.B.Y, B.B.Z, B.Eclat, B.bTronc ? 1.f : 0.f }; Ecrit(V, 8); }
@@ -51,6 +55,8 @@ def verifie(va):
     # Regard vers +x : le secteur 2 (+y) est a droite, le 6 a gauche. Sans tornade, le vent entoure la tete
     d, g, r = va("vent", 12, 2, 2, 2)[5 * T:7 * T], va("vent", 12, 2, 2, 6)[5 * T:7 * T], v[2]; e = [niveau(x[:, 1]) - niveau(x[:, 0]) for x in (d, g, r)]; c = np.corrcoef(r.T)[0, 1]; print(f"droite moins gauche : tornade a droite {e[0]:+.1f} dB, a gauche {e[1]:+.1f} dB, vent seul {e[2]:+.1f} dB (ressemblance des deux oreilles {c:.2f})"); assert e[0] > 2 and e[1] < -2 and abs(e[2]) < 2 and c < .8
     t = [va("tonnerre", x, 4, DONNEES) for x in (100, 1000, 4000, 12000)]; m = [max(niveau(x[i:i + T // 2]) for i in range(0, 8 * T, T // 4)) for x in t]; h = [aigus(x[:T // 3]) for x in t]; print("tonnerre a 0,1, 1, 4, 12 km :", *(f"{a:.0f} dB {b:.2g} % d'aigus," for a, b in zip(m, h))); assert all(a > b + 3 for a, b in zip(m, m[1:])) and h[0] > 4 * h[2]
+    x = va("salve", 40); entendus = [abs(x[i * T:i * T + 2400]).max() for i in range(40)]; print(f"40 coups longs a une seconde d'ecart : le plus faible sort a {min(entendus):.2f}, le plus fort a {max(entendus):.2f}"); assert min(entendus) > .8 * max(entendus)
+    s = [va("vent", 8, a, a, -1, k)[2 * T:] for a in (3, 16) for k in (0, 1)]; print("aigus du vent, sol nu puis enneige : a 3 m/s", *(f"{aigus(x):.2g} %" for x in s[:2]), ", a 16 m/s", *(f"{aigus(x):.2g} %" for x in s[2:])); assert niveau(s[1]) < niveau(s[0]) and aigus(s[1]) < .5 * aigus(s[0])      # la neige etouffe ; un vent fort la fait crisser
     for g in range(6): q = va("eclair", g + 1, 4.5 + .6 * g, n=8); assert q[:, 5].min() == 0 and (q[:, 7] > .5).sum() > 200 and np.isfinite(q).all()
     q = va("eclair", 3, 5, n=8); q = q[q[:, 7] > .5]; a = (q[:, 3:6] - q[:, :3]); a /= np.linalg.norm(a, axis=1)[:, None]; angle = np.degrees(np.arccos(np.clip((a[1:] * a[:-1]).sum(1), -1, 1))).mean(); print(f"eclair : il touche le sol, et tourne de {angle:.0f} degres d'un bout de canal a l'autre"); assert 8 < angle < 35
     z = {k: va("genre", k, 5, n=8) for k in range(16)}; haut, bas = {k: q[:, 5].max() / 1000 for k, q in z.items() if len(q)}, {k: q[:, 5].min() / 1000 for k, q in z.items() if len(q)}; print("phenomenes, bas et haut (km) :", *(f"{k}: {bas[k]:.1f}-{haut[k]:.0f}" for k in haut))

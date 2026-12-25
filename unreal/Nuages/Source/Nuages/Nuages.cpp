@@ -134,7 +134,7 @@ void ANuages::ChangeScene(const FString& Cle)
 	const FNuageScene& R = S->Scene; Finesse = 100; Finesses = { 100 }; for (int32 Part : { 125, 150, 200 }) if (FPaths::FileExists(FPaths::Combine(NuagesDonnees(), FString::Printf(TEXT("%s.%d.bin"), *Cle, Part)))) Finesses.Add(Part);
 	HautSoleil = R.Haut; CapSoleil = R.Azimut; Vitesse = Allure = R.Vitesse; bRecule = false; EclairVoulu = Suite = -1; Coeur = FVector3f::ZeroVector; Etage = FVector2f(0.f, 0.f); VitesseVol = FMath::Max(120.f, .04f * FMath::Sqrt(R.Cx * R.Cx + R.Cy * R.Cy)); bPlace = true; Science.Altitude = R.Base + .3f * S->Hauteur(); Science.Position = 0.f;
 	RemetAtelier(); bTerre = S->bTerre; if (bTerre) LitBac(); if (UGameViewportClient* Ecran = GetWorld()->GetGameViewport()) Ecran->SetHideCursorDuringCapture(!bTerre);
-	Horloge = ChargeVue = 0.; Reserve = Mouille = 0.f; Eclair = FNuageEclair(); Prepare.Reset(); if (Moteur) Moteur->Tait();
+	Horloge = ChargeVue = 0.; Reserve = Mouille = SolBlanc = 0.f; Eclair = FNuageEclair(); Prepare.Reset(); if (Moteur) Moteur->Tait();
 }
 
 /** Continue le meme nuage sur des mailles plus fines ou plus larges. Part : une valeur de Finesses. */
@@ -290,8 +290,8 @@ void ANuages::Tick(float Duree)
 		else if (Reserve >= 1.f && !bRecule && Depuis > .8 + Eclair.Montee + 2.f * Eclair.Tenue) { Reserve -= 1.f; Frappe(Oeil, H.Foyer); }
 	}
 	Foudre(bVite);
-	Ecoute(Oeil, H.Sonde, H.Autour, H.Cap);
-	Goutte(Duree, Oeil, H.Sonde, H.Cap); Regard.Froid = H.Mesure.X;
+	Ecoute(Oeil, H.Sonde, H.Tombe, H.Autour, H.Cap);
+	Regard.Froid = H.Mesure.X; Goutte(Duree, Oeil, H.Sonde, H.Tombe, H.Cap);
 	Releve = H.Mesure; VentIci = H.Sonde.X; Bornes = H.Bornes;
 
 	const int32 N = Simu->N;

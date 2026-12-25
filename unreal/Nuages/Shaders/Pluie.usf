@@ -45,6 +45,7 @@ float3 OeilPres;
 float3 Bouge;                                              // vitesse de la camera, m/s
 float Phase;                                               // secondes, de 0 a 64 ; chaque vitesse de chute fait un nombre entier de cubes en 64 s
 float Froid;                                               // temperature de l'air ici, C
+float3 Ici;                                                // pluie, grele et neige qui tombent a la camera, mm/h, d'apres le calcul
 static const float POSE = .0125;                          // s : un film ouvre 1/50 a 1/100 s
 uint3 melange(uint3 v) { v = v*1664525u + 1013904223u; v.x += v.y*v.z; v.y += v.z*v.x; v.z += v.x*v.y; v ^= v >> 16u; v.x += v.y*v.z; v.y += v.z*v.x; v.z += v.x*v.y; return v; }
 float3 hasard(uint n, uint graine) { return float3(melange(uint3(n, graine, 77u)) >> 8u)/16777216.; }
@@ -53,7 +54,7 @@ float altitude(float2 p) {
   return lerp(lerp(Relief[o], Relief[o+1], w.x), lerp(Relief[o+m], Relief[o+m+1], w.x), w.y);
 }
 // Un trait de a vers b (depuis l'oeil), large de l metres. quoi : 0 eau, 1 glace
-void trace(float3 a, float3 b, float l, int quoi, float force) {
+void trace(float3 a, float3 b, float l, int quoi, float force, float etoile) {      // etoile : tour (radians) d'un flocon, dont les branches se voient de pres ; 0 pour le reste
   float za = dot(a, Avant), zb = dot(b, Avant); if (min(za, zb) < .2 || force <= 0.) return;
   float2 e = float2(Ecran), p = (float2(dot(a, Droite), -dot(a, Haut))/za/Champ*.5 + .5)*e - .5, q = (float2(dot(b, Droite), -dot(b, Haut))/zb/Champ*.5 + .5)*e - .5, m = .5*(p + q); if (any(m < -40.) || any(m > e + 40.)) return;
   float large = l*e.x*.5/Champ.x/(.5*(za + zb)), rayon = .5*max(large, 1.); force *= min(large, 1.)*smoothstep(.2, .7, za);      // plus fin qu'un pixel : plus pale ; tout contre l'objectif : flou
@@ -64,34 +65,31 @@ void trace(float3 a, float3 b, float l, int quoi, float force) {
     float x = floor(p.x) - float(r) + float(i), t = saturate((x - p.x)/max(d.x, 1e-3)), y = p.y + t*d.y; int base = int(floor(y));
     for (int j = -r; j <= r + 1; j++) {
       int2 c = int2(int(x), base + j); if (droit) c = c.yx; if (any(c < 0) || any(c >= Ecran)) continue;
-      float k = saturate(rayon + .5 - length(float2(x - p.x - t*d.x, float(base + j) - y))); uint avant; if (k > 0.) InterlockedAdd(Traits[2*(c.y*Ecran.x + c.x) + quoi], uint(force*k*4096.), avant);
+      float2 u = float2(x - p.x - t*d.x, float(base + j) - y); float k = saturate((etoile > 0. && rayon > 1.5 ? rayon*(.72 + .28*cos(6.*atan2(u.y, u.x + 1e-4) + etoile)) : rayon) + .5 - length(u)); uint avant; if (k > 0.) InterlockedAdd(Traits[2*(c.y*Ecran.x + c.x) + quoi], uint(force*k*4096.), avant);
     }
   }
 }
 [numthreads(64, 1, 1)] void Dessine(uint3 id : SV_DispatchThreadID) {
   uint n = id.x, rang = n/3u, k = n%3u; float L = k == 0u ? 4. : k == 1u ? 12. : 36.; float3 h = hasard(n, 5u), g = hasard(n, 19u);
-  // Un quart des places pour la grele ; s'il gele, trois quarts pour la neige
-  int genre = Froid < 1. ? (rang%4u == 0u ? 0 : 1) : (rang%4u == 3u ? 2 : 0);
-  // Diametre (mm) et vitesse de chute : Marshall et Palmer 1948 sous 100 mm/h, Atlas et al. 1973 ; flocons ; grelons
-  float D = genre == 0 ? min(.8 - log(max(g.x, 1e-5))/1.56, 5.5) : genre == 1 ? 2. + 5.*g.x*g.x : 5. + 12.*g.x*g.x, chute = genre == 0 ? 9.65 - 10.3*exp(-.6*D) : genre == 1 ? .8 + .6*g.y : 9.*sqrt(D/10.); chute = max(round(chute*64./L), 1.)*L/64.;
+  int genre = rang%4u == 3u ? 2 : Ici.z > .02 && (Ici.x < .05 || rang%4u > 0u) ? 1 : 0;      // un quart des places pour la grele ; la neige prend celles de la pluie
+  // Diametre (mm) et vitesse de chute : Marshall et Palmer 1948 sous 100 mm/h, Atlas et al. 1973 ; flocons, qui s'accrochent en gros paquets pres de zero ; grelons, ou gresil s'il fait froid
+  float D = genre == 0 ? min(.8 - log(max(g.x, 1e-5))/1.56, 5.5) : genre == 1 ? (2. + 6.*g.x*g.x)*(.7 + .9*exp(-Froid*Froid/16.)) : lerp(5. + 12.*g.x*g.x, 2. + 3.*g.x, smoothstep(12., 5., Froid)), chute = genre == 0 ? 9.65 - 10.3*exp(-.6*D) : genre == 1 ? .7 + .7*g.y : 9.*sqrt(D/10.); chute = max(round(chute*64./L), 1.)*L/64.;
   float3 centre = Avant*L*.4, x = h*L + float3(Chemin, -chute*Phase); if (genre == 1) x.xy += .15*float2(sin(6.2832*(Phase*(8. + floor(g.z*24.))/64. + h.x)), cos(6.2832*(Phase*(8. + floor(g.y*24.))/64. + h.y)));      // un flocon se balance
   x -= OeilPres + centre; x -= L*floor(x/L + .5); float bord = smoothstep(.5, .36, max(abs(x.x), max(abs(x.y), abs(x.z)))/L); if (bord <= 0.) return; x += centre;
   float3 p = Oeil + x; float sol = altitude(p.xy), z = p.z - sol; if (z < 0. && (genre == 1 || k == 2u)) return;
-  // Il ne pleut que la ou la simulation a de la pluie : son intensite ici (mm/h) dit si cette goutte existe
-  FNuageVue v = vue(); p.z = max(p.z, sol + 1.); if (p.z < v.Base || p.z > v.Base + Taille.z || any(abs(p.xy) > .5*Taille.xy*v.Tuiles)) return;
-  float2 q = NuageAverse(Im, Lisse, Gl, Lisse, Br, Lisse, Fi, Lisse, v, p, NuageImage(Im, Lisse, Gl, Lisse, Br, Lisse, Fi, Lisse, v, p).g);
-  float pluie = pow(max(q.x, 0.)/1.2e-4, 1.235), glace = q.y/4e-4, part = genre == 0 ? (pluie > .05 ? exp((1.56 - 4.1*pow(pluie, -.21))*D) : 0.) : genre == 1 ? saturate((glace + .5*pluie)/12.) : saturate(glace/60.)*.04; if (g.z*.999 >= part) return;
+  // L'intensite calculee ici dit si cette goutte existe, dans le nuage comme dessous
+  float part = genre == 0 ? (Ici.x > .05 ? exp((1.56 - 4.1*pow(Ici.x, -.21))*D) : 0.) : genre == 1 ? 1. - exp(-Ici.z/1.5) : saturate(Ici.y/60.)*lerp(.04, .5, smoothstep(12., 5., Froid)); if (g.z*.999 >= part) return;
   float3 vent = float3(Vent, 0.), va = vent + float3(0., 0., -chute); float l = D*.001;
-  if (z > 0.) {                                            // dans l'air. Une goutte passe vite devant chaque pixel : son trait est presque transparent
-    float3 u = (va - Bouge)*POSE; trace(x - .5*u, x + .5*u, l, min(genre, 1), bord*(genre == 0 ? (.35 + .65*h.y)*min(6.*l/max(length(u), .02), .40) : min((genre == 1 ? 3.5 : 5.)*l/max(length(u), .005), .75))); return;
+  if (z > 0.) {                                            // dans l'air. Une goutte passe vite devant chaque pixel : son trait est presque transparent. Un flocon se lit a sa forme : pose plus courte
+    float3 u = (va - Bouge)*(genre == 1 ? .25*POSE : POSE); trace(x - .5*u, x + .5*u, l, min(genre, 1), bord*(genre == 0 ? (.35 + .65*h.y)*min(6.*l/max(length(u), .02), .40) : min((genre == 1 ? 6. : 5.)*l/max(length(u), .005), genre == 1 ? .95 : .75)), genre == 1 ? 6.2832*g.y + .01 : 0.); return;
   }
   float t = -z/chute; x += float3(0., 0., -z) - vent*t;     // au sol : l'eclaboussure, ou le rebond d'un grelon, t secondes apres le choc
   if (genre == 0) {
     if (t > .32 || D < 1.1) return;
-    for (int a = 0; a < 5; a++) { float w = frac(g.y*7.31 + float(a)*.618), c = 6.2832*(float(a)/5. + h.z), vz = (.7 + 1.1*w)*sqrt(D*.5), y = vz*t - 4.9*t*t; if (y < 0.) continue; float3 vit = float3(cos(c), sin(c), 0.)*(.35 + .6*frac(w*5.7)), u = (vit + float3(0., 0., vz - 9.8*t) - Bouge)*POSE, o = x + vit*t + float3(0., 0., y); trace(o - .5*u, o + .5*u, .0011, 0, .30*bord*smoothstep(10., 5., length(x))); }
+    for (int a = 0; a < 5; a++) { float w = frac(g.y*7.31 + float(a)*.618), c = 6.2832*(float(a)/5. + h.z), vz = (.7 + 1.1*w)*sqrt(D*.5), y = vz*t - 4.9*t*t; if (y < 0.) continue; float3 vit = float3(cos(c), sin(c), 0.)*(.35 + .6*frac(w*5.7)), u = (vit + float3(0., 0., vz - 9.8*t) - Bouge)*POSE, o = x + vit*t + float3(0., 0., y); trace(o - .5*u, o + .5*u, .0011, 0, .30*bord*smoothstep(10., 5., length(x)), 0.); }
   } else {
     float vz = .32*chute, duree = 2.*vz/9.8; if (t > duree) { t -= duree; vz *= .35; if (t > 2.*vz/9.8) return; }
-    float c = 6.2832*h.z; float3 vit = float3(cos(c), sin(c), 0.)*(.4 + 1.2*g.y), u = (vit + float3(0., 0., vz - 9.8*t) - Bouge)*POSE, o = x + vit*t + float3(0., 0., vz*t - 4.9*t*t); trace(o - .5*u, o + .5*u, l, 1, .9*bord);
+    float c = 6.2832*h.z; float3 vit = float3(cos(c), sin(c), 0.)*(.4 + 1.2*g.y), u = (vit + float3(0., 0., vz - 9.8*t) - Bouge)*POSE, o = x + vit*t + float3(0., 0., vz*t - 4.9*t*t); trace(o - .5*u, o + .5*u, l, 1, .9*bord, 0.);
   }
 }
 #else
@@ -101,7 +99,7 @@ RWTexture2D<float4> Sortie;
   if (g.x + g.y > 0.) {
     float2 q = (float2(p) + .5)/float2(Ecran)*2. - 1.; float3 d = normalize(Avant + Droite*q.x*Champ.x - Haut*q.y*Champ.y); float jour = NuageOmbre(Im, Lisse, Gl, Lisse, Br, Lisse, Fi, Lisse, vue(), Oeil);
     // Une goutte est une lentille : elle montre le ciel a l'envers, et s'allume a contre-jour. La glace renvoie la lumiere de partout
-    float3 eclair = .012*EclairCouleur, eau = CoulCiel*1.9 + CoulSoleil*jour*(.02 + .30*pow(saturate(dot(d, Soleil)), 10.)) + eclair, blanc = .8*(CoulCiel*1.3 + .25*CoulSoleil*jour) + eclair;
+    float3 eclair = .012*EclairCouleur, eau = CoulCiel*1.9 + CoulSoleil*jour*(.02 + .30*pow(saturate(dot(d, Soleil)), 10.)) + eclair, blanc = .9*(CoulCiel*1.6 + .30*CoulSoleil*jour) + eclair;
     c = c*(1. - g.x) + float4(eau*g.x, g.x); c = c*(1. - g.y) + float4(blanc*g.y, g.y);
   }
   Sortie[p] = c;

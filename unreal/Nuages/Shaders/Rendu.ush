@@ -81,7 +81,7 @@ float NuageFond(N_TEX, FNuageVue v, float3 p, float a, float pixel, out float do
 
 // Averse : la grille donne la quantite, le bruit la file en rideaux qui tombent. x : pluie, y : grele (1/m)
 float2 NuageAverse(N_TEX, FNuageVue v, float3 p, float pluie) {
-  float3 u = NuageUV(v, p - v.Derive, 2.); float2 q = float2(max(pluie, 0.), p.z < 5000. && v.Tuiles < 2. ? Texture3DSampleLevel(Gl, GlS, float3(u.xy, u.z*.5), 0).a : 0.);
+  float3 u = NuageUV(v, p - v.Derive, 2.); float2 q = float2(max(pluie, 0.), p.z < 5000. && v.Base < 1500. ? Texture3DSampleLevel(Gl, GlS, float3(u.xy, u.z*.5), 0).a : 0.);
   if (v.Epaisseur > 2500.) q = max(q - 1e-4, 0.)*smoothstep(1., .7, length(p.xy)/(.5*v.Taille.x));      // un cyclone vu de loin : seules les vraies averses
   if (q.x + q.y < 2e-5) return 0.;
   float2 o = p.xy + .12*p.z; float a = NuageBruit(Br, BrS, float3(o/2600., (p.z + v.Temps*45.)/26000.)) + .6, b = NuageBruit(Br, BrS, float3(o/700. + .4, (p.z + v.Temps*60.)/9000.)) + .6;

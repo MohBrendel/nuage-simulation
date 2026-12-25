@@ -126,9 +126,13 @@ def verifie():
     print(f"peau : {100 * zone.mean():.0f} % des mailles, eau a {perte:.0e} pres ; mailles de nuage montrees : {vus[1]:.0f}, au lieu de {vus[0]} sans elle"); assert zone.any() and perte < 2e-3 and vus[1] > vus[0]
     # Le vent pour le son : une seule maille a 60 m/s, entendue sur place, puis deux fois moins fort a 1500 m
     e = np.zeros((7, nz, n, n), np.float32); e[0, 9, 20, 20:22] = 60; g.etat.write(e); g.etat.bind_to_storage_buffer(0); d = round(1500 / g.dx); entend = []
-    for i in (20, 20 + d): b = g.ctx.buffer(np.zeros(20, np.float32)); b.bind_to_storage_buffer(10); im.va("SONDE", (n, n, nz), sonde=(i, 20, 9)); x = np.frombuffer(b.read(), np.float32); entend.append([x[1], x[8:16].max()])
+    for i in (20, 20 + d): b = g.ctx.buffer(np.zeros(24, np.float32)); b.bind_to_storage_buffer(10); im.va("SONDE", (n, n, nz), sonde=(i, 20, 9)); x = np.frombuffer(b.read(), np.float32); entend.append([x[1], x[8:16].max()])
     print("vent ici et entendu (m/s) :", *np.round(entend, 1)); assert np.allclose(entend, [[60, 60], [0, 60 / (1 + d * g.dx / 1500)]], atol=.1)
     assert x[8:16].argmax() == 4 and x[12] > 0 and x[8] == 0, "le vent est vers -x, donc dans le secteur 4"
+    # Ce qui tombe a la camera : un peu de glace dans l'air froid est de la neige, beaucoup de la grele, et la pluie reste de la pluie
+    P = np.frombuffer(g.profils.read(), np.float32).reshape(-1, nz + 2); tombe = []; k = 9
+    for glace, pluie in ((2e-4, 0), (6e-3, 0), (0, 1e-3)): e[:] = 0; e[3, k, 20, 20] = 262 / P[3, k + 1] - g.u["t00"]; e[6, k, 20, 20] = glace / P[0, k + 1]; e[5, k, 20, 20] = pluie / P[0, k + 1]; g.etat.write(e); b = g.ctx.buffer(np.zeros(24, np.float32)); b.bind_to_storage_buffer(10); im.va("SONDE", (n, n, nz), sonde=(20, 20, k)); tombe.append(np.frombuffer(b.read(), np.float32)[20:23])
+    print("pluie, grele, neige a la camera (mm/h) :", *(np.round(x, 1) for x in tombe)); assert [int(x.argmax()) for x in tombe] == [2, 1, 0] and all(x.max() > .99 * x.sum() for x in tombe) and tombe[0][2] / (3600 * 2e-4) < 1.5
     # Le meme nuage sur des mailles plus fines : ni l'eau ni le nuage ne changent, et le calcul continue. Puis un coup de froid : l'humidite relative reste, le nuage aussi
     def bilan(g): g.condense(); P = np.frombuffer(g.profils.read(), np.float32).reshape(-1, g.nz + 2)[0, 1:-1]; w = (np.outer(g.largeurs, g.largeurs) * (P * g.epais)[:, None, None]) * g.dx**3; e = np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n); return np.array([(e[4:].sum(0) * w).sum(), (np.frombuffer(g.eau.read(4 * g.N), np.float32).reshape(g.nz, g.n, g.n) * w).sum(), np.abs(e[2]).max()])
     g, c, F = exporte.depart("averse", type("Vraie", (carte.Carte,), {}), RESOLUTION=64); F = exporte.forme("averse", g, c, F, 720); v, garde = g, {k: np.frombuffer(getattr(g, k).read(), np.float32).copy() for k in ("etat", "profils", "surf")}; a = bilan(v)

@@ -61,7 +61,8 @@ void ANuages::Lumiere(int32 Laquelle)
 /** Fait passer les heures et les jours. X va vers le nord, Y vers l'est. Meteo : secondes que le nuage vient de vivre. */
 void ANuages::Tourne(float Duree, double Meteo)
 {
-	Regard.Ecart = 0.f; Regard.Sol = FVector4f(2350.f, 0.f, 0.f, Mouille);
+	const float Degres = Simu->Scene.T00 - .004f * Simu->Scene.Base - 273.15f; auto Limite = [](float C) { return C / .0065f - 900.f; };      // C au niveau de la mer ; la neige tient bien plus bas que l'altitude ou il gele
+	Regard.Ecart = 0.f; Regard.Sol = FVector4f(FMath::Min(Limite(Degres), 2350.f), 0.f, 0.f, Mouille);
 	if (bJournee)
 	{
 		const float Heures = Vitesse < .5f ? 0.f : DureeJour < 60.f ? Duree * 24.f / (60.f * DureeJour) : float(Meteo / 3600.);
@@ -72,14 +73,14 @@ void ANuages::Tourne(float Duree, double Meteo)
 		// Chaque scene est prise au plus chaud de l'annee ; l'hiver enleve 22 degres a 45 degres de latitude, rien a l'equateur. Au sud, tout se decale de six mois
 		const float Jour = FMath::Fmod(JourAnnee + (Latitude < 0.f ? 182.5f : 0.f), 365.f), Large = FMath::Abs(Latitude), Climat = FMath::SmoothStep(25.f, 38.f, Large);
 		Regard.Ecart = .25f * Large * (FMath::Cos(2.f * UE_PI * (Jour - 205.f) / 365.f) - 1.f);
-		const float Sol = Simu->Scene.T00 - .004f * Simu->Scene.Base - 273.15f + Regard.Ecart;      // C, au niveau de la mer
-		Regard.Sol = FVector4f(Sol / .0065f - 900.f, Climat * FMath::Exp(-FMath::Square((Jour - 298.f) / 24.f)), Climat * FMath::Max(FMath::SmoothStep(318.f, 345.f, Jour), 1.f - FMath::SmoothStep(85.f, 115.f, Jour)), Mouille);      // la neige tient bien plus bas que l'altitude ou il gele
+		Regard.Sol = FVector4f(Limite(Degres + Regard.Ecart), Climat * FMath::Exp(-FMath::Square((Jour - 298.f) / 24.f)), Climat * FMath::Max(FMath::SmoothStep(318.f, 345.f, Jour), 1.f - FMath::SmoothStep(85.f, 115.f, Jour)), Mouille);
 	}
+	Regard.Sol.X = FMath::Lerp(SolBlanc > 0.f ? FMath::Min(Regard.Sol.X, 650.f) : Regard.Sol.X, FMath::Min(Regard.Sol.X, -500.f), SolBlanc);      // ce qui vient de tomber blanchit le sol, plaque par plaque
 	if (VueSol) { VueSol->SetScalarParameterValue(TEXT("Neige"), Regard.Sol.X); VueSol->SetScalarParameterValue(TEXT("Automne"), Regard.Sol.Y); VueSol->SetScalarParameterValue(TEXT("Hiver"), Regard.Sol.Z); VueSol->SetScalarParameterValue(TEXT("Mouille"), Mouille); }
 }
 
 /** Ce que Pluie.usf doit savoir de la camera et du vent, et le sol qui se mouille puis seche. La pluie tombe toujours en temps reel, meme si le nuage est accelere. */
-void ANuages::Goutte(float Duree, const FVector& Oeil, const FVector4f& Sonde, const FVector2f& Cap)
+void ANuages::Goutte(float Duree, const FVector& Oeil, const FVector4f& Sonde, const FVector3f& Tombe, const FVector2f& Cap)
 {
 	const double Ici = GetWorld()->GetTimeSeconds(); const FVector Pas = (Oeil - OeilAvant) / 100.; OeilAvant = Oeil;
 	Regard.Bouge = Duree > 0.f && Pas.Size() < 3000. * Duree ? FVector3f(Pas.X / Duree, Pas.Y / Duree, Pas.Z / Duree) : FVector3f::ZeroVector;      // au-dela, on a change de scene
@@ -87,4 +88,9 @@ void ANuages::Goutte(float Duree, const FVector& Oeil, const FVector4f& Sonde, c
 	auto Pres = [](double V) { return FMath::Fmod(V, 36.); }; Chemin = FVector2D(Pres(Chemin.X + Regard.Vent.X * Duree), Pres(Chemin.Y + Regard.Vent.Y * Duree));
 	Regard.Chemin = FVector2f(Chemin.X, Chemin.Y); Regard.OeilPres = FVector3f(Pres(Oeil.X / 100.), Pres(Oeil.Y / 100.), Pres(Oeil.Z / 100.)); Regard.Phase = FMath::Fmod(Ici, 64.);
 	Mouille = FMath::Clamp(Mouille + Duree * (Sonde.Y > .2f ? FMath::Min(Sonde.Y / 10.f, 1.f) / 25.f : -1.f / 90.f), 0.f, 1.f);
+	const float Degres = Simu->Scene.T00 - .004f * Simu->Scene.Base - 273.15f + Regard.Ecart, Haut = FMath::Max(float(Oeil.Z / 100.), 0.f);
+	SolBlanc = FMath::Clamp(SolBlanc + Duree * (FMath::Min((Sonde.W + .5f * Sonde.Z) / 4.f, 1.f) / 30.f - FMath::Max(Degres, 0.f) / 1200.f), 0.f, 1.f);
+	// La sonde change par a-coups, l'averse non. Le vent souleve la neige du sol, dans les premiers metres
+	const float Souffle = Regard.Sol.X < 0.f && Regard.Froid < -.5f ? 5.f * FMath::Square(FMath::Clamp((Regard.Vent.Size() - 7.f) / 12.f, 0.f, 1.5f)) * FMath::Exp(-Haut / 6.f) : 0.f;
+	Regard.Ici = FMath::Lerp(Regard.Ici, FVector3f(Tombe.X, Tombe.Y, Tombe.Z + Souffle), FMath::Min(2.f * Duree, 1.f));
 }

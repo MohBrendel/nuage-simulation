@@ -92,6 +92,7 @@ struct FNuageRegard
 	// Les gouttes autour de la camera, voir Pluie.usf
 	FVector2f Vent = FVector2f(0.f, 0.f), Chemin = FVector2f(0.f, 0.f);
 	FVector3f OeilPres = FVector3f::ZeroVector, Bouge = FVector3f::ZeroVector;
+	FVector3f Ici = FVector3f::ZeroVector;              // pluie, grele et neige qui tombent ici, mm/h
 	float Phase = 0.f, Froid = 15.f;
 	bool bNuage = true;                                 // dessiner le nuage et son ombre
 	bool bMarques = false;                              // montrer au sol ce qu'on a pose
@@ -290,10 +291,10 @@ private:
 	void Arrete();
 	void Installe();
 	void Tourne(float Duree, double Meteo);
-	void Goutte(float Duree, const FVector& Oeil, const FVector4f& Sonde, const FVector2f& Cap);
+	void Goutte(float Duree, const FVector& Oeil, const FVector4f& Sonde, const FVector3f& Tombe, const FVector2f& Cap);
 	FString FichierBac() const;
 	FString BacAvant;                                   // le bac a sable d'ou part la scene que l'atelier calcule
-	float EcartBac = 0.f, Mouille = 0.f;
+	float EcartBac = 0.f, Mouille = 0.f, SolBlanc = 0.f;      // sol mouille, sol couvert de neige ou de grelons
 	FVector OeilAvant = FVector::ZeroVector;
 	FVector2D Chemin = FVector2D::ZeroVector;
 	void LitScenes();
@@ -317,7 +318,7 @@ private:
 	int32 Poses[3] = {};                                // bouts de canal deja montres
 	TSharedPtr<FNuageClaque, ESPMode::ThreadSafe> Claque;
 	void AllumeSon();
-	void Ecoute(const FVector& Oeil, const FVector4f& Sonde, const float* Autour, const FVector2f& Cap);
+	void Ecoute(const FVector& Oeil, const FVector4f& Sonde, const FVector3f& Tombe, const float* Autour, const FVector2f& Cap);
 
 	TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> Simu;
 	double Horloge = 0., ChargeVue = 0.;

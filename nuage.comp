@@ -41,6 +41,9 @@ float champ(int f, int k, int j, int i) {                   // f : 0 a 6, au-del
 float liquide(float T_) { return clamp((T_ - 238.15)/30., 0., 1.); }
 float qsat(float T_, float p) { float e = 610.94*exp(17.625*(T_-273.15)/(T_-30.11)); return .622*e/(p - .378*e); }
 float qsat_glace(float T_, float p) { float e = 611.21*exp(22.587*(T_-273.15)/(T_+.7)); return .622*e/(p - .378*e); }
+// Part de flocons dans m kg/m3 de glace qui tombe : la ou elle est rare et l'air sous zero. Le reste est du gresil ou de la grele. Puis la vitesse de chute (m/s) : flocons et grelons de Lin et al. 1983, gresil entre les deux. Dans l'air doux les petits ont deja fondu : ce qui reste, meme rare, est gros
+float flocons(float m, float T_) { return (1. - smoothstep(5e-4, 2e-3, m))*(1. - smoothstep(273.15, 275.15, T_)); }
+float tombe(float m, float T_) { float v = 10.*pow(m, .125), a = 2e-3 - 1.6e-3*smoothstep(273.15, 278.15, T_); v += smoothstep(a, 2.5*a, m)*(12. - v); return v + flocons(m, T_)*(1.83*pow(m, .0625) - v); }
 #define TAILLE(x, y, z) layout(local_size_x=x, local_size_y=y, local_size_z=z) in
 #define CELLULE ivec3 c = ivec3(gl_GlobalInvocationID); int i = c.x, j = c.y, k = c.z; if (i >= n || j >= n || k >= nz) return; int o = I(k, j, i)
 #define COLONNE int i = int(gl_GlobalInvocationID.x), j = int(gl_GlobalInvocationID.y); if (i >= n || j >= n) return; int l = j*n + i
@@ -163,12 +166,13 @@ void main() {
 
 #elif NOYAU == PLUIE                                        // une colonne d'air par fil : echanges entre nuage, pluie et glace, puis chute
 TAILLE(8, 8, 1); shared uint cime;
-float chute(int f, int l, int H, float c, float e) {
+float vite(int f, int k, int o, float q) { return min((f == 5 ? 14.16*pow(q, .1364) : tombe(q, (s[3*T()+o] + t00 + eau[T()+o])*ex(k)))*sqrt(r(0)/r(k)), 12.); }
+float chute(int f, int l, int H) {
   int sous = int(12.*dt/dx) + 1; float h = dt/(float(sous)*dx), pluie = 0.;
   for (int a = 0; a < sous; a++) { float bas = 0.; for (int k = H; k < nz; k++) {
     int o = k*n*n + l; float haut = 0., q;
-    if (k == H) { q = r(k)*s[f*T()+o]; bas = q > 0. ? q*min(c*pow(q, e)*sqrt(r(0)/r(k)), 12.) : 0.; pluie += bas*dt/float(sous); }
-    if (k < nz-1) { q = r(k+1)*s[f*T()+o+n*n]; if (q > 1e-9) haut = q*min(c*pow(q, e)*sqrt(r(0)/r(k+1)), 12.); }
+    if (k == H) { q = r(k)*s[f*T()+o]; bas = q > 0. ? q*vite(f, k, o, q) : 0.; pluie += bas*dt/float(sous); }
+    if (k < nz-1) { q = r(k+1)*s[f*T()+o+n*n]; if (q > 1e-9) haut = q*vite(f, k+1, o+n*n, q); }
     s[f*T()+o] += h*(haut - bas)/rd(k); bas = haut; } }
   return pluie;
 }
@@ -205,7 +209,7 @@ void colonne(int i, int j) {
     dq = qr + qg - (R + g);
     s[5*t+o] = R; s[4*t+o] += dq; s[3*t+o] += (-LV*dq + LF*(g - qg))/(CP*ex(k)) - dt*froid(k); s[6*t+o] = g; if (R + g > 0.) tete = k + 1;
   }
-  int H = sol(j, i); compte[n*n + l] += Q; compte[l] += chute(5, l, H, 14.16, .1364) + chute(6, l, H, 10., .125); atomicMax(cime, uint(tete));
+  int H = sol(j, i); compte[n*n + l] += Q; compte[l] += chute(5, l, H) + chute(6, l, H); atomicMax(cime, uint(tete));
 }
 void main() {
   if (gl_LocalInvocationIndex == 0u) cime = 0u; barrier();

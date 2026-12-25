@@ -62,7 +62,10 @@ ZQSD et souris pour voler, Maj pour aller 6 fois plus vite, E ou Espace pour mon
 **Le ciel.** Règle le soleil à la main (sous l'horizon : étoiles, Voie lactée, lune), ou coche « Heure et saisons ». L'heure, la date et la latitude placent alors le soleil, et la lune en face. Un jour dure d'une minute à une heure, ou suit l'heure du nuage ; une saison dure de 1 à 30 jours, ou la date ne bouge pas.
 La saison change l'air du calcul lui-même : chaque scène est prise au plus chaud de l'année, et l'hiver lui ôte jusqu'à 22 °C à 45° de latitude, à humidité relative égale (`SAISON` dans `nuage.comp`). S'il gèle près du sol, il neige. Les bois roussissent en automne, la neige tient au-dessus d'une altitude qui descend avec le froid.
 
-**Variantes.** Sous le cumulus, le cumulus congestus et le cumulonimbus ouverts, le menu en propose d'autres : petits ou bourgeonnants, averse tropicale ou de neige, orage violent ou sec. Même physique, un autre air au départ (`VARIANTES` dans `unreal/catalogue.py`).
+**Variantes.** Sous le cumulus, le cumulus congestus, le cumulonimbus et le nimbostratus ouverts, le menu en propose d'autres : cumulus petits ou bourgeonnants ; averse tropicale, de neige ou de grésil ; orage violent, sec ou de grêle ; neige continue ou blizzard. Même physique, un autre air au départ (`VARIANTES` dans `unreal/catalogue.py`).
+
+**Neige, grésil, grêle.** Une seule glace tombe dans le calcul ; sa vitesse suit ce qu'elle est : des flocons à 1 m/s là où elle est rare et l'air sous zéro, du grésil à 4 ou 5 m/s, des grêlons à 12 m/s au cœur des orages (Lin et al. 1983, `tombe` dans `nuage.comp`). Autour de toi, les flocons se balancent et grossissent près de 0 °C, les grêlons rebondissent. Le sol blanchit puis fond, et au-delà de 7 m/s le vent relève la neige.
+La neige ne fait pas de bruit : elle étouffe les aigus du vent et du tonnerre. Le blizzard, lui, crisse. La grêle est un vrai enregistrement.
 
 **Points de vue, lumières, vol.** L'onglet « Ciel » t'emmène près du nuage, dessous, dedans, au-dessus, loin ou très loin, et pose six lumières toutes prêtes. La vitesse de vol se règle au menu ou à la molette, jusqu'à 20 km/s ; Maj la multiplie par 6.
 
@@ -117,7 +120,7 @@ Le son du vent est calculé en direct à partir du vent du nuage, jamais de tes 
 
 Lumière : rayons entre les nuages, bases plus rouges que les sommets au couchant, liserés à contre-jour, arc-en-ciel à 42° dans la pluie, halo à 22° dans la glace, éclairs vus à travers le nuage.
 `python3 unreal/apercu.py orage 30 144` (scène, minutes, mailles) montre une scène sans Unreal, avec exactement ces shaders, et mesure le grain.
-Tonnerres et pluie sont de vrais enregistrements CC0 (`unreal/sons/SOURCES.md`). Pour en mettre d'autres, pose un `.wav` du même nom dans `unreal/sons/` (`tonnerre_proche`, `tonnerre_roulement`, `tonnerre_sec`, `pluie`, `grele`) et lance `python3 unreal/bruitages.py`.
+Tonnerres, pluie et grêle sont de vrais enregistrements CC0 (`unreal/sons/SOURCES.md`). Pour en mettre d'autres, pose un `.wav` du même nom dans `unreal/sons/` (`tonnerre_proche`, `tonnerre_roulement`, `tonnerre_sec`, `pluie`, `grele`) et lance `python3 unreal/bruitages.py`.
 
 Le soleil du menu chauffe aussi le sol des scènes qui en vivent (cumulus, congestus, cumulonimbus, tornade) : la nuit, les cumulus ne sont plus nourris. Au-delà de 20 m/s au ras du sol, le vent calculé soulève la poussière, et les ascendances la portent plus haut.
 

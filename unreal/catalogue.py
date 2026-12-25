@@ -48,7 +48,7 @@ COUCHES = {
                 dict(VOILE, vapeur=1, camera=(0, 0, 40), regard=(30, 8), soleil=(24, 215), relief=.5, opacite=.03, flou=40, bourgeons=.3, formation=30, vent=3)),
     "nimbostratus": ("Nimbostratus", "Un front soulève l'air sur 5 km : la pluie grise de toute une journée", None,
                      dict(AIR, LARGEUR=12800, RESOLUTION=128, HAUTEUR=6400, EVAPORATION_SOL=30, SONDAGE=sondage((0, 285, 80, -6), (600, 286.4, 96, -4), (3000, 297.5, 106, 2), (5000, 306.5, 106, 8), (5400, 310, 50, 9), (8000, 328, 20, 12)), RAYONNEMENT=(60, 20), SOULEVEMENT=.08, RAPPEL=1),
-                     dict(VOILE, vapeur=1, camera=(0, 0, 300), regard=(30, 10), soleil=(35, 215), relief=.35, opacite=.03, flou=200, formation=30, vent=6)),
+                     dict(VOILE, vapeur=1, camera=(0, 0, 60), regard=(30, 10), soleil=(35, 215), relief=.35, opacite=.03, flou=200, formation=30, vent=6)),
     "altocumulus": ("Altocumulus", "Un ciel moutonné vers 4 km, entamé d'en haut par l'air sec", None,
                     dict(AIR, LARGEUR=6400, RESOLUTION=192, HAUTEUR=1600, SONDAGE=sondage((3000, 307, 45, -2), (3500, 310, 70, 0), (3600, 310.6, 100, 0), (3950, 310.6, 125, 1), (4000, 313, 40, 2), (4600, 317, 25, 3)), RAYONNEMENT=(60, 20), RAPPEL=.4),
                     dict(VOILE, vapeur=.5, camera=(0, 0, 200), relief=.7, opacite=.05, flou=20, bourgeons=.35, formation=35, vent=8)),
@@ -75,10 +75,14 @@ VARIANTES = {   # cle de la scene mere, un tiret, puis le nom : le menu ne les m
     "cumulus-petits": ("Petits cumulus", "Un couvercle d'air chaud les arrête à peine nés", dict(HUMIDITE_SOL=68, HUMIDITE_ALTITUDE=35, INVERSION=4, CHALEUR_SOL=220, EVAPORATION_SOL=120), dict(formation=30)),
     "cumulus-serres": ("Cumulus bourgeonnants", "Un air humide et sans couvercle : ils se pressent et montent", dict(HUMIDITE_SOL=74, HUMIDITE_ALTITUDE=52, INVERSION=0, STABILITE=4.9, CHALEUR_SOL=260, EVAPORATION_SOL=180), dict(bourgeons=.6)),
     "averse-tropicale": ("Averse tropicale", "Un air à 29 °C, chargé d'eau : des tours serrées, une base basse, des rideaux de pluie", dict(TEMPERATURE_SOL=29, HUMIDITE_SOL=82, HUMIDITE_ALTITUDE=80, STABILITE=4.4, HAUTEUR=12000, BULLE=.5, CISAILLEMENT=5), dict(formation=26, camera=(-15000, -3000, 300), regard=(11, 14))),
-    "averse-neige": ("Averse de neige", "Un air polaire sur un sol à peine moins froid : les flocons ne fondent pas", dict(TEMPERATURE_SOL=1, HUMIDITE_SOL=88, HUMIDITE_ALTITUDE=70, STABILITE=2.6, INVERSION=0, BULLE=2, COUCHE_BRASSEE=600, TROPOPAUSE=6000, EVAPORATION_SOL=120), dict(formation=22, soleil=(14, 130))),
-    "orage-violent": ("Orage violent", "Plus d'humidité, plus de vent en altitude : il penche et dure", dict(HUMIDITE_SOL=80, BULLE=3, CISAILLEMENT=16), {}),
+    "averse-neige": ("Averse de neige", "Un air polaire sur un sol à peine moins froid : les flocons ne fondent pas", dict(TEMPERATURE_SOL=-1, HUMIDITE_SOL=90, HUMIDITE_ALTITUDE=75, STABILITE=3, INVERSION=0, BULLE=1.5, COUCHE_BRASSEE=700, TROPOPAUSE=3500, CHALEUR_SOL=250, EVAPORATION_SOL=150, HAUTEUR=7200, LARGEUR=24000), dict(formation=42, soleil=(14, 130), suivi=2000)),
+    "averse-gresil": ("Giboulée de grésil", "L'air froid de mars : la glace touche le sol avant d'avoir fondu", dict(TEMPERATURE_SOL=6, HUMIDITE_SOL=82, HUMIDITE_ALTITUDE=70, STABILITE=2.8, INVERSION=0, BULLE=2, COUCHE_BRASSEE=800, TROPOPAUSE=5500, CHALEUR_SOL=250), dict(formation=32, soleil=(20, 130))),
+    "orage-violent": ("Orage violent", "Plus d'humidité, plus de vent en altitude : il penche et dure", dict(HUMIDITE_SOL=80, BULLE=3, CISAILLEMENT=16), dict(formation=30)),
+    "orage-grele": ("Orage de grêle", "Un air frais sous un orage puissant : les plus gros grêlons arrivent au sol", dict(TEMPERATURE_SOL=20, HUMIDITE_SOL=80, STABILITE=3, BULLE=3, INVERSION=0, CISAILLEMENT=14), dict(formation=37)),
     "orage-sec": ("Orage sec", "Base à 2 km sur un sol brûlant : une partie de la pluie s'évapore avant le sol", dict(TEMPERATURE_SOL=34, HUMIDITE_SOL=40, HUMIDITE_ALTITUDE=45, STABILITE=3.4, BULLE=4, INVERSION=0, COUCHE_BRASSEE=2300), dict(formation=24, soleil=(12, 215))),
+    "nimbostratus-neige": ("Neige continue", "Le même front dans l'air froid : une neige fine, sans un bruit, toute la journée", dict(EVAPORATION_SOL=10, SONDAGE=sondage((0, 271, 82, -5), (700, 272.6, 88, -3), (1300, 276, 101, -1), (3000, 284.5, 106, 3), (4500, 292, 106, 8), (4900, 296, 50, 9), (8000, 318, 20, 12))), dict(formation=45, soleil=(18, 215))),
+    "nimbostratus-blizzard": ("Blizzard", "La neige et 50 km/h de vent au sol, qui relève celle déjà tombée", dict(EVAPORATION_SOL=10, SONDAGE=sondage((0, 267, 82, 14), (500, 268, 88, 17), (1000, 271, 101, 19), (2500, 279, 106, 21), (4000, 287, 106, 23), (4500, 291, 50, 23), (8000, 314, 20, 25))), dict(formation=45, soleil=(14, 215), vent=0)),
 }
-def variante(k, titre, phrase, reglages, vue): _, _, base, r, v = SIMULEES[k.split("-")[0]]; return titre, phrase, base, {**r, **reglages}, {**v, **vue}
-SIMULEES = {c: x for k in SIMULEES for c, x in [(k, SIMULEES[k])] + [(c, variante(c, *a)) for c, a in VARIANTES.items() if c.split("-")[0] == k]}
-SIMULEES.update(COUCHES)
+def variante(k, titre, phrase, reglages, vue): _, _, base, r, v = {**SIMULEES, **COUCHES}[k.split("-")[0]]; return titre, phrase, base, {**r, **reglages}, {**v, **vue}
+def famille(d): return {c: x for k in d for c, x in [(k, d[k])] + [(c, variante(c, *a)) for c, a in VARIANTES.items() if c.split("-")[0] == k]}
+SIMULEES, COUCHES = famille(SIMULEES), famille(COUCHES); SIMULEES.update(COUCHES)
