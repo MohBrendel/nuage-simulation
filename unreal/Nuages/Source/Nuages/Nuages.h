@@ -1,11 +1,17 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Async/Future.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/DefaultPawn.h"
 #include "GameFramework/GameModeBase.h"
 #include "HAL/PlatformProcess.h"
+#include <memory>
+#include <vector>
 #include "Nuages.generated.h"
+
+namespace NuagesSon { class FMoteur; struct FEnregistrement; }
+struct FNuageClaque;
 
 class APlayerController;
 class FTextureResource;
@@ -14,7 +20,7 @@ class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UPointLightComponent;
-class USoundBase;
+class USoundWaveProcedural;
 class UStaticMesh;
 class UStaticMeshComponent;
 class UTextureRenderTarget2D;
@@ -48,7 +54,7 @@ struct FNuageEclair
 	FVector Lieu = FVector::ZeroVector, Bout = FVector::ZeroVector;      // deux extremites du canal dans le nuage
 	double Debut = -100.;
 	float Force = 1.f;      // 1 : 30 000 amperes, un coup ordinaire
-	FLinearColor Couleur = FLinearColor::White;
+	FLinearColor Couleur = FLinearColor::White, Froid = FLinearColor::White;      // canal brulant, puis canal qui refroidit
 	TArray<FVector2f> Coups;      // instant (s), puissance
 };
 
@@ -83,14 +89,6 @@ struct FNuageRegard
 	FTextureResource* Vers = nullptr;
 	FTextureResource* VersLoin = nullptr;
 	FNuageScience Science;
-};
-
-/** Un tonnerre qui n'est pas encore arrive jusqu'au joueur. */
-struct FNuageTonnerre
-{
-	double Quand = 0.;
-	float Volume = 1.f, Ton = 1.f;
-	int32 Lequel = 0;
 };
 
 /** Un reglage de l'atelier, decrit par unreal/atelier.py. */
@@ -223,14 +221,6 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UMaterialInterface> MatiereNuit;
 
-	/** Boucles : vent, pluie, grele, tempete. */
-	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
-	TArray<TObjectPtr<USoundBase>> Fonds;
-
-	/** Tonnerres : trois proches, trois moyens, trois lointains. */
-	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
-	TArray<TObjectPtr<USoundBase>> Tonnerres;
-
 	UPROPERTY(VisibleAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UStaticMeshComponent> Voute;
 
@@ -239,7 +229,7 @@ public:
 	TObjectPtr<UStaticMeshComponent> Boite;
 
 	UPROPERTY(VisibleAnywhere, Category = "Nuages|Rendu")
-	TObjectPtr<UInstancedStaticMeshComponent> Canal;
+	TObjectPtr<UInstancedStaticMeshComponent> Canal[3];      // le tronc, les grosses branches, les petites
 
 	UPROPERTY(VisibleAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UPointLightComponent> Lueur;
@@ -249,7 +239,7 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> Vue;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInstanceDynamic> VueEclair;
+	TObjectPtr<UMaterialInstanceDynamic> VueEclair[3];
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> VueOmbre;
@@ -264,7 +254,10 @@ private:
 	TObjectPtr<UTextureRenderTarget2D> ToileScience;
 
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UAudioComponent>> Voix;
+	TObjectPtr<UAudioComponent> Voix;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundWaveProcedural> Onde;
 
 	void Arrete();
 	void LitScenes();
@@ -282,14 +275,16 @@ private:
 	void Vise();
 	void Foudre(bool bVite);
 	void Frappe(const FVector& Oeil, FVector2D Foyer);
-	void Branche(FVector P, const FVector& Vise, float Force, int32 Niveau, const FVector& Oeil, TArray<FTransform>& Segments) const;
-	void Ecoute(const FVector& Oeil, const FVector4f& Sonde, float Duree);
+	void AllumeSon();
+	void Ecoute(const FVector& Oeil, const FVector4f& Sonde, const float* Autour, const FVector2f& Cap);
 
 	TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> Simu;
 	double Horloge = 0., ChargeVue = 0.;
 	float Reserve = 0.f;
-	FNuageEclair Eclair;
-	TArray<FNuageTonnerre> EnRoute;
+	FNuageEclair Eclair, Prochain;      // Prochain : celui que Prepare calcule
+	TFuture<TSharedPtr<FNuageClaque, ESPMode::ThreadSafe>> Prepare;
+	std::shared_ptr<NuagesSon::FMoteur> Moteur;
+	std::vector<std::shared_ptr<const NuagesSon::FEnregistrement>> Tonnerres;      // trois proches, trois moyens, trois lointains
 	TSharedPtr<SWidget> Menu, PanneauScience;
 	FVector3f Releve = FVector3f::ZeroVector;
 	float VentIci = 0.f;

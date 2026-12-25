@@ -96,22 +96,6 @@ def cree_eclair():
     dessin.connect_material_property(couleur(lambda classe, y: dessin.create_material_expression(m, classe, -300, y), "Couleur", 0), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR); dessin.recompile_material(m); actifs.save_loaded_asset(m); return m
 
 
-def importe_sons(noms, boucle):
-    """Une scene muette vaut mieux que pas de scene : un son qui ne s'importe pas est seulement signale."""
-    sons = []
-    for nom in noms:
-        t = unreal.AssetImportTask()
-        for k, v in dict(filename=os.path.join(os.environ["NUAGES_ICI"], "Nuages/Donnees", f"son_{nom}.wav"), destination_path=DOSSIER, destination_name="S_" + nom, automated=True, replace_existing=True, save=True).items(): t.set_editor_property(k, v)
-        outils.import_asset_tasks([t]); s = actifs.load_asset(f"{DOSSIER}/S_{nom}")
-        if not s: unreal.log_warning(f"NUAGES son absent : {nom}")
-        else:
-            regle(s, looping=boucle)
-            if boucle: regle(s, virtualization_mode=unreal.VirtualizationMode.PLAY_WHEN_SILENT)
-            actifs.save_loaded_asset(s)
-        sons.append(s)
-    return sons
-
-
 def cree_sol(bruit):
     m = actif("M_Sol", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(m); noeud = lambda classe, y, x=-800: dessin.create_material_expression(m, classe, x, y)
     code = "float d = length(WP - Oeil)/100.; return SolCouleur(Br, BrSampler, WP.xy/100., d*.0011/max(abs(WP.z - Oeil.z)/100./max(d, 1.), .15), Mer, Temps);"
@@ -128,7 +112,7 @@ def cree_carte(matiere, ombre, nuit, images):
     else: niveaux.new_level(carte)
     pose = lambda classe, x=0., y=0., z=0., **r: acteurs.spawn_actor_from_class(classe, unreal.Vector(x, y, z), unreal.Rotator(**r))
     n = pose(unreal.Nuages); n.set_editor_property("matiere", matiere); n.set_editor_property("matiere_ombre", ombre); n.set_editor_property("matiere_nuit", nuit); [n.set_editor_property(k, actifs.load_asset(f"/Engine/BasicShapes/{m}")) for k, m in (("cube", "Cube"), ("cylindre", "Cylinder"), ("sphere", "Sphere"))]; n.set_editor_property("image", images["Image"]); n.set_editor_property("glisse", images["Glisse"]); n.set_editor_property("bruit", images["Bruit"]); n.set_editor_property("nue", images["Nue"]); n.set_editor_property("nue_loin", images["NueLoin"])
-    n.set_editor_property("matiere_eclair", cree_eclair()); n.set_editor_property("fonds", importe_sons(("vent", "pluie", "grele", "tempete"), True)); n.set_editor_property("tonnerres", importe_sons([f"tonnerre{i}" for i in range(9)], False))
+    n.set_editor_property("matiere_eclair", cree_eclair())
     # Le ciel : l'air, l'ozone et la brume de la Terre, calcules par Unreal ; aucun nuage d'Unreal. Le menu tourne le soleil et la lune
     for nom, eclat, teinte, rang in (("Soleil", 10., (255, 255, 255), 0), ("Lune", .06, (205, 218, 255), 1)):
         a = pose(unreal.DirectionalLight, z=50000., pitch=-32., yaw=-60.); regle(a, tags=[nom]); a.set_actor_label(nom)

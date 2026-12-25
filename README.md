@@ -141,7 +141,9 @@ Le bac fait 20 km de côté, avec des mailles de 128 m : pour l'air, une montagn
 
 Elle se pose dans le ciel, ou à part sur la moitié droite de l'écran, où tout le domaine tient dans une boîte. « Des coupes » rend les deux tranches, plus précises pour lire une valeur (`Nuages/Shaders/Science.usf`).
 
-Les éclairs suivent la charge calculée dans le nuage ; leur couleur va du blanc doré (courant faible) au bleu violet (courant fort), et le tonnerre arrive à 340 m/s.
+Les éclairs suivent la charge calculée dans le nuage. Leur forme vient du modèle de claquage diélectrique (`Foudre.h`) : la décharge avance là où le champ est le plus fort, avec une part de hasard. Les branches ne brillent qu'au premier coup, les suivants repassent par le tronc.
+Leur couleur va du blanc doré (courant faible) au bleu violet (courant fort), rougit quand le canal refroidit, et vire à l'orange au loin, quand l'air a mangé le bleu.
+Le tonnerre (`Son.h`) est fait à partir de cette forme : chaque bout de canal envoie son onde, qui arrive à 340 m/s. De près, c'est un claquement qui écrase tout ; de loin, un roulement sourd. De vrais enregistrements lui donnent sa matière.
 Le projet passe en niveau graphique SM5 sous Linux, car SM6 exige une carte plus récente que les RX 5000 (sans SM6, pas de Nanite).
 
 Le rendu est le nôtre (`Nuages/Shaders/Rendu.ush`), d'après *Nubis Cubed* (Schneider, SIGGRAPH 2023) : grands pas dans le vide, petits pas près de la surface, lumière calculée d'avance dans la grille.
@@ -151,11 +153,12 @@ La surface des nuages simulés est calculée deux fois plus finement que leur c�
 
 Dans Unreal, la trompe de la tornade n'est pas dessinée : c'est le nuage calculé. Les mailles font 20 m au cœur, en largeur comme en hauteur (`ETIRE`, `ETIRE_Z`), et la condensation tient compte de la baisse de pression du tourbillon (`CREUX`). Elle naît, se tord et disparaît selon le vent et l'humidité, donc sa forme n'est jamais garantie. `python3 unreal/exporte.py --test` vérifie que l'eau se conserve et que la baisse de pression fait descendre le nuage.
 La lumière qui rebondit dans le nuage suit une formule rapide, calée sur un lancer de photons dans nos propres congestus et orages ; les gouttes diffusent d'après la théorie de Mie (Jendersie et d'Eon, SIGGRAPH 2023). L'exposition se règle sur les hautes lumières, sans brûler un nuage en plein soleil.
-Le son du vent vient du vent calculé, là où tu es et alentour (une tornade s'entend à quelques kilomètres), jamais de tes déplacements.
+Le son du vent est calculé en direct à partir du vent du nuage, jamais de tes déplacements. Huit sources entourent la tête : les rafales passent de l'une à l'autre, le souffle monte, puis les obstacles hurlent et sifflent de plus en plus haut. Une tornade gronde du côté où elle se trouve, jusqu'à quelques kilomètres. Au casque, on entend bien d'où ça vient.
+`python3 unreal/ecoute.py` écrit ces sons et des formes d'éclairs dans `unreal/apercu`, sans Unreal et avec le même code.
 
 Lumière : rayons entre les nuages, bases plus rouges que les sommets au couchant, liserés à contre-jour, arc-en-ciel à 42° dans la pluie, halo à 22° dans la glace, éclairs vus à travers le nuage.
 `python3 unreal/apercu.py orage 30 144` (scène, minutes, mailles) montre une scène sans Unreal, avec exactement ces shaders, et mesure le grain.
-Tonnerres et pluie sont de vrais enregistrements CC0 (`unreal/sons/SOURCES.md`). Pour en mettre d'autres, pose un `.wav` du même nom dans `unreal/sons/` (`tonnerre0` à `2` proches, `3` à `5` moyens, `6` à `8` lointains, `vent`, `pluie`, `grele`, `tempete`) et relance `installe.py`.
+Tonnerres et pluie sont de vrais enregistrements CC0 (`unreal/sons/SOURCES.md`). Pour en mettre d'autres, pose un `.wav` du même nom dans `unreal/sons/` (`tonnerre0` à `2` proches, `3` à `5` moyens, `6` à `8` lointains, `pluie`, `grele`) et relance `installe.py`.
 
 Le soleil du menu chauffe aussi le sol des scènes qui en vivent (cumulus, congestus, cumulonimbus, tornade) : la nuit, les cumulus ne sont plus nourris. Au-delà de 20 m/s au ras du sol, le vent calculé soulève la poussière, et les ascendances la portent plus haut.
 
@@ -172,6 +175,7 @@ python3 scenes.py --test ; python3 son.py
 python3 planete.py --test ; python3 monde.py --test   # conservation, tour du monde
 python3 unreal/traduit.py --test ; python3 unreal/installe.py --test   # shaders d'Unreal comparés au processeur
 python3 unreal/atelier.py --test   # recettes, bornes, generation d'une petite scene
+python3 unreal/ecoute.py --test    # vent, tonnerre et forme des eclairs
 python3 unreal/reprise.py    # dessin partiel des nuages compare au dessin complet
 python3 carte.py             # la carte graphique trouve-t-elle le meme resultat que le processeur, et combien de fois plus vite
 ```

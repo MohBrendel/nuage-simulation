@@ -46,12 +46,12 @@ def eloigne(x, ton, grave, salle, graine, taux=44100):
 
 
 def sons():
-    """Les .wav que scene.py donne a Unreal. Tonnerres et pluie : de vrais enregistrements (sons/SOURCES.md). Vent, grele et tempete : son.py."""
+    """Les .wav que le moteur du plugin (Son.h) melange. Tonnerres et pluie : de vrais enregistrements (sons/SOURCES.md). Grele : son.py. Le vent est calcule en direct."""
     from son import Ambiance, TAUX
     from visite import ecrit_son
     d = os.path.join(ICI, "Nuages/Donnees"); os.makedirs(d, exist_ok=True)
     def boucle(x, f): r = np.linspace(0, 1, f)[:, None]; n = len(x) - f; y = x[:n].copy(); y[:f] = x[:f] * np.sqrt(r) + x[n:] * np.sqrt(1 - r); return y      # la fin se fond dans le debut
-    for nom, k in (("vent", dict(vent=20)), ("grele", dict(grele=20)), ("tempete", dict(vent=25, tornade=45))): a = Ambiance(4); a.morceau(TAUX, **k); ecrit_son(boucle(a.morceau(13 * TAUX, **k), TAUX), os.path.join(d, f"son_{nom}.wav"))
+    a = Ambiance(4); a.morceau(TAUX, grele=20); ecrit_son(boucle(a.morceau(13 * TAUX, grele=20), TAUX), os.path.join(d, "son_grele.wav"))
     from scipy.signal import butter, sosfilt
     p = sosfilt(butter(2, 90, "high", fs=44100, output="sos"), lit_son("pluie")); m = len(p) // 2; ecrit_son(boucle(np.stack([p[:m], p[m:2 * m]], 1) / p.std() * .16, 44100), os.path.join(d, "son_pluie.wav"), 44100)      # deux moments du meme enregistrement, un par oreille
     proche, long_, sec = (lit_son("tonnerre_" + n) for n in ("proche", "roulement", "sec")); deux = proche.copy(); deux[int(.9 * 44100):][:len(sec)] += .8 * sec[:len(deux) - int(.9 * 44100)]

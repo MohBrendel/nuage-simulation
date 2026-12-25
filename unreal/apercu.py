@@ -118,8 +118,9 @@ def verifie():
     print(f"peau : {100 * zone.mean():.0f} % des mailles, eau a {perte:.0e} pres ; mailles de nuage montrees : {vus[1]:.0f}, au lieu de {vus[0]} sans elle"); assert zone.any() and perte < 2e-3 and vus[1] > vus[0]
     # Le vent pour le son : une seule maille a 60 m/s, entendue sur place, puis deux fois moins fort a 1500 m
     e = np.zeros((7, nz, n, n), np.float32); e[0, 9, 20, 20:22] = 60; g.etat.write(e); g.etat.bind_to_storage_buffer(0); d = round(1500 / g.dx); entend = []
-    for i in (20, 20 + d): b = g.ctx.buffer(np.zeros(5, np.float32)); b.bind_to_storage_buffer(10); im.va("SONDE", (n, n, nz), sonde=(i, 20, 9)); entend.append(np.frombuffer(b.read(), np.float32)[[1, 4]])
+    for i in (20, 20 + d): b = g.ctx.buffer(np.zeros(18, np.float32)); b.bind_to_storage_buffer(10); im.va("SONDE", (n, n, nz), sonde=(i, 20, 9)); x = np.frombuffer(b.read(), np.float32); entend.append(x[[1, 4]])
     print("vent ici et entendu (m/s) :", *np.round(entend, 1)); assert np.allclose(entend, [[60, 60], [0, 60 / (1 + d * g.dx / 1500)]], atol=.1)
+    assert x[8:16].argmax() == 4 and x[12] > 0 and x[8] == 0, "le vent est vers -x, donc dans le secteur 4"
     # Les vues dessinees par le plugin se compilent
     for f, passes in (("Vue", 2), ("Science", 3)):
         lit = lambda f: open(f"{ICI}/Nuages/Shaders/{f}", encoding="utf-8").read(); s = re.sub(r'#include "/(\w+)/.*?(\w+\.ush)"', lambda m: "" if m[1] == "Engine" else lit(m[2]).replace("#pragma once", ""), lit(f + ".usf")); [glsl(f"#define PASSE {k}\n" + s, "Dessine") for k in range(passes)]

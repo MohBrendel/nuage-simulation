@@ -71,7 +71,7 @@ def jeu(projet, ue):
     lance("Compilation du jeu (10 a 30 minutes la premiere fois)", f"{ue}/Engine/Build/BatchFiles/RunUAT.sh", "BuildCookRun", f"-project={projet}", "-noP4", "-utf8output", "-platform=Linux", "-clientconfig=Development", "-build", "-cook", "-map=/Game/Nuages/Ciel", "-stage", "-pak", "-archive", f"-archivedirectory={sortie}")
     lanceur = sorted(glob.glob(f"{sortie}/Linux*/*.sh")); contenu = glob.glob(f"{sortie}/Linux*/*/Content")
     if not lanceur or not contenu: sys.exit(f"Le jeu compile est introuvable dans {sortie}. Envoie-moi les 40 dernieres lignes ci-dessus.")
-    shutil.copytree(f"{ICI}/Nuages/Donnees", os.path.join(contenu[0], "NuagesDonnees"), dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.wav"))
+    shutil.copytree(f"{ICI}/Nuages/Donnees", os.path.join(contenu[0], "NuagesDonnees"), dirs_exist_ok=True)
     print(f"\n== Jeu pret. Pour le relancer sans rien recompiler :\n\"{lanceur[0]}\"", flush=True)
     subprocess.Popen([lanceur[0]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
