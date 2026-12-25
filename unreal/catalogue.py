@@ -30,9 +30,9 @@ SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
     "orage": ("Cumulonimbus", "Une tour, une enclume, la foudre et la grêle", "orage",
               dict(LARGEUR=54000, RESOLUTION=192, ETIRE=4, HAUTEUR=13700, BULLE=2, RAYON_CHAUD=9000, CHALEUR_SOL=200, EVAPORATION_SOL=120, CISAILLEMENT=7), dict(formation=20, camera=(-3000, -27000, 500), regard=(86, 12), soleil=(26, 215))),
     "supercellule": ("Supercellule", "L'orage entier tourne sur lui-même", "supercellule", dict(LARGEUR=54000, RESOLUTION=160, ETIRE=6, ETIRE_Z=2.5, CREUX=1, FREIN=.01), dict(formation=40, suivi=2500, camera=(-6000, -31000, 500), regard=(80, 13), soleil=(16, 205))),
-    "tornade": ("Tornade", "Le tourbillon se resserre, la pression chute et le nuage descend", "tornade",      # mailles de 30 m au coeur ; a 20 m (RESOLUTION=144) le tourbillon est plus turbulent et la trompe plus tardive. Air humide : base basse. Frottement de Roberts et Xue 2017
-                dict(RESOLUTION=96, ETIRE=6, ETIRE_Z=3, CREUX=1, FREIN=.01, CISAILLEMENT=10, CHALEUR_SOL=40, EVAPORATION_SOL=100, HUMIDITE_SOL=83),
-                dict(formation=10, vitesse=1.5, suivi=1000, camera=(-1500, -500, 70), regard=(18, 12), soleil=(18, 150), bourgeons=.7)),
+    "tornade": ("Tornade", "Le tourbillon se resserre, la pression chute et le nuage descend", "tornade",      # mailles de 20 m au coeur. Le tourbillon se noue d'abord sur des mailles de 30 m (ebauche) : a 20 m des le depart, la trompe tarde. Air humide : base basse. Frottement de Roberts et Xue 2017
+                dict(RESOLUTION=144, ETIRE=6, ETIRE_Z=3, CREUX=1, FREIN=.01, CISAILLEMENT=10, CHALEUR_SOL=40, EVAPORATION_SOL=100, HUMIDITE_SOL=83),
+                dict(formation=12, ebauche=10.5, vitesse=1.5, suivi=1000, camera=(-1500, -500, 70), regard=(18, 12), soleil=(18, 150), bourgeons=.7)),
     "cyclone": ("Cyclone", "Vu de haut, des orages s'assemblent et s'enroulent sur une mer chaude", "cyclone", {}, dict(vapeur=0.3, formation=300, vitesse=120, camera=(-46000, 0, 30000), regard=(0, -24), soleil=(34, 130), bourgeons=2.2, relief=.8)),
 }
 COUCHES = {

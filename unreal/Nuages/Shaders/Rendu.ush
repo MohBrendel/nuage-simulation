@@ -33,7 +33,7 @@ float NuageTas(Texture3D Br, SamplerState BrS, float3 o, float b, float pixel) {
     float n = 1. - smoothstep(.09*d, .22*d, pixel); if (n <= 0.) break; n *= pow(saturate(NuageLimite/(d*b)), 1.5); float s = NuageBruit(Br, BrS, o/(6.*d) + float3(.31, .17, .73)*float(k)) + .6;
     h += n*porte*(k == 0 ? .42 : .62)*d*(s - .62); porte *= lerp(.35, 1., smoothstep(.15, .7, s)); NuageSillon *= 1. - n*(k == 0 ? .35 : .5)*(1. - smoothstep(.1, .8, s)); d *= .44;
   }
-  float n = 1. - smoothstep(2.5, 8., pixel); if (n > 0.) { float3 y = Texture3DSampleLevel(Br, BrS, (frac(o/430. + .7)*96. + .5)/97., 0).rgb - .5, z = Texture3DSampleLevel(Br, BrS, (frac((o + 60.*y)/130. + .2)*96. + .5)/97., 0).rgb - .5; h += n*(70.*y.r + 45.*z.g - 35.*abs(z.b)); }      // de pres, un duvet qui defait la peau des bourgeons
+  float n = 1. - smoothstep(2.5, 8., pixel); if (n > 0.) { float3 y = Texture3DSampleLevel(Br, BrS, (frac(o/430. + .7)*96. + .5)/97., 0).rgb - .5, z = Texture3DSampleLevel(Br, BrS, (frac((o + 60.*y)/130. + .2)*96. + .5)/97., 0).rgb - .5; h += n*min(NuageLimite/(1400.*b), 1.)*(70.*y.r + 45.*z.g - 35.*abs(z.b)); }      // de pres, un duvet qui defait la peau des bourgeons
   return h*b;
 }
 // Meches : un bruit que des remous ont deja tordu, avec des filaments. Meme echelle et meme unite que les domes
