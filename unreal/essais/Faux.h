@@ -68,7 +68,7 @@ enum class EBufferUsageFlags{None=0,SourceCopy=8};inline EBufferUsageFlags&opera
 struct FRDGBufferDesc{EBufferUsageFlags Usage;uint32 n;static FRDGBufferDesc CreateStructuredDesc(uint32 s,uint32 n){return{EBufferUsageFlags::None,n};}};
 struct FRDGPooledBuffer{uint32 n;};typedef FRDGPooledBuffer*FRDGBufferRef;struct FUav{FRDGPooledBuffer*b;};typedef FUav*FRDGBufferUAVRef;
 struct FTex{};typedef FTex*FRDGTextureRef;struct FTexUav{};struct IPooledRenderTarget{};typedef FTexUav*FRDGTextureUAVRef;
-enum EPixelFormat {PF_R16F, PF_FloatRGBA,TexCreate_UAV=1,TexCreate_ShaderResource=2};struct FClearValueBinding{static inline int None=0;};
+enum EPixelFormat {PF_R8G8B8A8,PF_R16F, PF_FloatRGBA,TexCreate_UAV=1,TexCreate_ShaderResource=2};struct FClearValueBinding{static inline int None=0;};
 struct FRDGTextureDesc{static FRDGTextureDesc Create2D(FIntPoint,int,int,int){return{};}static FRDGTextureDesc Create3D(FIntVector,int,int,int){return{};}};
 struct FRHICommandListImmediate{};struct FRHITexture{};struct FTextureResource{std::shared_ptr<FRHITexture>TextureRHI;};
 struct FRHICopyTextureInfo{FIntVector Size;};

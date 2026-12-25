@@ -121,7 +121,7 @@ Tonnerres et pluie sont de vrais enregistrements CC0 (`unreal/sons/SOURCES.md`).
 
 Le soleil du menu chauffe aussi le sol des scènes qui en vivent (cumulus, congestus, cumulonimbus, tornade) : la nuit, les cumulus ne sont plus nourris. Au-delà de 20 m/s au ras du sol, le vent calculé soulève la poussière, et les ascendances la portent plus haut.
 
-Pour l'instant : sol plat (champs, bois ou mer dessinés par `Nuages/Shaders/Sol.ush`), et la montagne du lenticulaire agit sur l'air mais ne se voit pas (celles du bac à sable, si).
+Pour l'instant : sol plat (champs, bois ou mer dessinés par `Nuages/Shaders/Sol.ush`, avec cimes, touffes et mottes de près ; la pente des vagues suit la loi de Cox et Munk, pour un vent de 7 m/s), et la montagne du lenticulaire agit sur l'air mais ne se voit pas (celles du bac à sable, si).
 
 ## Vérifier
 

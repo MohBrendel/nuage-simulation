@@ -536,7 +536,8 @@ private:
 
 		FRDGBufferRef B = G.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(float), Bruit0.Num()), TEXT("NuagesBruit"));
 		G.QueueBufferUpload(B, Bruit0.GetData(), 4ull * Bruit0.Num());
-		const FRDGTextureRef Bruit3D = Dessine(G, ENoyau::BRUIT, FIntVector(97), B); Copie(G, Bruit3D, ImageBruit, FIntVector(97)); TextureBruit = G.ConvertToExternalTexture(Bruit3D);
+		const FRDGTextureRef Bruit3D = Dessine(G, ENoyau::BRUIT, FIntVector(97), B); Copie(G, Bruit3D, ImageBruit, FIntVector(97));
+		TextureBruit = G.ConvertToExternalTexture(Dessine(G, ENoyau::BRUIT, FIntVector(97), B, PF_R8G8B8A8));      // le dessin des nuages le lit des centaines de fois par pixel : deux fois plus leger, il tient mieux dans le cache
 		if (Vieux) Herite(G);
 		if (Scene.Fin > 0.f)                                              // la peau part de la grille
 		{

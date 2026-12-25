@@ -26,24 +26,31 @@ float4 NuageImage(N_TEX, FNuageVue v, float3 p) {
 float NuageBruit(Texture3D Br, SamplerState BrS, float3 o) { return Texture3DSampleLevel(Br, BrS, (frac(o)*96. + .5)/97., 0).a - .6; }
 // Chou-fleur : sept generations de bourgeons, chacune posee sur la precedente et effacee au fond de ses sillons, comme les nuages de cinema (Cumulo, Tessendorf). De 1,4 km a 10 m, en metres, a multiplier par Bourgeons ; les deux dernieres ne se voient que de pres. pixel : taille d'un pixel a cette distance, sous laquelle un bourgeon ne ferait que scintiller
 static float NuageLimite = 1e9;                            // diametre (m) au-dela duquel un bourgeon s'aplatit : il ne doit pas etre plus gros que la trombe qui le porte
+static float NuageEcart = 0.;                               // distance (m) a la surface avant les bourgeons, negative dehors
+static float NuageSoin = 1.;                               // .5 pour une ombre, qui se contente de moins
+// Un bourgeon bien plus petit que la distance a la surface n'y change rien : il s'efface avant qu'on le calcule. Ces lectures du bruit faisaient les quatre cinquiemes du cout
+float NuageUtile(float d, float s) { d *= NuageSoin*(s > 0. ? 3. : 1.); return 1. - smoothstep(1.2*d, 2.*d, abs(s)); }      // un bourgeon monte au plus du quart de son diametre ; dessous, ses sillons se devinent plus loin
 static float NuageSillon = 1.;                              // 1 sur un sommet, vers 0 au fond des sillons de toutes tailles : la lumiere y entre moins
 float NuageTas(Texture3D Br, SamplerState BrS, float3 o, float b, float pixel) {
   o /= b; pixel /= b; o += 420.*(Texture3DSampleLevel(Br, BrS, (frac(o/7300.)*96. + .5)/97., 0).rgb - .5); float h = 0., porte = 1., d = 1400.; NuageSillon = 1.;      // d : diametre ; porte : 1 au sommet du bourgeon qui porte, 0 dans son sillon
   for (int k = 0; k < 7; k++) {
-    float n = 1. - smoothstep(.09*d, .22*d, pixel); if (n <= 0.) break; n *= pow(saturate(NuageLimite/(d*b)), 1.5); float s = NuageBruit(Br, BrS, o/(6.*d) + float3(.31, .17, .73)*float(k)) + .6;
+    float n = (1. - smoothstep(.09*d, .22*d, pixel))*NuageUtile(d, NuageEcart/b + h); if (n <= 0.) break; n *= pow(saturate(NuageLimite/(d*b)), 1.5); float s = NuageBruit(Br, BrS, o/(6.*d) + float3(.31, .17, .73)*float(k)) + .6;
     h += n*porte*(k == 0 ? .42 : .62)*d*(s - .62); porte *= lerp(.35, 1., smoothstep(.15, .7, s)); NuageSillon *= 1. - n*(k == 0 ? .28 : .40)*(1. - smoothstep(.1, .8, s)); d *= .44;
   }
-  float n = 1. - smoothstep(2.5, 8., pixel); if (n > 0.) { float3 y = Texture3DSampleLevel(Br, BrS, (frac(o/430. + .7)*96. + .5)/97., 0).rgb - .5, z = Texture3DSampleLevel(Br, BrS, (frac((o + 60.*y)/130. + .2)*96. + .5)/97., 0).rgb - .5; h += n*min(NuageLimite/(1400.*b), 1.)*(70.*y.r + 45.*z.g - 35.*abs(z.b)); }      // de pres, un duvet qui defait la peau des bourgeons
+  float n = (1. - smoothstep(2.5, 8., pixel))*NuageUtile(60., NuageEcart/b + h); if (n > 0.) { float3 y = Texture3DSampleLevel(Br, BrS, (frac(o/430. + .7)*96. + .5)/97., 0).rgb - .5, z = Texture3DSampleLevel(Br, BrS, (frac((o + 60.*y)/130. + .2)*96. + .5)/97., 0).rgb - .5; h += n*min(NuageLimite/(1400.*b), 1.)*(70.*y.r + 45.*z.g - 35.*abs(z.b)); }      // de pres, un duvet qui defait la peau des bourgeons
   return h*b;
 }
 // Meches : un bruit que des remous ont deja tordu, avec des filaments. Meme echelle et meme unite que les domes
 float NuageMeches(Texture3D Br, SamplerState BrS, float3 o, float b, float pixel) {
   #define N_B(x) (Texture3DSampleLevel(Br, BrS, (frac(x)*96. + .5)/97., 0).rgb - .5)
-  o /= b; pixel /= b; float3 w = N_B(o/5200.); o += 1500.*w; float3 x = N_B(o/2900.); o += 420.*x.gbr; float h = 1500.*x.r + 60. - 2600.*abs(x.g), n = 1. - smoothstep(12., 40., pixel);
-  if (n > 0.) { float3 y = N_B(o/900. + .3); o += 130.*y.brg; h += n*(620.*y.r + 130. - 900.*abs(y.g)); } n = 1. - smoothstep(4., 13., pixel);
+  o /= b; pixel /= b; float3 w = N_B(o/5200.); o += 1500.*w; float3 x = N_B(o/2900.); o += 420.*x.gbr; float h = 1500.*x.r + 60. - 2600.*abs(x.g), n = (1. - smoothstep(12., 40., pixel))*NuageUtile(400., NuageEcart/b + h);
+  if (n > 0.) { float3 y = N_B(o/900. + .3); o += 130.*y.brg; h += n*(620.*y.r + 130. - 900.*abs(y.g)); } n = (1. - smoothstep(4., 13., pixel))*NuageUtile(190., NuageEcart/b + h);
   if (n > 0.) { float3 z = N_B(o/290. + .6); h += n*(300.*z.r + 60. - 420.*abs(z.b)); } return h*b;
 }
-float NuageGrain(N_TEX, FNuageVue v, float3 o, float pixel) { return v.Vapeur <= 0. ? NuageTas(Br, BrS, o, v.Bourgeons, pixel) : v.Vapeur >= 1. ? NuageMeches(Br, BrS, o, v.Bourgeons, pixel) : lerp(NuageTas(Br, BrS, o, v.Bourgeons, pixel), NuageMeches(Br, BrS, o, v.Bourgeons, pixel), v.Vapeur); }
+float NuageGrain(N_TEX, FNuageVue v, float3 o, float pixel) {
+  float a = 0., b = 0., soin = NuageSoin; if (v.Vapeur < 1.) a = NuageTas(Br, BrS, o, v.Bourgeons, pixel);
+  if (v.Vapeur > 0.) { NuageSoin = soin*min(4.*v.Vapeur, 1.); b = NuageMeches(Br, BrS, o, v.Bourgeons, pixel); NuageSoin = soin; } return lerp(a, b, v.Vapeur);      // des meches qui comptent peu s'effacent plus tot
+}
 // Les domes voyagent avec l'air. Etires au bout d'un moment, ils repartent de zero : deux jeux decales se relaient
 float NuageDomes(N_TEX, FNuageVue v, float3 p, float pixel) {
   p -= v.Derive; float3 u = NuageUV(v, p, 2.); u.z = clamp(u.z, 1./v.Mailles.z, 1. - 1./v.Mailles.z); float4 autre = Texture3DSampleLevel(Gl, GlS, float3(u.xy, u.z*.5 + .5), 0); float w = autre.a, a = 0., b = 0., sa = 1., sb = 1.;
@@ -70,7 +77,7 @@ float NuageSortie(FNuageVue v, float3 oeil, float3 d) { float3 inv = NuageInvers
 float NuageDoux(FNuageVue v) { return v.EtireZ > 0. ? max(pow(saturate(v.Epaisseur/(v.Fin > 0. ? 290. : 500.)), 1.5), .32) : 1.; }      // hauteur que prennent ensemble les bourgeons, une fois les gros aplatis par NuageLimite
 
 // Distance sous la surface (m, negatif dehors), relief des domes a part
-float NuageFond(N_TEX, FNuageVue v, float3 p, float a, float pixel, out float domes) { NuageLimite = v.EtireZ > 0. ? 1.4*v.Epaisseur : 1e9; domes = v.Relief > 0. ? NuageDomes(N_ARG, v, p, pixel)*v.Relief : 0.; return (a - .5)*v.Epaisseur + domes*(v.Relief > .9 ? 1. - .35*smoothstep(6500., 9000., p.z) : 1.)*(v.Fin > 0. ? smoothstep(.04, .14, a) : smoothstep(.02, .34, a)); }
+float NuageFond(N_TEX, FNuageVue v, float3 p, float a, float pixel, out float domes) { NuageEcart = (a - .5)*v.Epaisseur; NuageLimite = v.EtireZ > 0. ? 1.4*v.Epaisseur : 1e9; domes = v.Relief > 0. ? NuageDomes(N_ARG, v, p, pixel)*v.Relief : 0.; return NuageEcart + domes*(v.Relief > .9 ? 1. - .35*smoothstep(6500., 9000., p.z) : 1.)*(v.Fin > 0. ? smoothstep(.04, .14, a) : smoothstep(.02, .34, a)); }
 
 // Averse : la grille donne la quantite, le bruit la file en rideaux qui tombent. x : pluie, y : grele (1/m)
 float2 NuageAverse(N_TEX, FNuageVue v, float3 p, float pluie) {
@@ -152,7 +159,7 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
       float Tr = exp(-e*pas), tau = exp2(NuageImage(N_ARG, v, p + v.Soleil*260.*ech).r)*.35 - .35, ciel = q.b, creux = 1.;
       if (nuage) {                                          // ombre des domes voisins, puis celle de la grille
         float part = min(v.Bourgeons, 1.)*v.Relief*NuageDoux(v);      // la troisieme ombre est a l'echelle des gros bourgeons
-        for (int k = v.Vapeur > .6 ? 1 : 0; k < (part > .2 && v.Vapeur < .6 ? 3 : 2) && T*e*pas > .01; k++) { float3 r = p + v.Soleil*(k > 1 ? 480.*part : (k > 0 ? 190. : 55.)*ech); float bof, s = NuageFond(N_ARG, v, r, NuageImage(N_ARG, v, r).a, max(pixel, k > 0 ? 40. : 12.), bof); tau += .73*v.Opacite*smoothstep(-20.*ech, 150.*ech + v.Flou, s)*(k > 1 ? 160.*part : (k > 0 ? 75. : 35.)*ech); }
+        for (int k = v.Vapeur > .6 ? 1 : 0; k < (part > .2 && v.Vapeur < .6 ? 3 : 2) && T*e*pas > .01; k++) { float3 r = p + v.Soleil*(k > 1 ? 480.*part : (k > 0 ? 190. : 55.)*ech); NuageSoin = .5; float bof, s = NuageFond(N_ARG, v, r, NuageImage(N_ARG, v, r).a, max(pixel, k > 0 ? 40. : 12.), bof); NuageSoin = 1.; tau += .73*v.Opacite*smoothstep(-20.*ech, 150.*ech + v.Flou, s)*(k > 1 ? 160.*part : (k > 0 ? 75. : 35.)*ech); }
         creux = v.Relief > 0. ? lerp(.85, smoothstep(-330., 240., domes/(v.Relief*v.Bourgeons*NuageDoux(v))), v.Relief*v.Relief*(1. - v.Vapeur))*lerp(1., sillon, v.Relief*(1. - v.Vapeur)*sqrt(NuageDoux(v))) : .85; ciel *= .5 + .5*creux; ciel = pow(ciel, 1.1)*(.45 + .55*(v.Vapeur > .6 ? ciel : NuageImage(N_ARG, v, p + d*280.*ech).b));      // l'eau et la glace du coeur retiennent la lumiere
       }
       ciel = lerp(ciel, max(ciel, .55), pluie/e); float so = NuageDiffuse(goutte, tau, rebonds)*(1. - .7*pluie/e);
