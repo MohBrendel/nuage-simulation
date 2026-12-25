@@ -201,14 +201,14 @@ public:
 };
 IMPLEMENT_GLOBAL_SHADER(FNuageVueCS, "/Plugin/Nuages/Vue.usf", "Dessine", SF_Compute);
 
-/** Science.usf : passe 0, l'etendue des valeurs ; passe 1, les coupes. */
+/** Science.usf : passe 0, l'etendue des valeurs ; passe 1, les lignes de vent du volume ; passe 2, l'image. */
 class FNuageScienceCS : public FGlobalShader
 {
 public:
 	DECLARE_GLOBAL_SHADER(FNuageScienceCS);
 	SHADER_USE_PARAMETER_STRUCT(FNuageScienceCS, FGlobalShader);
 
-	class FPasse : SHADER_PERMUTATION_INT("PASSE", 2);
+	class FPasse : SHADER_PERMUTATION_INT("PASSE", 3);
 	using FPermutationDomain = TShaderPermutationDomain<FPasse>;
 
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
@@ -218,6 +218,7 @@ public:
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, NueLoin)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, Sortie)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, Etendue)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, Traits)
 		SHADER_PARAMETER_SAMPLER(SamplerState, Lisse)
 		SHADER_PARAMETER(FVector3f, Oeil)
 		SHADER_PARAMETER(FVector3f, Avant)
@@ -238,6 +239,7 @@ public:
 		SHADER_PARAMETER(int32, Coupes)
 		SHADER_PARAMETER(FVector2f, Ou)
 		SHADER_PARAMETER(float, Zoom)
+		SHADER_PARAMETER(float, Densite)
 		SHADER_PARAMETER_ARRAY(FVector4f, Teintes, [5])
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -267,7 +269,7 @@ struct FNuageSimu
 	enum { ETAT, ETAT_A, ETAT_B, EAU, PROF, PHI, RHS, NIV, SURF, COMPTE, VMAX, CHEMIN, CHEMIN_B, FINE, FINE_B, POSES, RELIEF, MARQUES, NB_TAMPONS };
 	struct FNiveau { int32 M, Mz, Ici, Prof, Sol; float HMax; };
 	struct FOperation { ENoyau Noyau; int32 Lu, Ecrit; FIntVector Groupes; double Cout; FReglages P; };
-	struct FHeures { double Avant = 0., Apres = 0.; int32 Cible = 0; bool bArret = false; FVector4f Sonde = FVector4f(0.f, 0.f, 0.f, 0.f); double Charge = 0.; FVector2D Foyer = FVector2D::ZeroVector; FVector3f Mesure = FVector3f::ZeroVector; FVector2f Bornes = FVector2f(0.f, 0.f); };      // instants des deux images ; Cible : celle d'Apres ; Sonde : vent ici, pluie, grele, vent entendu de loin ; Charge : eclairs murs depuis le debut ; Foyer : ou (m) ; Mesure : temperature (C), pression (hPa) et humidite (%) a la camera ; Bornes : plus petite et plus grande valeur des coupes montrees
+	struct FHeures { double Avant = 0., Apres = 0.; int32 Cible = 0; bool bArret = false; FVector4f Sonde = FVector4f(0.f, 0.f, 0.f, 0.f); double Charge = 0.; FVector2D Foyer = FVector2D::ZeroVector; FVector3f Mesure = FVector3f::ZeroVector; FVector4f Bornes = FVector4f(0.f, 0.f, 0.f, 0.f); };      // instants des deux images ; Cible : celle d'Apres ; Sonde : vent ici, pluie, grele, vent entendu de loin ; Charge : eclairs murs depuis le debut ; Foyer : ou (m) ; Mesure : temperature (C), pression (hPa) et humidite (%) a la camera ; Bornes : plus petite et plus grande valeur des coupes montrees
 
 	int32 N = 0, Nz = 0, Mer = 0, Frotte = 0, Bords = 0, TaillePression = 0;
 	bool bTerre = false;      // le sol a sa propre temperature et se faconne : le bac a sable
@@ -346,7 +348,7 @@ struct FNuageSimu
 		}
 		if (bAttendBornes && LectureBornes->IsReady())
 		{
-			const float* V = static_cast<const float*>(LectureBornes->Lock(5 * sizeof(float))); const FVector2f Bornes(5000.f - V[0], V[1] - 5000.f); LectureBornes->Unlock(); bAttendBornes = false;
+			const float* V = static_cast<const float*>(LectureBornes->Lock(5 * sizeof(float))); const FVector4f Bornes(5000.f - V[0], V[1] - 5000.f, V[2] + V[3] - 10000.f, V[4]); LectureBornes->Unlock(); bAttendBornes = false;
 			FScopeLock Verrou(&Acces); Heures.Bornes = Bornes;
 		}
 		if (Fait == Operations.Num() && !Heures.bArret && (bVite || Horloge >= Heures.Apres))
@@ -498,24 +500,27 @@ private:
 		}
 	}
 
-	/** Les coupes de la vue scientifique, dans une image que Menu.cpp pose sur l'ecran. */
+	/** La vue scientifique, dans une image que Menu.cpp pose sur l'ecran. */
 	void Coupe(FRDGBuilder& G, const FNuageRegard& R)
 	{
 		if (!Mesures[0]) MesureTout(G);
 		FRDGBufferDesc Forme = FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), 5); Forme.Usage |= EBufferUsageFlags::SourceCopy;
 		FRDGBufferRef B = G.CreateBuffer(Forme, TEXT("NuagesBornes")); AddClearUAVPass(G, G.CreateUAV(B), 0u);
 		FRDGTextureRef T = G.CreateTexture(FRDGTextureDesc::Create2D(R.Science.Ecran, PF_FloatRGBA, FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("NuagesScience"));
-		for (int32 Passe_ = 0; Passe_ < 2; ++Passe_)
+		const bool bVolume = (R.Science.Coupes & 8) != 0, bLignes = bVolume && R.Science.Vecteurs > 0;
+		FRDGBufferRef Traits = G.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), bLignes ? R.Science.Ecran.X * R.Science.Ecran.Y : 4), TEXT("NuagesTraits")); AddClearUAVPass(G, G.CreateUAV(Traits), 0xffffffffu);
+		for (int32 Passe_ = 0; Passe_ < 3; ++Passe_)
 		{
+			if (Passe_ == 1 && !bLignes) continue;
 			FNuageScienceCS::FParameters* P = G.AllocParameters<FNuageScienceCS::FParameters>(); FMemory::Memzero(P, sizeof(*P)); const FNuageScience& S = R.Science;
-			P->MesA = G.RegisterExternalTexture(Mesures[0]); P->MesB = G.RegisterExternalTexture(Mesures[1]); P->Etendue = G.CreateUAV(B); P->Lisse = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
-			if (Passe_ == 1) { P->Nue = G.RegisterExternalTexture(Derniere); P->NueLoin = G.RegisterExternalTexture(DerniereLoin); P->Sortie = G.CreateUAV(T); }
+			P->MesA = G.RegisterExternalTexture(Mesures[0]); P->MesB = G.RegisterExternalTexture(Mesures[1]); P->Etendue = G.CreateUAV(B); if (Passe_ > 0) P->Traits = G.CreateUAV(Traits); P->Lisse = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+			if (Passe_ == 2) { P->Nue = G.RegisterExternalTexture(Derniere); P->NueLoin = G.RegisterExternalTexture(DerniereLoin); P->Sortie = G.CreateUAV(T); }
 			P->Oeil = R.Oeil; P->Avant = R.Avant; P->Droite = R.Droite; P->Haut = R.Haut; P->Champ = S.Champ; P->Ecran = S.Ecran;
 			P->Taille = FVector3f(Cote(), Cote(), Hauteur()); P->Mailles = FVector3f(N, N, Nz); P->Derive = R.Derive; P->Forme = FVector3f(Scene.Base, 0.f, 0.f); P->Etire = Scene.Etire; P->EtireZ = Scene.Etire_Z; P->Temps = R.Temps;
-			P->Grandeur = S.Grandeur; P->Vecteurs = S.Vecteurs; P->Couches = S.Couches; P->Coupes = S.Coupes; P->Ou = FVector2f(S.Altitude, S.Position); P->Zoom = S.Zoom;
+			P->Grandeur = S.Grandeur; P->Vecteurs = S.Vecteurs; P->Couches = S.Couches; P->Coupes = S.Coupes; P->Ou = FVector2f(S.Altitude, S.Position); P->Zoom = S.Zoom; P->Densite = S.Densite;
 			for (int32 I = 0; I < 5; ++I) { const FLinearColor C = NuagesTeinte(I / 4.f); P->Teintes[I] = FVector4f(C.R, C.G, C.B, 1.f); }
 			FNuageScienceCS::FPermutationDomain Choix; Choix.Set<FNuageScienceCS::FPasse>(Passe_); TShaderMapRef<FNuageScienceCS> Shader(GetGlobalShaderMap(GMaxRHIFeatureLevel), Choix);
-			FComputeShaderUtils::AddPass(G, RDG_EVENT_NAME("NuagesScience %d", Passe_), Shader, P, Passe_ == 0 ? FIntVector(12, 12, 2) : FIntVector(FMath::DivideAndRoundUp(S.Ecran.X, 8), FMath::DivideAndRoundUp(S.Ecran.Y, 8), 1));
+			FComputeShaderUtils::AddPass(G, RDG_EVENT_NAME("NuagesScience %d", Passe_), Shader, P, Passe_ == 0 ? (bVolume ? FIntVector(8, 8, 32) : FIntVector(12, 12, 2)) : Passe_ == 1 ? FIntVector(196, 1, 1) : FIntVector(FMath::DivideAndRoundUp(S.Ecran.X, 8), FMath::DivideAndRoundUp(S.Ecran.Y, 8), 1));
 		}
 		if (!bAttendBornes) { AddEnqueueCopyPass(G, LectureBornes.Get(), B, 5 * sizeof(uint32)); bAttendBornes = true; }
 		Copie(G, T, R.Science.Vers, FIntVector(R.Science.Ecran.X, R.Science.Ecran.Y, 1));

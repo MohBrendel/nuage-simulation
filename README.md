@@ -133,7 +133,13 @@ Chaque recette est gardée dans `unreal/mes_scenes` et survit aux mises à jour 
 
 Le bac fait 20 km de côté, avec des mailles de 128 m : pour l'air, une montagne est un escalier de marches de 128 m. Il est gardé dans `Saved/nuages_bac.txt` du projet. Les textures du sol et de l'eau sont provisoires, et la vue scientifique coupe à travers le relief sans le montrer.
 
-**V** ouvre la vue scientifique : température, écart de température, vent, pression, humidité, montée de l'air, eau, sur une coupe horizontale et une coupe verticale. Flèches ou lignes de courant, isobares et bord du nuage se superposent. Elle se pose dans le ciel, ou à part sur la moitié droite de l'écran (`Nuages/Shaders/Science.usf`).
+**V** ouvre la vue scientifique. Elle montre tout le volume calculé, pas seulement une tranche, et ses couches se superposent :
+- la couleur de l'air : température (avec une surface tous les quelques degrés), écart de température, vent, pression, humidité, montée de l'air ou eau ;
+- les lignes de vent, partout, qui avancent dans le sens du vent ; leur couleur donne la vitesse, et elles sont plus vives là où l'air monte ou descend ;
+- des surfaces de même pression, violettes où elle est basse, blanches où elle est haute. C'est l'écart avec l'air au repos : la pression totale ne montrerait que l'altitude ;
+- le bord du nuage.
+
+Elle se pose dans le ciel, ou à part sur la moitié droite de l'écran, où tout le domaine tient dans une boîte. « Des coupes » rend les deux tranches, plus précises pour lire une valeur (`Nuages/Shaders/Science.usf`).
 
 Les éclairs suivent la charge calculée dans le nuage ; leur couleur va du blanc doré (courant faible) au bleu violet (courant fort), et le tonnerre arrive à 340 m/s.
 Le projet passe en niveau graphique SM5 sous Linux, car SM6 exige une carte plus récente que les RX 5000 (sans SM6, pas de Nanite).

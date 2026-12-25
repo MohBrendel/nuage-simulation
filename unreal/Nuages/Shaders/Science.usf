@@ -1,4 +1,4 @@
-// La vue scientifique : coupes de couleur, isobares, fleches et lignes de courant, tirees de l'etat du calcul (noyau MESURE). Posee par-dessus l'ecran par Menu.cpp, donc sans exposition ni flou.
+// La vue scientifique : tout le volume d'air (couleur, lignes de vent, surfaces de meme pression) ou deux coupes, tires de l'etat du calcul (noyau MESURE). Posee par-dessus l'ecran par Menu.cpp, donc sans exposition ni flou.
 #include "/Engine/Public/Platform.ush"
 #define Texture3DSampleLevel(T, S, u, l) T.SampleLevel(S, u, l)
 #include "/Plugin/Nuages/Rendu.ush"
@@ -20,12 +20,14 @@ float Etire;
 float EtireZ;
 float Temps;
 int Grandeur;                                              // 0 rien, 1 temperature, 2 ecart de temperature, 3 vent, 4 pression, 5 humidite, 6 montee de l'air, 7 eau
-int Vecteurs;                                              // 0 rien, 1 fleches, 2 lignes de courant
-int Couches;                                               // 1 : isobares, 2 : contour du nuage
-int Coupes;                                                // 1 : horizontale, 2 : verticale, 4 : en vue separee
+int Vecteurs;                                              // 0 rien, 1 fleches, 2 lignes de courant. Dans le volume : des lignes partout
+int Couches;                                               // 1 : isobares, 2 : bord du nuage
+int Coupes;                                                // 1 : horizontale, 2 : verticale, 4 : en vue separee, 8 : tout le volume au lieu des coupes
 float2 Ou;                                                 // altitude de la coupe horizontale, position en y de la verticale (m)
 float Zoom;                                                // de la vue separee
+float Densite;                                             // part des lignes de vent tracees
 float4 Teintes[5];                                         // les couleurs, du plus petit au plus grand
+RWStructuredBuffer<uint> Traits;                           // une ligne de vent par pixel, la plus proche : distance (16 bits), vitesse (8), eclat (8)
 RWStructuredBuffer<uint> Etendue;                          // -min et max, decales pour rester positifs : grandeur, pression ; puis vent le plus fort
 
 FNuageVue Air() { FNuageVue v = (FNuageVue)0; v.Taille = Taille; v.Mailles = Mailles; v.Base = Forme.x; v.Etire = Etire; v.EtireZ = EtireZ; return v; }
@@ -36,13 +38,64 @@ bool Dedans(float3 p) { return all(abs(p.xy) < .5*Taille.xy) && p.z > Forme.x &&
 // Un point d'une coupe : u le long de x, puis y (coupe 0, horizontale) ou z (coupe 1, verticale)
 float3 Lieu(int coupe, float2 u) { return coupe == 0 ? float3(u, Ou.x) : float3(u.x, Ou.y, u.y); }
 float2 Plan(int coupe, float3 x) { return coupe == 0 ? x.xy : x.xz; }
+bool Volume() { return (Coupes & 8) != 0; }
+// Un ecart rond entre deux courbes ou deux surfaces. Meme calcul que PasRond() dans Menu.cpp
+float PasRond(float etendue) { float gros = max(etendue, 1e-3)/9., dix = pow(10., floor(log10(gros))); return dix*(gros > 5.*dix ? 10. : gros > 2.*dix ? 5. : gros > dix ? 2. : 1.); }
+// Largeur d'une maille a cet endroit (m)
+float Maille(float3 p) { float m = Taille.x/Mailles.x; if (Etire <= 0.) return m; float a = 2.*sinh(.5*Etire), z = a*max(abs(p.x), abs(p.y))/Taille.x; return m*Etire/a*sqrt(1. + z*z); }
+// Un point du volume, u de 0 a 1 : autant de points par maille partout, donc plus serres la ou le calcul est fin
+float3 Place(float3 u) {
+  float2 x = u.xy - .5; if (Etire > 0.) x = sinh(Etire*x)/(2.*sinh(.5*Etire)); float z = u.z; if (EtireZ > 0.) z = sinh(EtireZ*z)/sinh(EtireZ); return float3(x*Taille.xy, Forme.x + z*Taille.z);
+}
+// D'ou l'on regarde : la camera, ou, en vue separee, un point d'ou tout le domaine tient dans la moitie droite de l'ecran
+struct FCamera { float3 O, A, D, H; float2 C, Coin, Large; };
+FCamera Camera() {
+  FCamera c; c.O = Oeil; c.A = Avant; c.D = Droite; c.H = Haut; c.C = Champ; c.Coin = 0.; c.Large = float2(Ecran);
+  if ((Coupes & 4) != 0) {
+    c.Coin.x = .5*c.Large.x; c.Large.x *= .5; c.C = float2(.4, .4*c.Large.y/c.Large.x); c.A = normalize(float3(Avant.xy + Droite.xy*1e-4, min(Avant.z, -.25))); c.D = normalize(float3(-c.A.y, c.A.x, 0.)); c.H = cross(c.A, c.D);
+    c.O = float3(0., 0., Forme.x + .4*Taille.z/Zoom) - c.A*.58*length(Taille.xy)/c.C.x/Zoom;
+  }
+  return c;
+}
 
 #if PASSE == 0                                             // l'etendue des valeurs sur les coupes montrees : elle regle les couleurs
 [numthreads(8, 8, 1)] void Dessine(uint3 id : SV_DispatchThreadID) {
-  int coupe = int(id.z); if (((Coupes>>coupe) & 1) == 0) return; float2 f = (float2(id.xy) + .5)/96. - .5; f = sign(f)*f*f*2.;      // plus serre au centre, la ou les mailles sont fines
-  float3 p = Lieu(coupe, coupe == 0 ? f*Taille.xy : float2(f.x*Taille.x, Forme.x + (float(id.y) + .5)/96.*Taille.z)); if (!Dedans(p)) return; uint avant;
+  uint avant; if (Volume()) {
+    if (any(id.xy >= 64u)) return; float3 p = Place((float3(id) + .5)/float3(64., 64., 32.)); float m = Mesure(p, max(Grandeur, 1)), h = Mesure(p, 4); InterlockedMax(Etendue[0], asuint(5000. - m), avant); InterlockedMax(Etendue[1], asuint(5000. + m), avant);
+    InterlockedMax(Etendue[2], asuint(5000. - h), avant); InterlockedMax(Etendue[3], asuint(5000. + h), avant); InterlockedMax(Etendue[4], asuint(length(A(p).xyz)), avant); return;
+  }
+  int coupe = int(id.z); if (coupe > 1 || ((Coupes>>coupe) & 1) == 0) return; float2 f = (float2(id.xy) + .5)/96. - .5; f = sign(f)*f*f*2.;      // plus serre au centre, la ou les mailles sont fines
+  float3 p = Lieu(coupe, coupe == 0 ? f*Taille.xy : float2(f.x*Taille.x, Forme.x + (float(id.y) + .5)/96.*Taille.z)); if (!Dedans(p)) return;
   float m = Mesure(p, max(Grandeur, 1)), h = Mesure(p, 4); InterlockedMax(Etendue[0], asuint(5000. - m), avant); InterlockedMax(Etendue[1], asuint(5000. + m), avant); InterlockedMax(Etendue[2], asuint(5000. - h), avant); InterlockedMax(Etendue[3], asuint(5000. + h), avant);
   InterlockedMax(Etendue[4], asuint(length(Plan(coupe, A(p).xyz))), avant);
+}
+#elif PASSE == 1                                           // les lignes de vent : chacune part d'un point du volume, suit le vent dans les deux sens et s'ecrit pixel par pixel
+float Hasard(float3 q) { q = frac(q*float3(.1031, .1030, .0973)); q += dot(q, q.yzx + 33.33); return frac((q.x + q.y)*q.z); }
+float3 Ecrit(FCamera c, float3 p) { float3 x = p - c.O; float z = dot(x, c.A); return float3(c.Coin + c.Large*(.5 + .5*float2(dot(x, c.D), -dot(x, c.H))/max(z, 1.)/c.C), z); }
+[numthreads(64, 1, 1)] void Dessine(uint3 id : SV_DispatchThreadID) {
+  float3 grille = float3(28., 28., 16.); int n = int(id.x); if (n >= 12544) return; float3 k = float3(n%28, n/28%28, n/784); if (Hasard(k + 7.) > Densite) return;
+  FCamera c = Camera(); float fort = max(asfloat(Etendue[4]), .5), seuil = .02*fort, tirage = Hasard(k + 51.); float3 depart = Place((k + float3(Hasard(k + 11.), Hasard(k + 23.), Hasard(k + 37.)))/grille);
+  float vite = length(A(depart).xyz); if (vite < seuil) return; float defile = Temps*(.15 + .45*sqrt(vite/fort));
+  for (int sens = -1; sens < 2; sens += 2) {
+    float3 p = depart, a = Ecrit(c, p);
+    for (int i = 0; i < 64; i++) {
+      float maille = Maille(p); float3 w = A(p).xyz; float f = length(w); if (f < seuil) return; float3 m = p + w*(.25*maille/f)*float(sens); w = A(m).xyz; f = length(w); if (f < seuil) return; p += w*(.5*maille/f)*float(sens); if (!Dedans(p) || p.z < 0.) i = 64;
+      float3 b = Ecrit(c, p); float2 d = b.xy - a.xy; float long_ = max(abs(d.x), abs(d.y)), pres = smoothstep(.5*maille, 3.*maille, min(a.z, b.z)); bool plat = abs(d.x) >= abs(d.y);
+      // Une comete qui avance avec le vent : tete vive, queue qui s'eteint. Plus vive aussi la ou l'air monte ou descend, et de pres
+      float comete = frac(float(sens*(i + 1))/34. - defile + tirage), eclat = pres*(.30 + .70*comete*comete*comete)*(1. - smoothstep(44., 64., float(i)))*(.5 + .5*smoothstep(.04, .35, abs(w.z)/f))*((Coupes & 4) != 0 ? 1. : lerp(1., .35, smoothstep(.3, 1.3, b.z/Taille.x))); uint teinte = uint(255.*saturate(f/fort));
+      if (i < 64 && pres > 0. && long_ < 400. && all(max(a.xy, b.xy) >= c.Coin) && all(min(a.xy, b.xy) < c.Coin + c.Large)) {
+        int fin = max(int(ceil(long_)), 1); float rayon = clamp(.10*maille*c.Large.x/(2.*c.C.x*b.z), .55, 1.6), biais = max(abs(d.x), abs(d.y))/max(length(d), 1e-4); uint loin = uint(saturate(log2(max(b.z, 1.))/20.)*65535.);
+        for (int j = 0; j < fin; j++) {
+          float2 q = a.xy + d*(float(j) + .5)/float(fin); int2 o = int2(floor(q));
+          for (int e = -2; e < 3; e++) {
+            int2 x = plat ? int2(o.x, o.y + e) : int2(o.x + e, o.y); float ecart = plat ? abs(float(x.y) + .5 - q.y) : abs(float(x.x) + .5 - q.x), v = eclat*saturate(rayon + .5 - ecart*biais); uint avant;
+            if (v > .06 && x.x >= int(c.Coin.x) && x.y >= 0 && all(x < Ecran)) InterlockedMin(Traits[x.y*Ecran.x + x.x], (loin << 16) | (teinte << 8) | uint(255.*v), avant);
+          }
+        }
+      }
+      a = b;
+    }
+  }
 }
 #else
 Texture2D<float4> Nue;                                     // les nuages deja dessines, et leur distance (km)
@@ -53,6 +106,44 @@ float3 Teinte(float x) { x = saturate(x)*4.; int i = min(int(x), 3); return lerp
 // Pose une couleur sur ce qui est deja la
 void Pose(inout float4 c, float3 couleur, float a) { float t = a + c.a*(1. - a); c.rgb = (couleur*a + c.rgb*c.a*(1. - a))/max(t, 1e-4); c.a = t; }
 float Bruit(float2 u) { float3 q = frac(floor(u).xyx*float3(.1031, .1030, .0973)); q += dot(q, q.yzx + 33.33); return frac((q.x + q.y)*q.z); }
+
+float3 TeinteVent(float x) { return x < .5 ? lerp(float3(.08, .46, .50), float3(.20, .75, .22), x*2.) : lerp(float3(.20, .75, .22), float3(1., .92, .25), x*2. - 1.); }      // comme NuagesTeinteVent dans Menu.cpp
+
+// Tout le volume le long d'un rayon, de l'avant vers l'arriere : l'air colore, les surfaces de meme valeur, les lignes de vent
+float4 Traverse(FCamera c, float3 d, int2 pixel, float sol, float voile, float nuage) {
+  float3 inv = NuageInverse(d), x0 = (float3(-.5*Taille.xy, Forme.x) - c.O)*inv, x1 = (float3(.5*Taille.xy, Forme.x + Taille.z) - c.O)*inv, lo = min(x0, x1), hi = max(x0, x1); float debut = max(max(lo.x, max(lo.y, lo.z)), 0.), fin = min(min(hi.x, min(hi.y, hi.z)), sol), devant = dot(d, c.A);
+  float4 r = float4(0., 0., 0., 1.); uint trait = Vecteurs > 0 ? Traits[pixel.y*Ecran.x + pixel.x] : 0xffffffffu; float lieu = trait == 0xffffffffu ? 1e9 : exp2(float(trait >> 16)/65535.*20.)/devant, eclat = float(trait & 255u)/255.;      // lieu : distance de la ligne
+  float3 ligne = TeinteVent(float((trait >> 8) & 255u)/255.);
+  float bas = 5000. - asfloat(Etendue[0]), haut = asfloat(Etendue[1]) - 5000.; bool signe = Grandeur == 2 || Grandeur == 4 || Grandeur == 6; if (signe) { haut = max(abs(bas), abs(haut)); bas = -haut; } float large = max(haut - bas, 1e-3);
+  float seul = Vecteurs > 0 || Couches > 0 ? 3.5 : 7., pasT = PasRond(large*.7), pasP = PasRond(asfloat(Etendue[2]) + asfloat(Etendue[3]) - 10000.); float fortP = max(max(asfloat(Etendue[2]), asfloat(Etendue[3])) - 5000., 1e-3); bool pose = lieu > 9e8;
+  if (fin > debut) {
+    float total = 0., grain; for (int k = 0; k < 16; k++) total += 1./Maille(c.O + d*lerp(debut, fin, (float(k) + .5)/16.)); grain = max(total*(fin - debut)/16./72., .3);      // en mailles, pour finir en 72 pas environ
+    float t = debut; float3 avant = c.O + d*t; float vT = 0., vP = Mesure(avant, 4), vN = Mesure(avant, 7); if (Grandeur > 0) vT = Mesure(avant, Grandeur);
+    for (int i = 0; i < 110 && t < fin && r.a > .02; i++) {
+      float dl = min(grain*Maille(c.O + d*t)*(i > 80 ? 3. : 1.), fin - t + 1e-2), T0 = t, efface = 1. - .55*voile*smoothstep(.9, 1.1, t/max(nuage, 1.)); t += dl; float3 p = c.O + d*t; float4 a = A(p), b = B(p);
+      if (!pose && lieu < t) { r.rgb += sqrt(r.a)*eclat*ligne; r.a *= 1. - eclat; pose = true; }
+      if (Grandeur > 0) {
+        float m = Grandeur == 1 ? a.w : Grandeur == 2 ? b.z : Grandeur == 3 ? length(a.xyz) : Grandeur == 4 ? b.x : Grandeur == 5 ? b.y : Grandeur == 6 ? a.z : b.w, x = (.5*(m + vT) - bas)/large, f = signe ? smoothstep(.03, .5, abs(2.*x - 1.)) : Grandeur == 1 ? .025 + .5*smoothstep(.8, 6., abs(b.z)) : Grandeur == 7 ? sqrt(saturate(x)) : x*x;
+        float o = efface*(1. - exp(-seul*f*dl/Taille.z*(Etire > 0. ? 2. : 1.))); r.rgb += r.a*o*Teinte(x); r.a *= 1. - o;
+        if (Grandeur == 1 && floor(m/pasT) != floor(vT/pasT)) {      // une surface tous les quelques degres : on voit l'air chaud la soulever
+          float s = max(floor(m/pasT), floor(vT/pasT))*pasT; float3 q = c.O + d*lerp(T0, t, saturate((s - vT)/(m - vT))); float e = Maille(q); float3 n = normalize(float3(A(q + float3(e, 0., 0.)).w - s, A(q + float3(0., e, 0.)).w - s, A(q + float3(0., 0., e)).w - s) + 1e-6); float g = 1. - abs(dot(n, d)), o2 = efface*(.07 + .40*g*g)*smoothstep(0., 3.*e, t);
+          r.rgb += r.a*o2*Teinte((s - bas)/large)*(1.05 + .35*n.x); r.a *= 1. - o2;
+        }
+        vT = m;
+      }
+      if ((Couches & 1) != 0 && floor(b.x/pasP - .5) != floor(vP/pasP - .5)) {      // les surfaces de meme pression, entre deux valeurs rondes : l'air au repos n'en porte aucune
+        float s = (max(floor(b.x/pasP - .5), floor(vP/pasP - .5)) + .5)*pasP; float3 q = c.O + d*lerp(T0, t, saturate((s - vP)/(b.x - vP))); float e = Maille(q); float3 n = normalize(float3(B(q + float3(e, 0., 0.)).x - s, B(q + float3(0., e, 0.)).x - s, B(q + float3(0., 0., e)).x - s) + 1e-9); float g = 1. - abs(dot(n, d)), o = efface*(.10 + .60*g*g)*smoothstep(.08, .75, abs(s)/fortP)*smoothstep(e, 5.*e, t);      // les ecarts faibles s'effacent, sinon un champ de cumulus en est couvert
+        float3 teinte = s < 0. ? float3(.42, .12, .80) : float3(.95, .90, .80); r.rgb += r.a*o*teinte*(.8 + .3*abs(n.z)); r.a *= 1. - o;
+      }
+      if ((Couches & 2) != 0 && (b.w > .05) != (vN > .05)) {
+        float3 q = c.O + d*lerp(T0, t, saturate((.05 - vN)/(b.w - vN))); float e = Maille(q); float3 n = normalize(float3(B(q + float3(e, 0., 0.)).w, B(q + float3(0., e, 0.)).w, B(q + float3(0., 0., e)).w) - .05 + 1e-7); float g = 1. - abs(dot(n, d)), o = .06 + .5*g*g*g; r.rgb += r.a*o; r.a *= 1. - o;
+      }
+      vP = b.x; vN = b.w;
+    }
+  }
+  if (!pose) { r.rgb += sqrt(r.a)*eclat*ligne; r.a *= 1. - eclat; }
+  return r;
+}
 
 // Tout ce qui se voit sur une coupe, au point u ; pixel : sa taille en metres a cet endroit
 float4 Coupe(int coupe, float2 u, float pixel, float opaque) {
@@ -67,7 +158,7 @@ float4 Coupe(int coupe, float2 u, float pixel, float opaque) {
     s = saturate((s/poids - .5)*3.2 + .5); if (Grandeur > 0) c.rgb *= .45 + 1.1*s; else Pose(c, s, .85*opaque);
   }
   if ((Couches & 1) != 0) {                               // isobares, a pas ronds
-    float h = Mesure(p, 4), gros = max(asfloat(Etendue[2]) + asfloat(Etendue[3]) - 10000., 1e-3)/9., dix = pow(10., floor(log10(gros))), pas = dix*(gros > 5.*dix ? 10. : gros > 2.*dix ? 5. : gros > dix ? 2. : 1.);
+    float h = Mesure(p, 4), pas = PasRond(asfloat(Etendue[2]) + asfloat(Etendue[3]) - 10000.);
     float2 g = float2(Mesure(Lieu(coupe, u + float2(pixel, 0.)), 4), Mesure(Lieu(coupe, u + float2(0., pixel)), 4)) - h; float d = abs(frac(h/pas - .5) - .5)*pas/max(length(g), 1e-6);
     Pose(c, h < 0. ? float3(.02, .05, .20) : float3(.20, .03, .02), .9*(1. - smoothstep(.6, 1.6, d)));
   }
@@ -86,6 +177,16 @@ float4 Coupe(int coupe, float2 u, float pixel, float opaque) {
 
 [numthreads(8, 8, 1)] void Dessine(uint3 id : SV_DispatchThreadID) {
   int2 p = int2(id.xy); if (any(p >= Ecran)) return; float4 c = 0.; float2 e = float2(Ecran);
+  if (Volume()) {
+    FCamera v = Camera(); float2 q = (float2(p) + .5 - v.Coin)/v.Large*2. - 1.; if (q.x < -1.) { Sortie[p] = 0.; return; } bool apart = (Coupes & 4) != 0; float arete = 0.;
+    float3 d = normalize(v.A + v.D*q.x*v.C.x - v.H*q.y*v.C.y); int2 n; Nue.GetDimensions(n.x, n.y); int3 ici = int3(int2((float2(p) + .5)/e*float2(n)), 0); float sol = d.z < 0. && v.O.z > 0. ? -v.O.z/d.z : 1e9;
+    if (apart) {                                           // les aretes du domaine
+      float3 inv = NuageInverse(d), x0 = (float3(-.5*Taille.xy, Forme.x) - v.O)*inv, x1 = (float3(.5*Taille.xy, Forme.x + Taille.z) - v.O)*inv, lo = min(x0, x1), hi = max(x0, x1); float2 t = float2(max(lo.x, max(lo.y, lo.z)), min(hi.x, min(hi.y, hi.z)));
+      if (t.x < t.y) for (int k = 0; k < 2; k++) { float3 x = v.O + d*t[k], b = float3(.5*Taille.xy - abs(x.xy), min(x.z - Forme.x, Forme.x + Taille.z - x.z)); float m = max(min(b.x, b.y), min(max(b.x, b.y), b.z)); arete = max(arete, 1. - smoothstep(.6, 1.6, m*v.Large.x/(2.*v.C.x*t[k]))); }
+    }
+    float4 r = Traverse(v, d, p, sol, apart ? 0. : Nue.Load(ici).a, NueLoin.Load(ici).x*1000.); float fond = apart ? 1. : .45; r.rgb += r.a*arete*.25; r.a *= 1. - .3*arete; r.rgb += r.a*fond*float3(.012, .013, .014); r.a *= 1. - fond;      // un voile sombre derriere, pour que tout se lise
+    Sortie[p] = float4(r.rgb/max(1. - r.a, 1e-4), 1. - r.a); return;
+  }
   if ((Coupes & 4) != 0) {                                 // vue separee : la moitie droite de l'ecran, coupe horizontale en haut, verticale en bas
     float2 q = (float2(p) + .5 - float2(.5*e.x, 0.)); if (q.x < 0.) { Sortie[p] = 0.; return; } bool deux = (Coupes & 3) == 3; int coupe = deux ? (q.y > .56*e.y ? 1 : 0) : (Coupes & 1) != 0 ? 0 : 1;
     float2 large = float2(.5*e.x, deux ? (coupe == 0 ? .56 : .44)*e.y : e.y), m = float2(q.x, q.y - (deux && coupe == 1 ? .56*e.y : 0.)) - .5*large; float marge = 24.; c = float4(.012, .013, .014, .96);

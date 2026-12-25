@@ -55,8 +55,8 @@ struct FNuageEclair
 /** La vue scientifique : ce qu'elle montre, et ou. Memes nombres que dans Science.usf. */
 struct FNuageScience
 {
-	int32 Grandeur = 1, Vecteurs = 1, Couches = 2, Coupes = 1;      // Couches : 1 isobares, 2 contour du nuage. Coupes : 1 horizontale, 2 verticale, 4 en vue separee
-	float Altitude = 1000.f, Position = 0.f, Zoom = 1.f;
+	int32 Grandeur = 1, Vecteurs = 2, Couches = 1, Coupes = 8 | 1;      // Couches : 1 isobares, 2 bord du nuage. Coupes : 1 horizontale, 2 verticale, 4 en vue separee, 8 tout le volume au lieu des coupes
+	float Altitude = 1000.f, Position = 0.f, Zoom = 1.f, Densite = .25f;      // Densite : part des lignes de vent tracees
 	FVector2f Champ = FVector2f(1.f, 1.f);
 	FIntPoint Ecran = FIntPoint(0, 0);
 	FTextureResource* Vers = nullptr;
@@ -153,7 +153,7 @@ public:
 
 	bool Travaille() const { return Travail.IsValid(); }
 	FNuageScience Science;
-	FVector2f Bornes = FVector2f(0.f, 0.f);
+	FVector4f Bornes = FVector4f(0.f, 0.f, 0.f, 0.f);      // valeurs extremes montrees, etendue de la pression, vent le plus fort
 	float Plancher = 0.f, Plafond = 1000.f, Demi = 1000.f;      // du domaine calcule, en metres
 
 	/** Scene de depart : une cle de unreal/catalogue.py, comme orage, cirrus ou cyclone. */
@@ -300,5 +300,6 @@ private:
 TSharedRef<SWidget> NuagesMenu(ANuages* Nuages);
 
 /** L'image des coupes et sa legende, dans Menu.cpp ; et la couleur d'une valeur, de 0 a 1. */
+FLinearColor NuagesTeinteVent(float X);
 TSharedRef<SWidget> NuagesScience(ANuages* Nuages, UTextureRenderTarget2D* Toile);
 FLinearColor NuagesTeinte(float X);
