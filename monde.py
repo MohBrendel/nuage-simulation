@@ -5,7 +5,7 @@ la chaleur et l'humidite de la planete a l'endroit ou l'on se trouve. En retour 
 son evaporation a la place de celles que la planete avait estimees a cet endroit. Seule la planete tient les comptes : l'eau et l'air se
 conservent donc exactement, que le joueur marche, vole, ou fasse le tour du monde. C'est ce calcul que le plugin Unreal fera vivre.
 
-  python3 monde.py              deux heures au-dessus d'une terre chaude et humide, a revoir avec visite.py
+  python3 monde.py              deux heures au-dessus d'une terre chaude et humide, garde dans nuage.npz
   python3 monde.py 12 45        au meme endroit de la planete : latitude, longitude
   python3 monde.py --test       tour complet de la planete
 """
@@ -126,7 +126,7 @@ def coin_chaud(p):
 
 
 def filme(m, duree, intervalle=30., fichier=os.path.join(ICI, "nuage.npz")):
-    """Fait vivre le monde et garde des images au format de visite.py."""
+    """Fait vivre le monde et garde des images dans nuage.npz."""
     n, nz = m.n, m.nz; bloc = lambda a, k: a.reshape(nz // k, k, n // k, k, n // k, k).mean((1, 3, 5)); im = {k: [] for k in "ql qr qg v h t".split()}; debut = time.time()
     for i in range(int(duree / intervalle) + 1):
         if i: m.avance(intervalle)

@@ -2,5 +2,4 @@ numpy
 scipy
 matplotlib
 moderngl
-glfw
 pillow

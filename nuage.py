@@ -91,7 +91,7 @@ FP = ctypes.POINTER(ctypes.c_float)
 
 
 def options():
-    """Reglages donnes sur la ligne de commande : --reglages '{"VENT": 5}'. C'est ce qu'utilise panneau.py."""
+    """Reglages donnes sur la ligne de commande : --reglages '{"VENT": 5}'. """
     return json.loads(sys.argv[sys.argv.index("--reglages") + 1]) if "--reglages" in sys.argv else {}
 
 
@@ -231,7 +231,7 @@ def simule(bavard=True, **modifs):
         eau_libre = relief[np.ix_(i, i)] < 0; mouille = f32(np.where(eau_libre, 1, np.clip(.45 - .9 * (norme - 1) * 4, .12, .45)))
         capacite = f32(np.where(eau_libre, 1e9, 1.3e5)); Ts = f32(np.full((n, n), t00 - .5) + np.where(eau_libre, 2.5, 0) - .0065 * np.maximum(sol * d, 0) * ~eau_libre)
         profond = Ts.copy(); montee_x, montee_y = (f32(a / np.maximum(np.hypot(*pente), 1e-6)) for a in pente); versant = np.hypot(*pente) > .12
-        petit = np.ascontiguousarray(relief[::m // 256, ::m // 256], np.float32); lum = charge_c("lumiere"); ombre = np.empty_like(petit); brises, quand = [], -1e9; vers_petit = i * 256 // m
+        petit = np.ascontiguousarray(relief[::m // 256, ::m // 256], np.float32); ombre = np.empty_like(petit); brises, quand = [], -1e9; vers_petit = i * 256 // m
     tempete = c.CISAILLEMENT or c.PERTURBATION or c.MER is not None; plaine = np.full((n, n), .15, np.float32)
     psol = sol.ctypes.data_as(ctypes.POINTER(ctypes.c_int)); lib.fuite.restype = ctypes.c_float
 
@@ -353,7 +353,7 @@ def simule(bavard=True, **modifs):
             if t - quand >= 300:                                                        # soleil et ombres des montagnes, toutes les 5 minutes
                 quand = t; haut, _, s = position_soleil(c.HEURE + t / 3600, c.LATITUDE, c.JOUR); direct = np.zeros((n, n), np.float32); diffus = 0.
                 if haut > 0:
-                    lum.ombre_relief(ctypes.c_int(256), cf(4 * c.LARGEUR / 256), *ptr(petit, f32(s), ombre))
+                    lib.ombre_relief(ctypes.c_int(256), cf(4 * c.LARGEUR / 256), *ptr(petit, f32(s), ombre))
                     masse_air = 1 / (s[2] + .15 * (haut + 3.885)**-1.253); fort = 1361 * .7**(masse_air**.678)
                     direct = f32(fort * np.maximum(s[2] - s[0] * pente[0] - s[1] * pente[1], 0) * ombre[np.ix_(vers_petit, vers_petit)]); diffus = .12 * 1361 * s[2] + 5
                 if gpu: gpu.surf.write(direct, 24 * n * n); [gpu.regle(q_, {"diffus": diffus}) for q_ in gpu.p.values()]

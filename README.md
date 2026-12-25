@@ -1,33 +1,14 @@
 # nuage-simulation
 
-Simulation de nuages (air humide, condensation, chaleur latente, pluie, glace, orage) et visite en temps réel,
+Simulation de nuages (air humide, condensation, chaleur latente, pluie, glace, orage), à visiter en temps réel dans Unreal Engine,
 avec une lumière calculée d'après la densité d'eau du nuage et des éclairs qui l'illuminent de l'intérieur.
-Le tout au-dessus d'un paysage de montagnes et de lacs qui agit sur l'air : les nuages naissent sur les crêtes.
 
 ## Installer
 
 ```bash
-sudo apt install gcc ffmpeg
+sudo apt install gcc
 pip install -r requirements.txt
 ```
-
-## Le plus simple : le panneau
-
-```bash
-python3 panneau.py           # ouvre les réglages dans le navigateur
-```
-
-Choisis une scène, règle, calcule, visite. La page n'est visible que de ta machine.
-
-## Une scène prête par phénomène
-
-```bash
-python3 scenes.py            # la liste : tornade, cyclone, grêle, averse, orage de nuit, farfadet...
-python3 scenes.py tornade    # calcule, place la caméra, le soleil et le bon moment
-python3 visite.py
-```
-
-La même liste est dans le panneau, sous « À observer ». Les tempêtes sont simulées, les phénomènes électriques se montrent sur un orage de l'atlas.
 
 ## Tornades et cyclones
 
@@ -43,7 +24,7 @@ Ils ne sont pas dessinés d'avance : change les conditions et ils n'apparaissent
 ## Un monde entier
 
 ```bash
-python3 monde.py             # deux heures au-dessus d'une terre chaude, puis : python3 visite.py
+python3 monde.py             # deux heures au-dessus d'une terre chaude
 python3 monde.py 12 45       # ailleurs : latitude, longitude
 python3 planete.py           # la météo de toute la planète, dans rendu/planete.png
 ```
@@ -62,46 +43,10 @@ python3 nuage.py orage       # ou un orage, avec enclume de glace, pluie et écl
 python3 nuage.py foehn       # ou un vent humide qui franchit une chaîne
 python3 nuage.py journee     # ou 24 heures : soleil qui tourne, brises de pente, nuages d'après-midi, nuit
 python3 nuage.py tornade     # ou supercellule, ou cyclone
-python3 atlas.py Altocumulus lenticularis   # ou n'importe quel nuage, dessiné d'après son nom
-python3 atlas.py --liste     # tous les noms possibles
-python3 visite.py            # se promener dedans
-python3 visite.py --image    # rendu/image.png
-python3 visite.py --video    # rendu/video.mp4
 ```
 
-Les réglages sont en haut de `nuage.py` (humidité, chaleur, stabilité, pluie, relief, résolution)
-et de `visite.py` (soleil, gouttes, éclairs, caméra, vidéo). Aucun vent n'est imposé par défaut :
+Les réglages sont en haut de `nuage.py` (humidité, chaleur, stabilité, pluie, relief, résolution). Aucun vent n'est imposé par défaut :
 il naît des écarts de température et d'humidité. `RESOLUTION` doit être un multiple de 16.
-
-| Touche | Action |
-|---|---|
-| ZQSD + souris | se déplacer (Maj : plus vite) |
-| Espace / Ctrl gauche | monter / descendre |
-| Flèches | déplacer le soleil |
-| `+` / `-` | nuage plus ou moins opaque |
-| E / N | déclencher un éclair / changer de phénomène électrique |
-| P / R | lecture ou pause / marche arrière |
-| Page haut / Page bas | accélérer / ralentir le temps (de 1/16 à 16 fois) |
-| X / C | image précédente / suivante |
-| Début / Fin | aller au début / à la fin |
-| Clic maintenu | glisser dans la barre du temps |
-| J | remettre le soleil à l'heure simulée (journée) |
-| F / Échap | photo / quitter |
-
-Le son est calculé, rien n'est enregistré : vent, pluie, grêle et grondement de la tornade d'après ce qui se passe autour de la caméra, tonnerre d'après
-la forme de l'éclair et ta distance. Il passe par `pacat`, `pw-play`, `paplay` ou `aplay`, présents sur la plupart des Linux, et par la bande-son des vidéos. `SON = 0` le coupe, `BRUME` règle les rayons de soleil.
-
-## L'atlas
-
-`atlas.py` ne simule rien : il **dessine** un nuage d'après son nom officiel (OMM), avec ses espèces, variétés, particularités,
-nuages annexes et origines. Les codes marchent aussi (`Ac str tr un`), comme les noms courants (`mammatus`, `mer de nuages`).
-Un nom que l'OMM n'admet pas est refusé. Un nuage né d'un autre (`Stratocumulus cumulogenitus`) se transforme au fil du temps.
-
-## Les phénomènes électriques
-
-`PHENOMENE` dans `visite.py`, la touche N ou le panneau : éclairs dans le nuage, de nuage à nuage, vers l'air, vers le sol (négatif, positif,
-par ciel bleu), ascendant, araignée, en chapelet, en nappe, de chaleur, de panache, en boule, feu de Saint-Elme, et au-dessus des orages :
-farfadets, halo, elfe, jet bleu, jet géant. Un elfe dure 1 ms et un farfadet 10 ms : ils sont étirés pour être visibles.
 
 ## Dans Unreal Engine 5.8
 
@@ -116,6 +61,12 @@ ZQSD et souris pour voler, Maj pour aller 6 fois plus vite, E ou Espace pour mon
 
 **Le ciel.** Règle le soleil à la main (sous l'horizon : étoiles, Voie lactée, lune), ou coche « Heure et saisons ». L'heure, la date et la latitude placent alors le soleil, et la lune en face. Un jour dure d'une minute à une heure, ou suit l'heure du nuage ; une saison dure de 1 à 30 jours, ou la date ne bouge pas.
 La saison change l'air du calcul lui-même : chaque scène est prise au plus chaud de l'année, et l'hiver lui ôte jusqu'à 22 °C à 45° de latitude, à humidité relative égale (`SAISON` dans `nuage.comp`). S'il gèle près du sol, il neige. Les bois roussissent en automne, la neige tient au-dessus d'une altitude qui descend avec le froid.
+
+**Variantes.** Sous le cumulus, le cumulus congestus et le cumulonimbus ouverts, le menu en propose d'autres : petits ou bourgeonnants, averse tropicale ou de neige, orage violent ou sec. Même physique, un autre air au départ (`VARIANTES` dans `unreal/catalogue.py`).
+
+**Points de vue, lumières, vol.** L'onglet « Ciel » t'emmène près du nuage, dessous, dedans, au-dessus, loin ou très loin, et pose six lumières toutes prêtes. La vitesse de vol se règle au menu ou à la molette, jusqu'à 20 km/s ; Maj la multiplie par 6.
+
+**Remonter le temps** : garde R appuyé, ou coche « Revenir en arrière ». Le jeu garde les images déjà calculées, dans 1,2 Go de mémoire vidéo : quelques minutes de météo, moins si les mailles sont fines. La vue scientifique, elle, reste au présent.
 
 **La finesse du calcul** passe le même nuage sur des mailles 1,25, 1,5 ou 2 fois plus petites, sans le recommencer (`RAFFINE` dans `Montre.ush`). Deux fois plus fin, c'est huit fois plus de mailles et deux fois plus de pas de temps : si la carte ne suit pas, le nuage ralentit plutôt que l'image, et le menu dit à quelle vitesse. Seules les tailles qui tiennent dans 8 Go sont proposées.
 
@@ -148,6 +99,8 @@ Le bac fait 20 km de côté, avec des mailles de 128 m : pour l'air, une montagn
 Elle se pose dans le ciel, ou à part sur la moitié droite de l'écran, où tout le domaine tient dans une boîte. « Des coupes » rend les deux tranches, plus précises pour lire une valeur (`Nuages/Shaders/Science.usf`).
 
 Les éclairs suivent la charge calculée dans le nuage. Leur forme vient du modèle de claquage diélectrique (`Foudre.h`) : la décharge avance là où le champ est le plus fort, avec une part de hasard. Les branches ne brillent qu'au premier coup, les suivants repassent par le tronc.
+Ce modèle donne aussi les formes rares : vers un autre nuage, vers l'air, positif, par ciel bleu, ascendant, araignée, en chapelet, en boule. Au-dessus de l'orage, la nuit : farfadets, halo, elfe, jet bleu, jet géant. Un gros éclair positif déclenche parfois les trois premiers, comme en vrai. L'onglet « Ciel » les lance à la demande.
+Un farfadet dure 10 ms et un elfe 1 ms : ils sont étirés pour être visibles.
 Leur couleur va du blanc doré (courant faible) au bleu violet (courant fort), rougit quand le canal refroidit, et vire à l'orange au loin, quand l'air a mangé le bleu.
 Le tonnerre (`Son.h`) est fait à partir de cette forme : chaque bout de canal envoie son onde, qui arrive à 340 m/s. De près, c'est un claquement qui écrase tout ; de loin, un roulement sourd. De vrais enregistrements lui donnent sa matière.
 Le projet passe en niveau graphique SM5 sous Linux, car SM6 exige une carte plus récente que les RX 5000 (sans SM6, pas de Nanite).
@@ -176,9 +129,6 @@ Pour l'instant : sol plat (champs, bois ou mer dessinés par `Nuages/Shaders/Sol
 python3 unreal/essaie.py     # tout le plugin, sans Unreal : C++ compilé avec un faux moteur, shaders, sons (« rapide » saute les simulations)
 python3 nuage.py --test      # base du nuage, eau et énergie conservées, air au repos
 python3 nuage.py --equilibre # à la longue, pluie = évaporation (quelques minutes)
-python3 visite.py --test     # lumière renvoyée par une couche nuageuse
-python3 atlas.py --test      # noms admis et refusés
-python3 scenes.py --test ; python3 son.py
 python3 planete.py --test ; python3 monde.py --test   # conservation, tour du monde
 python3 unreal/installe.py --test   # la vraie installation, essayée à blanc
 python3 unreal/reprise.py    # dessin partiel des nuages compare au dessin complet, apres apercu.py orage et stratocumulus
@@ -189,11 +139,7 @@ python3 carte.py             # la carte graphique trouve-t-elle le meme resultat
 
 - `nuage.py`, `nuage.c` : simulation de l'air, de l'eau, de la pluie et de la glace
 - `simd.h` : calcul vectoriel AVX2 ou AVX-512 (processeur de 2015 ou plus récent)
-- `lumiere.c` : ombre et diffusion de la lumière (soleil, ciel, éclairs) dans le nuage
-- `atlas.py` : dessin des nuages de l'atlas ; `electrique.py` : phénomènes électriques
-- `scenes.py` : scènes prêtes à observer ; `son.py` : vent, pluie, grêle
 - `carte.py`, `nuage.comp` : la même simulation sur la carte graphique (OpenGL 4.3), utilisée d'office si elle est là ; `CARTE = 0` garde le processeur
 - `planete.py`, `planete.c` : la planète ; `monde.py` : le domaine fin qui suit le joueur
 - `unreal/` : plugin Unreal ; `traduit.py` tire ses shaders de `nuage.comp`, `exporte.py` prépare les départs, `bruitages.py` les sons, `scene.py` crée la carte
-- `visite.py`, `visite.glsl` : rendu sur la carte graphique
 

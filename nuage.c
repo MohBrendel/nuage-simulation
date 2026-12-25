@@ -371,3 +371,18 @@ void garde(int nx,int ny,int nz,int m,float f,const float*a,unsigned short*restr
     for(;i<X2;i++) o[i]=_cvtss_sh(t[i],0);
   }
 }
+
+// Soleil sur le relief : 1 eclaire, 0 dans l'ombre d'une montagne, avec une penombre. Carte n x n qui se repete, maille m.
+void ombre_relief(int n,float m,const float*h,const float*s,float*restrict e){
+  float l=sqrtf(s[0]*s[0]+s[1]*s[1])+1e-6f, dx=s[0]/l, dy=s[1]/l, pente=s[2]/l, haut=0; const int M=n-1;
+  for(long i=0;i<(long)n*n;i++) haut=fmaxf(haut,h[i]);
+  #pragma omp parallel for schedule(dynamic,16)
+  for(int j=0;j<n;j++) for(int i=0;i<n;i++){
+    float z=fmaxf(h[(long)j*n+i],0)+2, r=1;
+    for(float t=1.5f;t<900&&r>0;t*=1.04f,t+=.6f){
+      float y=z+t*m*pente; if(y>haut) break;
+      int X=(int)floorf(i+t*dx+.5f)&M, Y=(int)floorf(j+t*dy+.5f)&M; r=fminf(r,.5f+(y-h[(long)Y*n+X])/(t*m*.03f+4));
+    }
+    e[(long)j*n+i]=fmaxf(r,0);
+  }
+}
