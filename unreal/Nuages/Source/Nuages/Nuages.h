@@ -54,7 +54,10 @@ struct FNuageEclair
 	FVector Lieu = FVector::ZeroVector, Bout = FVector::ZeroVector;      // deux extremites du canal dans le nuage
 	double Debut = -100.;
 	float Force = 1.f;      // 1 : 30 000 amperes, un coup ordinaire
-	FLinearColor Couleur = FLinearColor::White, Froid = FLinearColor::White;      // canal brulant, puis canal qui refroidit
+	FLinearColor Couleur = FLinearColor::White, Froid = FLinearColor::White, Bas = FLinearColor::White;      // canal brulant, puis canal qui refroidit ; Bas : celle des branches, si le phenomene a sa couleur a lui
+	int32 Genre = 0;                                    // NuagesFoudre::EGenre
+	float Montee = 0.f, Tenue = 0.f, Rayon = 0.f, Epais = 0.f;      // voir FPhenomene dans Foudre.h
+	bool bPropre = false;
 	TArray<FVector2f> Coups;      // instant (s), puissance
 };
 
@@ -167,7 +170,13 @@ public:
 	int32 Finesse = 100;
 	TArray<int32> Finesses;
 	void Affine(int32 Part);
-	float VitesseVraie = 0.f;                           // ce que la carte arrive a suivre, en secondes de meteo par seconde
+	float Allure = 0.f;                                 // secondes de meteo par seconde en ce moment : moins que Vitesse si la carte ne suit pas, negative si l'on revient en arriere
+	bool bRecule = false;                               // touche R
+	int32 EclairVoulu = -1;                                 // eclair a declencher, NuagesFoudre::EGenre
+
+	/** Points de vue et lumieres tout prets, memes noms que le menu. */
+	void Va(int32 Ou);
+	void Lumiere(int32 Laquelle);
 	int32 Onglet = 0;                                   // du menu, a droite ; -1 : ferme
 	float Saison() const { return Regard.Ecart; }
 
@@ -185,8 +194,7 @@ public:
 
 	TArray<FNuageChoix> Choix;
 
-	/** Vitesse de deplacement du joueur, en m/s. Maj la multiplie par 6. */
-	UPROPERTY(EditAnywhere, Category = "Nuages")
+	/** Vitesse de deplacement du joueur, en m/s, donnee par la scene. Maj la multiplie par 6. */
 	float VitesseVol = 120.f;
 
 	/** Volume du vent, de la pluie, de la grele et du tonnerre. 0 = muet. */
@@ -302,7 +310,12 @@ private:
 	FVector Eclaire(const FVector& Oeil);
 	void Vise();
 	void Foudre(bool bVite);
-	void Frappe(const FVector& Oeil, FVector2D Foyer);
+	void Frappe(const FVector& Oeil, FVector2D Foyer, int32 Genre = -1);
+	int32 Suite = -1;                                   // ce qu'un gros eclair positif declenche au-dessus de l'orage
+	FVector3f Coeur = FVector3f::ZeroVector;
+	FVector2f Etage = FVector2f(0.f, 0.f);
+	int32 Poses[3] = {};                                // bouts de canal deja montres
+	TSharedPtr<FNuageClaque, ESPMode::ThreadSafe> Claque;
 	void AllumeSon();
 	void Ecoute(const FVector& Oeil, const FVector4f& Sonde, const float* Autour, const FVector2f& Cap);
 

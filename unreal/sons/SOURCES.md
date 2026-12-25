@@ -10,4 +10,4 @@ Tous sous licence CC0 1.0 (domaine public). Merci à leurs auteurs.
 | `sources/pluie.wav` | Summer rain | walkingwithmicrophones | https://freesound.org/people/walkingwithmicrophones/sounds/743679/ |
 
 Copies récupérées, déjà coupées, dans les dépôts GitHub `antoniovazquezaraujo/LeTrain` et `onezoftserv/90miles`, dont les listes de crédits donnent ces licences.
-`bruitages.py` les prépare. `Son.h` découpe les trois tonnerres et les pose le long de l'éclair ; rien n'y est synthétisé. La grêle est synthétisée par `son.py`, le vent en direct par `Son.h`.
+`bruitages.py` les prépare. `Son.h` découpe les trois tonnerres et les pose le long de l'éclair ; rien n'y est synthétisé. `sources/grele.wav` est une synthèse à nous, comme le vent, que `Son.h` calcule en direct.

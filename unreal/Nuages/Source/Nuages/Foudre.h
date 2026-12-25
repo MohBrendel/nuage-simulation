@@ -75,4 +75,68 @@ namespace NuagesFoudre
 		}
 		return Sortie;
 	}
+
+	/** Tout ce que l'orage sait faire. A partir de FARFADET, cela se passe au-dessus de lui. Meme ordre que le menu. */
+	enum EGenre { DEDANS, NAPPE, AUTRE_NUAGE, AIR, SOL, POSITIF, CIEL_BLEU, ASCENDANT, ARAIGNEE, CHAPELET, BOULE, FARFADET, HALO, ELFE, JET_BLEU, JET_GEANT, NB_GENRES };
+
+	struct FCouleur { float R, V, B; };
+
+	/** Un phenomene pret a jouer. Montee : duree (s) pendant laquelle le canal pousse. Tenue : temps qu'il met a s'eteindre (s) ; 0, celui d'un eclair ordinaire. Coups : 0, au hasard. */
+	struct FPhenomene
+	{
+		std::vector<FBout> Bouts; float Montee = 0.f, Tenue = 0.f, Force = 1.f; int Coups = 0; bool bMuet = false, bPropre = false;
+		FCouleur Haut{ 1.f, 1.f, 1.f }, Bas{ 1.f, 1.f, 1.f };      // si bPropre : sa couleur a lui, en haut (tronc) et en bas (branches), au lieu de celle du courant
+		float Rayon = 0.f, Epais = 0.f;      // halo et elfe : une nappe ronde a 85 km. Epais 0 : disque ; sinon anneau qui s'elargit
+	};
+
+	/** Compose un phenomene. Foyer : ou les charges se separent ; Bas, Dessus : base et sommet du nuage (m). Tailles et altitudes : Farges et Blanc 2016, Soula 2010, van der Velde 2010. */
+	inline FPhenomene Compose(EGenre Genre, FPoint Foyer, float Bas, float Dessus, uint32_t Graine)
+	{
+		FPhenomene P; FHasard H(Graine ^ 0x9e37u); uint32_t Rang_ = 0; const float Tour = H.Entre(0.f, 6.2832f);
+		auto Vers = [&](float Angle, float Long, float Z) { return FPoint{ std::cos(Angle) * Long, std::sin(Angle) * Long, Z }; };
+		auto Tire = [&](FPoint De, FPoint Champ, bool bSol, float Eta, int Combien) { const std::vector<FBout> B = Claque(De, Champ, bSol, Eta, Graine + 31u * ++Rang_, Combien); P.Bouts.insert(P.Bouts.end(), B.begin(), B.end()); };
+		auto Fil = [&](FPoint De, FPoint A, float Tremble, int Combien, float Puissance, bool bTronc)      // un filament qui ondule de plus en plus, et tremble
+		{
+			const FPoint F1 = H.Boule() * 3.14f, F2 = H.Boule() * 3.14f; const float Onde = .07f * Longueur(A - De), W = H.Entre(3.f, 7.f); FPoint Avant = De; for (int I = 1; I <= Combien; ++I) { const float T = float(I) / float(Combien), U = std::pow(T, Puissance); FPoint Q{ De.X + (A.X - De.X) * U, De.Y + (A.Y - De.Y) * U, De.Z + (A.Z - De.Z) * T }; Q.X += Onde * T * (std::sin(W * T + F1.X) - std::sin(F1.X) * (1.f - T) + .4f * std::sin(2.7f * W * T + F2.X)); Q.Y += Onde * T * (std::sin(W * T + F1.Y) + .4f * std::sin(2.7f * W * T + F2.Y)); if (I < Combien) Q = Q + H.Boule() * Tremble; P.Bouts.push_back({ Avant, Q, bTronc ? 1.f : .3f, T, bTronc }); Avant = Q; }
+		};
+		switch (Genre)
+		{
+		case AUTRE_NUAGE: Tire(Foyer, Vers(Tour, H.Entre(7000.f, 14000.f), H.Entre(-600.f, 900.f)), false, 6.f, 900); break;
+		case AIR: for (int I = 0; I < 3; ++I) Tire(Foyer, Vers(Tour + H.Entre(-.4f, .4f), H.Entre(4000.f, 7500.f), H.Entre(-1800.f, 300.f)), false, 5.f, 350); break;
+		case SOL: Tire(Foyer, { 0.f, 0.f, -Foyer.Z }, true, H.Entre(4.3f, 6.5f), 1300); break;
+		case POSITIF: { const FPoint De{ Foyer.X + std::cos(Tour) * 3500.f, Foyer.Y + std::sin(Tour) * 3500.f, Dessus * .85f }; Tire(De, { 0.f, 0.f, -De.Z }, true, 8.f, 1300); P.Coups = 1; P.Tenue = .16f; P.Force = 1.6f; break; }      // part de haut, presque nu, un seul coup qui dure
+		case CIEL_BLEU: { const FPoint A = Vers(Tour, H.Entre(8000.f, 13000.f), -.15f * Foyer.Z); Tire(Foyer, A, false, 8.f, 500); const FPoint De = P.Bouts.empty() ? Foyer + A : P.Bouts.back().B; Tire(De, { 0.f, 0.f, -De.Z }, true, 6.f, 1200); break; }      // sort par le flanc, file loin, puis tombe
+		case ASCENDANT: { const FPoint De{ Foyer.X, Foyer.Y, 60.f }; for (int I = 0; I < 3; ++I) Tire(De, Vers(H.Entre(0.f, 6.28f), .45f * Bas, Bas + 400.f), false, 5.f, 450); P.Montee = .12f; break; }
+		case ARAIGNEE: { const FPoint De{ Foyer.X, Foyer.Y, Dessus > 7000.f ? .55f * Dessus : Bas - 60.f }; for (int I = 0; I < 7; ++I) Tire(De, Vers(Tour + .9f * float(I) + H.Entre(-.3f, .3f), H.Entre(5000.f, 10000.f), H.Entre(-150.f, 150.f)), false, 4.5f, 260); P.Montee = .45f; P.Tenue = .35f; P.Force = .55f; break; }      // rampe sous l'enclume, sur des kilometres
+		case CHAPELET:
+			Tire(Foyer, { 0.f, 0.f, -Foyer.Z }, true, 9.f, 1200); P.Coups = 1; P.Tenue = .55f; P.Force = 1.2f;
+			for (size_t I = 0; I < P.Bouts.size(); ++I) if (std::sin(P.Bouts[I].Chemin * 260.f) < -.1f) P.Bouts[I].bTronc = false, P.Bouts[I].Eclat = .1f;      // les perles restent allumees, l'entre-deux s'eteint avec les branches
+			break;
+		case BOULE: for (int I = 0; I < 6; ++I) { const FPoint U = H.Boule(); P.Bouts.push_back({ Foyer + U * (-.11f), Foyer + U * .11f, 1.f, 0.f, true }); } P.Coups = 1; P.Tenue = 9.f; P.Force = .25f; P.bMuet = P.bPropre = true; P.Haut = P.Bas = { 1.f, .55f, .20f }; break;      // 30 cm, au ras du sol, une dizaine de secondes
+		case FARFADET:                                          // colonnes rouges, filaments violets vers le bas, panache vers le haut
+			for (int N = 4 + int(H.Un() * 5.f); N > 0; --N)
+			{
+				const FPoint C{ Foyer.X + H.Entre(-20000.f, 20000.f), Foyer.Y + H.Entre(-20000.f, 20000.f), 73000.f }; const float Cime = H.Entre(82000.f, 90000.f), Pied = H.Entre(42000.f, 55000.f);
+				for (int I = 0; I < 9; ++I)
+				{
+					const FPoint U = H.Boule(); const float Coude = H.Entre(57000.f, 66000.f); Fil(C, { C.X + U.X * 2600.f, C.Y + U.Y * 2600.f, Coude }, 90.f, 14, 1.8f, true); const FPoint Q = P.Bouts.back().B;
+					for (int K = 0; K < 2; ++K) { const FPoint V = U * 2200.f + H.Boule() * 2600.f; Fil(Q, { Q.X + V.X, Q.Y + V.Y, Pied + H.Entre(0.f, .6f) * (Coude - Pied) }, 110.f, 18, 1.2f, false); }      // chaque filament se dedouble
+					if (I < 5) Fil(C, { C.X + U.X * 4200.f, C.Y + U.Y * 4200.f, 73000.f + H.Entre(.4f, 1.f) * (Cime - 73000.f) }, 110.f, 12, .8f, true);      // le panache s'evase vers le haut
+				}
+			}
+			P.Haut = { 1.f, .16f, .12f }; P.Bas = { .35f, .28f, 1.f }; P.Coups = 1; P.Tenue = .14f; P.Force = .5f; P.bMuet = P.bPropre = true; break;
+		case HALO: P.Rayon = 34000.f; P.Haut = P.Bas = { 1.f, .20f, .23f }; P.Coups = 1; P.Tenue = .16f; P.Force = .5f; P.bMuet = P.bPropre = true; break;
+		case ELFE: P.Rayon = 200000.f; P.Epais = 16000.f; P.Haut = P.Bas = { 1.f, .16f, .20f }; P.Coups = 1; P.Tenue = .22f; P.Force = .5f; P.bMuet = P.bPropre = true; break;
+		case JET_BLEU: case JET_GEANT:
+		{
+			const bool bGeant = Genre == JET_GEANT; const float Fin = bGeant ? H.Entre(78000.f, 90000.f) : H.Entre(38000.f, 46000.f); const FPoint De{ Foyer.X, Foyer.Y, Dessus };
+			for (int I = bGeant ? 22 : 16; I > 0; --I) { const FPoint U = H.Boule(); const float Z = Dessus + (Fin - Dessus) * H.Entre(.7f, 1.f), L = (bGeant ? .16f : .20f) * (Z - Dessus), Mi = std::min(50000.f, Dessus + .6f * (Z - Dessus)), T = (Mi - Dessus) / (Z - Dessus); const FPoint M{ De.X + U.X * L * T, De.Y + U.Y * L * T, Mi }; Fil(De, M, 70.f, 20, 1.3f, false); Fil(P.Bouts.back().B, { De.X + U.X * L, De.Y + U.Y * L, Z }, 110.f, 20, 1.3f, true); }
+			for (FBout& B : P.Bouts) B.Chemin = (B.B.Z - Dessus) / (Fin - Dessus);
+			P.Haut = bGeant ? FCouleur{ 1.f, .25f, .4f } : FCouleur{ .25f, .38f, 1.f }; P.Bas = { .25f, .38f, 1.f }; P.Coups = 1; P.Montee = .5f; P.Tenue = .45f; P.Force = .4f; P.bMuet = P.bPropre = true; break;
+		}
+		default: break;      // DEDANS et NAPPE : le canal reste cache, seul le nuage s'illumine
+		}
+		std::stable_sort(P.Bouts.begin(), P.Bouts.end(), [](const FBout& A, const FBout& B) { return A.Chemin < B.Chemin; });      // pour qu'il pousse dans l'ordre
+		return P;
+	}
 }

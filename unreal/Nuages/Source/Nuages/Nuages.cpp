@@ -62,12 +62,13 @@ void ANuagesJoueur::Tick(float Duree)
 			const float Cran = (C->WasInputKeyJustPressed(EKeys::MouseScrollUp) ? 1.f : 0.f) - (C->WasInputKeyJustPressed(EKeys::MouseScrollDown) ? 1.f : 0.f);
 			if (Cran != 0.f)
 			{
-				Nuage->VitesseVol = FMath::Clamp(Nuage->VitesseVol * FMath::Pow(1.3f, Cran), 5.f, 3000.f);
+				Nuage->VitesseVol = FMath::Clamp(Nuage->VitesseVol * FMath::Pow(1.5f, Cran), 5.f, 20000.f);
 				if (GEngine) GEngine->AddOnScreenDebugMessage(3, 1.5f, FColor::White, FString::Printf(TEXT("Vol : %.0f m/s"), Nuage->VitesseVol));
 			}
 			Vol->MaxSpeed = Nuage->VitesseVol * 100.f * (Appuie({ EKeys::LeftShift, EKeys::RightShift }) > 0.f ? 6.f : 1.f);
 			Vol->Acceleration = Vol->Deceleration = Vol->MaxSpeed * 2.f;
 		}
+	const bool bPrend = C->WasInputKeyJustPressed(EKeys::R); if (bPrend || C->WasInputKeyJustReleased(EKeys::R)) for (TActorIterator<ANuages> Nuage(GetWorld()); Nuage; ++Nuage) Nuage->bRecule = bPrend;
 	if (C->WasInputKeyJustPressed(EKeys::V)) for (TActorIterator<ANuages> Nuage(GetWorld()); Nuage; ++Nuage) Nuage->OuvreScience();
 	if (C->WasInputKeyJustPressed(EKeys::Tab) || C->WasInputKeyJustPressed(EKeys::M) || C->WasInputKeyJustPressed(EKeys::Escape))
 	{
@@ -131,7 +132,7 @@ void ANuages::ChangeScene(const FString& Cle)
 	}
 	Simu = S; Regard = FNuageRegard(); Installe();
 	const FNuageScene& R = S->Scene; Finesse = 100; Finesses = { 100 }; for (int32 Part : { 125, 150, 200 }) if (FPaths::FileExists(FPaths::Combine(NuagesDonnees(), FString::Printf(TEXT("%s.%d.bin"), *Cle, Part)))) Finesses.Add(Part);
-	HautSoleil = R.Haut; CapSoleil = R.Azimut; Vitesse = R.Vitesse; bPlace = true; Science.Altitude = R.Base + .3f * S->Hauteur(); Science.Position = 0.f;
+	HautSoleil = R.Haut; CapSoleil = R.Azimut; Vitesse = Allure = R.Vitesse; bRecule = false; EclairVoulu = Suite = -1; Coeur = FVector3f::ZeroVector; Etage = FVector2f(0.f, 0.f); VitesseVol = FMath::Max(120.f, .04f * FMath::Sqrt(R.Cx * R.Cx + R.Cy * R.Cy)); bPlace = true; Science.Altitude = R.Base + .3f * S->Hauteur(); Science.Position = 0.f;
 	RemetAtelier(); bTerre = S->bTerre; if (bTerre) LitBac(); if (UGameViewportClient* Ecran = GetWorld()->GetGameViewport()) Ecran->SetHideCursorDuringCapture(!bTerre);
 	Horloge = ChargeVue = 0.; Reserve = Mouille = 0.f; Eclair = FNuageEclair(); Prepare.Reset(); if (Moteur) Moteur->Tait();
 }
@@ -166,6 +167,18 @@ void ANuages::Installe()
 	Boite->SetWorldScale3D(FVector(Cote * R.Tuiles, Cote * R.Tuiles, Dessus - Bas)); Boite->SetWorldLocation(FVector(0., 0., (Bas + Dessus) * 50.));      // le cube d'Unreal fait 1 m
 	if (VueSol) VueSol->SetScalarParameterValue(TEXT("Mer"), S->Mer ? 1.f : 0.f);
 	Plancher = R.Base; Plafond = Dessus; Demi = .5f * Cote;
+}
+
+/** Places toutes pretes autour du nuage : sa scene, pres, dessous, dedans, au-dessus, loin, tres loin (pour ce qui se passe au-dessus de l'orage). */
+void ANuages::Va(int32 Ou)
+{
+	APawn* Joueur = UGameplayStatics::GetPlayerPawn(this, 0); AController* Tete = Joueur ? Joueur->GetController() : nullptr; if (!Simu || !Tete) return;
+	if (Ou == 0 || Etage.Y <= 0.f) { bPlace = true; return; }      // sans nuage, rien a viser
+	const FVector C(Coeur.X + Horloge * Simu->Scene.Vent, Coeur.Y, Coeur.Z); const double Bas = Etage.X, Dessus = Etage.Y, Mi = .5 * (Bas + Dessus), Gros = FMath::Clamp(1.3 * (Dessus - Bas), 700., 12000.);
+	FVector De = Joueur->GetActorLocation() / 100. - C; De.Z = 0.; De = De.Size() > 1. ? De.GetSafeNormal() : FVector(-1., 0., 0.);
+	const FVector P = Ou == 1 ? FVector(C.X, C.Y, Mi) + De * Gros : Ou == 2 ? FVector(C.X, C.Y, FMath::Max(.3 * Bas, 40.)) + De * 200. : Ou == 3 ? C : Ou == 4 ? FVector(C.X, C.Y, Dessus + .5 * Gros) + De * Gros : FVector(C.X, C.Y, Ou == 5 ? 400. : 3000.) + De * (Ou == 5 ? FMath::Max(5. * Gros, 12000.) : 170000.);
+	const FVector Vers = Ou == 3 ? De * -1. : (FVector(C.X, C.Y, Ou == 2 ? P.Z + 900. : Ou == 4 ? Dessus : Ou == 6 ? 30000. : Mi) - P).GetSafeNormal(); FRotator A = Vers.Rotation(); A.Pitch = FMath::Clamp(A.Pitch, -80., 80.);
+	Joueur->SetActorLocation(P * 100.); Tete->SetControlRotation(A);
 }
 
 void ANuages::OuvreMenu()
@@ -254,9 +267,10 @@ void ANuages::Tick(float Duree)
 	Regard.bNuage = !VoitScience() || Science.bNuage;
 	const FNuageSimu::FHeures H = Simu->Lis();
 	const bool bVite = H.Apres < R.Formation * 60.;
-	const double Avant = Horloge; Horloge = bVite ? H.Apres : FMath::Min(Horloge + Duree * Vitesse, H.Apres);
-	if (Duree > 0.f) VitesseVraie = FMath::Lerp(VitesseVraie, float((Horloge - Avant) / Duree), FMath::Min(Duree * .5f, 1.f));      // une moyenne sur deux secondes
-	Tourne(Duree, Horloge - Avant); Regard.Duree = Duree;
+	const double Avant = Horloge; // Si la carte ne suit pas, le temps ralentit juste assez pour arriver au prochain etat quand il sera pret : jamais d'arret puis de saut
+	float Voulue = bRecule ? -Vitesse : Vitesse; if (!bRecule && H.Reste > 0. && Horloge >= H.Avant) Voulue = FMath::Min(Voulue, float((H.Apres - Horloge) / H.Reste));
+	Allure = FMath::Lerp(Allure, Voulue, FMath::Min(Duree * 6.f, 1.f)); Horloge = bVite ? H.Apres : FMath::Clamp(Horloge + Duree * Allure, FMath::Min(H.Debut, H.Apres), H.Apres);
+	Tourne(bRecule ? -Duree : Duree, Horloge - Avant); Regard.Duree = Duree;
 	Vue->SetScalarParameterValue(TEXT("Temps"), FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.));
 	Regard.Temps = FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.);
 	if (VueSol) VueSol->SetScalarParameterValue(TEXT("Temps"), FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.));
@@ -265,9 +279,16 @@ void ANuages::Tick(float Duree)
 
 	const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
 	const FVector Oeil = Camera ? Camera->GetCameraLocation() : FVector::ZeroVector, Soleil = Eclaire(Oeil);
+	if (H.Etage.Y > 0.f) { Coeur = H.Coeur; Etage = H.Etage; }
 	const double Eclos = H.Charge - ChargeVue; ChargeVue = H.Charge;
 	Reserve = bVite ? 0.f : FMath::Min(Reserve + float(Eclos) * Eclairs * R.Eclairs / FMath::Max(Vitesse, 1.f), 3.f);      // meme rythme qu'un vrai orage, meme quand le temps est accelere
-	if (Reserve >= 1.f && GetWorld()->GetTimeSeconds() - Eclair.Debut > .8 && !Prepare.IsValid()) { Reserve -= 1.f; Frappe(Oeil, H.Foyer); }
+	if (!Prepare.IsValid())
+	{
+		const double Depuis = GetWorld()->GetTimeSeconds() - Eclair.Debut; const FVector2D Ici = H.Charge > 0. ? H.Foyer : FVector2D(Coeur.X, Coeur.Y);
+		if (EclairVoulu >= 0) { Frappe(Oeil, Ici, EclairVoulu); EclairVoulu = -1; }
+		else if (Suite >= 0 && Depuis > .25) { Frappe(Oeil, Ici, Suite); Suite = -1; }
+		else if (Reserve >= 1.f && !bRecule && Depuis > .8 + Eclair.Montee + 2.f * Eclair.Tenue) { Reserve -= 1.f; Frappe(Oeil, H.Foyer); }
+	}
 	Foudre(bVite);
 	Ecoute(Oeil, H.Sonde, H.Autour, H.Cap);
 	Goutte(Duree, Oeil, H.Sonde, H.Cap); Regard.Froid = H.Mesure.X;

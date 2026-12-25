@@ -14,12 +14,13 @@ float2 relais(int3 c, int s) {
   float f = frac(p_a0 + .5*float(s) + .3*(sin(x.x + x.z) + sin(x.y - .6*x.z + 2.) + sin(x.x - x.y + 1.3*x.z + 4.))), m = 1.15*p_h_, w = saturate((min(f, 1. - f) - m)/max(.5 - m, .01)); return float2(f, w*w*(3. - 2.*w));
 }
 #endif
-#if NOYAU == SONDE                                          // pour le son. 1 : vent ou est la camera (m/s) ; 2, 3 : pluie et grele au sol dessous (mm/h) ; 5 a 7, pour la vue scientifique : temperature (C, + 200), pression (hPa, + 2000), humidite (%) ; 8 a 15 : vent le plus fort alentour, affaibli par la distance, par secteur de 45 degres autour de la camera ; 16, 17 : direction du vent ici (m/s, + 1000)
+#if NOYAU == SONDE                                          // pour le son. 1 : vent ou est la camera (m/s) ; 2, 3 : pluie et grele au sol dessous (mm/h) ; 5 a 7, pour la vue scientifique : temperature (C, + 200), pression (hPa, + 2000), humidite (%) ; 8 a 15 : vent le plus fort alentour, affaibli par la distance, par secteur de 45 degres autour de la camera ; 16, 17 : direction du vent ici (m/s, + 1000) ; 4 : la maille ou le nuage est le plus dense ; 18, 19 : couches sous le plafond a sa base, et au-dessus du sol a son sommet
 int3 p_sonde;
 float vent(int3 c) { return .5*length(float3(champ(0,c.z,c.y,c.x) + champ(0,c.z,c.y,c.x+1), champ(1,c.z,c.y,c.x) + champ(1,c.z,c.y+1,c.x), champ(2,c.z,c.y,c.x) + champ(2,c.z+1,c.y,c.x))); }
 [numthreads(8, 8, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
   int3 c = int3(fil), ici = p_sonde; if (any(c.xy >= p_n) || c.z >= p_nz) return;
   float3 d = float3(place(float2(c.xy)) - place(float2(ici.xy)), hauteur(float(c.z)) - hauteur(float(ici.z)))*p_dx; uint avant, fort = asuint(vent(c)/(1. + length(d)/1500.)); InterlockedMax(b_vmax[8 + (int(floor(atan2(-d.y, d.x + 1e-3)/.785398 + 8.5)) & 7)], fort, avant);
+  { int o = I(c.z, c.y, c.x); float l = r(c.z)*b_eau[o]; if (l > 2e-6) { InterlockedMax(b_vmax[4], (uint(min(l*1e5, 511.))<<23) | uint(o), avant); InterlockedMax(b_vmax[18], uint(p_nz - c.z), avant); InterlockedMax(b_vmax[19], uint(c.z + 1), avant); } }
   if (any(c != 0) || any(ici.xy < 0) || any(ici.xy >= p_n)) return;
   int t = T(); float2 e = 0.; if (ici.z < p_nz) { int k = max(ici.z, 0); b_vmax[1] = asuint(vent(int3(ici.xy, k))); b_vmax[16] = asuint(1000. + champ(0,k,ici.y,ici.x)); b_vmax[17] = asuint(1000. - champ(1,k,ici.y,ici.x)); }
   for (int a = 0; a < 9; a++) { int j = tour(ici.y + a/3 - 1), i = tour(ici.x + a%3 - 1), o = I(sol(j, i), j, i); float2 q = r(sol(j, i))*max(float2(b_s[5*t+o], b_s[6*t+o]), 1e-12); e += q*float2(14.16*pow(q.x, .1364), 10.*pow(q.y, .125)); }

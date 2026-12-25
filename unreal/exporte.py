@@ -20,6 +20,19 @@ class SansCarte:                                                  # se fait pass
     def compute_shader(self, code): return {}
 
 
+def bruit3d(n=96):
+    """Bruit qui se repete sans couture : rgb pour deplacer les bords, a pour les bourgeons."""
+    alea = np.random.default_rng(3)
+    k = np.fft.fftfreq(n) * n; kx = np.arange(n // 2 + 1)
+    r = np.sqrt(k[:, None, None]**2 + k[None, :, None]**2 + kx**2)
+    def champ(bas, haut, pente):
+        f = np.where((r >= bas) & (r <= haut), np.maximum(r, 1)**-pente, 0)
+        a = np.fft.irfftn(np.fft.rfftn(alea.standard_normal((n, n, n))) * f, (n, n, n), axes=(0, 1, 2)); return a / a.std()
+    b = [np.clip(.5 + .16 * champ(3, 20, 3.1), 0, 1) for _ in range(3)]
+    b.append(np.clip(abs(champ(3, 24, 2.5)) * .6, 0, 1))
+    return (np.stack(b, -1) * 255).astype("u1")
+
+
 def domes(n=96):
     """Bourgeons : six spheres serrees par cote (bruit de Worley), sommets ronds et sillons nets. Le rendu en empile cinq tailles. Se repete sans couture."""
     from scipy.spatial import cKDTree
@@ -151,7 +164,6 @@ def exporte_tout():
     version = hashlib.sha1(b"".join(open(f, "rb").read() for f in sources)).hexdigest(); import atelier; miennes = atelier.lit(); cles = [*SIMULEES]; version += os.environ.get("FINESSE", "")
     fini = lambda: (atelier.scenes(DONNEES, [k for k in miennes if os.path.isfile(os.path.join(DONNEES, k + ".bin"))]), atelier.decrit(DONNEES, [k for k in cles if os.path.isfile(os.path.join(DONNEES, k + ".bin"))]))
     if os.path.isfile(marque) and open(marque).read() == version and all(os.path.isfile(os.path.join(DONNEES, k + ".bin")) for k in cles if k not in miennes): [prudent(k) for k in miennes if not os.path.isfile(os.path.join(DONNEES, k + ".bin"))]; fini(); return print("Scenes deja pretes.")
-    from visite import bruit3d
     b = bruit3d().astype(np.float32) / 255; b[..., 3] = domes(); os.makedirs(DONNEES, exist_ok=True); [os.remove(f) for f in glob.glob(DONNEES + "/*.bin")]; np.pad(b, ((0, 1),) * 3 + ((0, 0),), mode="wrap").astype(np.float32).tofile(os.path.join(DONNEES, "bruit.raw"))
     [exporte_simulee(k) if k not in miennes else prudent(k) for k in cles]
     with open(os.path.join(DONNEES, "scenes.txt"), "w", encoding="utf-8-sig") as f: f.writelines(f"{k}|{g}|{SIMULEES[k][0]}|{SIMULEES[k][1]}\n" for g, d in (("Cumulus et orages", [k for k in SIMULEES if k not in COUCHES and k not in miennes]), ("Couches et voiles", COUCHES)) for k in d)

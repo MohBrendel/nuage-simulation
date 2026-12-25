@@ -90,7 +90,7 @@ float3 Taille, Mailles, Derive; float Base, Tuiles, Epaisseur, Relief, Opacite, 
 
 class Rendu:
     def __init__(self, cle, vue):
-        from visite import bruit3d; domes = exporte.domes
+        bruit3d, domes = exporte.bruit3d, exporte.domes
         self.c = c = carte.contexte(); e = np.load(f"{DOSSIER}/{cle}.npz"); q = self.q = {k[2:]: float(e[k]) for k in e.files if k.startswith("r_")}; q.update({k: x for k, x in vue.items() if k not in ("tuiles", "epaisseur", "bourgeons", "fin")}); self.t, dx = float(e["t"]), float(e["dx"]); im, gl, fi = e["im"], e["gl"], e["fi"]; fine = fi.shape[0] > 1; b = bruit3d().astype(np.float32) / 255; b[..., 3] = domes(); b = np.pad(b, ((0, 1),) * 3 + ((0, 0),), mode="wrap").astype(np.float16)
         g = glsl(HOTE % re.sub("#pragma once", "", open(ICI + "/Nuages/Shaders/Rendu.ush", encoding="utf-8").read()), "m")
         for i, k in enumerate(re.findall(r"uniform sampler3D (\w+);", g)): g = g.replace(f"uniform sampler3D {k};", f"layout(binding = {'IGBF'.index(k.split('Combined')[1][0])}) uniform sampler3D {k};")
@@ -126,7 +126,7 @@ def verifie():
     print(f"peau : {100 * zone.mean():.0f} % des mailles, eau a {perte:.0e} pres ; mailles de nuage montrees : {vus[1]:.0f}, au lieu de {vus[0]} sans elle"); assert zone.any() and perte < 2e-3 and vus[1] > vus[0]
     # Le vent pour le son : une seule maille a 60 m/s, entendue sur place, puis deux fois moins fort a 1500 m
     e = np.zeros((7, nz, n, n), np.float32); e[0, 9, 20, 20:22] = 60; g.etat.write(e); g.etat.bind_to_storage_buffer(0); d = round(1500 / g.dx); entend = []
-    for i in (20, 20 + d): b = g.ctx.buffer(np.zeros(18, np.float32)); b.bind_to_storage_buffer(10); im.va("SONDE", (n, n, nz), sonde=(i, 20, 9)); x = np.frombuffer(b.read(), np.float32); entend.append([x[1], x[8:16].max()])
+    for i in (20, 20 + d): b = g.ctx.buffer(np.zeros(20, np.float32)); b.bind_to_storage_buffer(10); im.va("SONDE", (n, n, nz), sonde=(i, 20, 9)); x = np.frombuffer(b.read(), np.float32); entend.append([x[1], x[8:16].max()])
     print("vent ici et entendu (m/s) :", *np.round(entend, 1)); assert np.allclose(entend, [[60, 60], [0, 60 / (1 + d * g.dx / 1500)]], atol=.1)
     assert x[8:16].argmax() == 4 and x[12] > 0 and x[8] == 0, "le vent est vers -x, donc dans le secteur 4"
     # Le meme nuage sur des mailles plus fines : ni l'eau ni le nuage ne changent, et le calcul continue. Puis un coup de froid : l'humidite relative reste, le nuage aussi

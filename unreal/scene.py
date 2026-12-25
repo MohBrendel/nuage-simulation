@@ -31,7 +31,7 @@ if (z > 0. && all(abs(u) < 1.)) { u = u*.5 + .5; r = Texture2DSampleLevel(Nue, N
 return r;
 """
 OMBRE = VUE + "return NuageOmbre(Im, ImSampler, Im, ImSampler, Im, ImSampler, Im, ImSampler, v, WP/100.);"
-NUIT = "return NuitCiel(Br, BrSampler, normalize(WP - Oeil), normalize(Lune), Nuit);"
+NUIT = "return NuitCiel(Br, BrSampler, normalize(WP - Oeil), normalize(Lune), Nuit, float4(NappeOu.xyz, NappeRayon), float4(NappeTeinte.xyz, NappeEpais));"
 FORME = dict(Taille=(24000., 24000., 12000.), Mailles=(128, 128, 64), Derive=(0, 0, 0), Forme=(0, 1, 900), Aspect=(1, .15, 0), Soleil=(-.424, .734, .53))
 
 
@@ -83,7 +83,7 @@ def cree_materiau():
     s = actif("M_Nuit", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(s)      # etoiles, Voie lactee, lune
     for k, v in dict(blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True).items(): s.set_editor_property(k, v)
     regle(s, use_translucency_vertex_fog=False); noeud = lambda classe, y, x=-800: dessin.create_material_expression(s, classe, x, y)
-    c = calcule(noeud, NUIT, unreal.CustomMaterialOutputType.CMOT_FLOAT3, 300, {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Br": image(noeud, images["Bruit"], 200), "Lune": couleur(noeud, "Lune", 400, (0, 0, 1)), "Nuit": nombre(noeud, "Nuit", 600, 0.)}, ["/Plugin/Nuages/Ciel.ush"])
+    c = calcule(noeud, NUIT, unreal.CustomMaterialOutputType.CMOT_FLOAT3, 300, {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Br": image(noeud, images["Bruit"], 200), "Lune": couleur(noeud, "Lune", 400, (0, 0, 1)), "Nuit": nombre(noeud, "Nuit", 600, 0.), "NappeOu": couleur(noeud, "NappeOu", 680), "NappeRayon": nombre(noeud, "NappeRayon", 860, 0.), "NappeTeinte": couleur(noeud, "NappeTeinte", 940), "NappeEpais": nombre(noeud, "NappeEpais", 1120, 0.)}, ["/Plugin/Nuages/Ciel.ush"])
     if not dessin.connect_material_property(c, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR): raise RuntimeError("ciel de nuit non branche")
     dessin.recompile_material(s); actifs.save_loaded_asset(s)
     return m, o, s, images

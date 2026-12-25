@@ -13,8 +13,13 @@ float3 NuitEtoiles(float3 d, float fin, float part, float force) {
   return force*eclat*exp(-x*x)*lerp(float3(1., .78, .58), float3(.72, .84, 1.), smoothstep(.05, .75, chaud));
 }
 
+// Halo et elfe : l'air s'allume a 85 km au-dessus de l'orage. ou : centre (km, depuis l'oeil) et rayon ; teinte.a : epaisseur de l'anneau (km), 0 pour un disque
+float3 NuitNappe(float3 d, float4 ou, float4 teinte) {
+  if (ou.w <= 0. || d.z <= .001) return 0.; float t = ou.z/d.z, r = length(d.xy*t - ou.xy), x = teinte.a > 0. ? (r - ou.w)/teinte.a : r/ou.w; return teinte.rgb*exp(-x*x)*exp(-t/700.);
+}
+
 // d : direction du regard. nuit : 0 le jour, 1 la nuit noire
-float3 NuitCiel(Texture3D Br, SamplerState BrS, float3 d, float3 lune, float nuit) {
+float3 NuitCiel(Texture3D Br, SamplerState BrS, float3 d, float3 lune, float nuit, float4 ou, float4 teinte) {
   if (nuit <= 0. || d.z < -.02) return 0.; float3 pole = normalize(float3(.62, -.35, .70)), centre = normalize(cross(pole, float3(.2, .9, .3)));
   float b = dot(d, pole), l = dot(d, centre), n = NuitBruit(Br, BrS, d*1.3)*.6 + NuitBruit(Br, BrS, d*3.7)*.27 + NuitBruit(Br, BrS, d*9.1)*.13;
   float bras = exp(-pow(b/(.13 + .07*l + .06*(n - .5)), 2.))*(.35 + .65*smoothstep(-1., 1., l)), sombre = smoothstep(.44, .62, NuitBruit(Br, BrS, d*2.1 + .37)*.6 + NuitBruit(Br, BrS, d*6.3 + .11)*.4)*exp(-pow((b + .015)/.075, 2.));      // des poussieres sombres coupent la bande
@@ -28,5 +33,5 @@ float3 NuitCiel(Texture3D Br, SamplerState BrS, float3 d, float3 lune, float nui
     float mer = smoothstep(.46, .60, NuitBruit(Br, BrS, e*.34 + .21)), crat = NuitBruit(Br, BrS, e*1.6); float jour = smoothstep(-.05, .25, dot(e, normalize(float3(-.55, .2, .8))));
     s = lerp(s, 1.6*clair*(1. - .48*mer)*(.8 + .4*crat)*jour*exp(-.1/max(d.z, .05)), smoothstep(R, R*.96, a));
   }
-  return nuit*(s + clair*air*(.012*exp(-a/.02) + .0022*exp(-a/.12)));                 // l'air luit autour d'elle
+  return nuit*(s + NuitNappe(d, ou, teinte) + clair*air*(.012*exp(-a/.02) + .0022*exp(-a/.12)));                 // l'air luit autour d'elle
 }

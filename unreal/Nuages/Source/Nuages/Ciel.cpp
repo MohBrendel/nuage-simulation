@@ -1,6 +1,7 @@
 // Le soleil, la lune, les saisons, et ce que la pluie doit savoir de la camera.
 #include "Simu.h"
 
+#include "Camera/PlayerCameraManager.h"
 #include "Components/LightComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -9,6 +10,7 @@
 #include "Engine/PostProcessVolume.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 /** Ce qui reste du soleil apres l'air traverse jusqu'a l'altitude z (m) : l'air enleve le bleu, la brume un peu de tout, l'ozone le vert. h : hauteur du soleil en degres. */
@@ -49,6 +51,13 @@ FVector ANuages::Eclaire(const FVector& Oeil)
 	return Vers;
 }
 
+/** Lumieres toutes pretes, reglees sur la direction du regard : midi, matin, contre-jour, couchant, crepuscule, nuit. */
+void ANuages::Lumiere(int32 Laquelle)
+{
+	static const float Haut[6] = { 58.f, 14.f, 16.f, 3.5f, -4.5f, -25.f }, Cote[6] = { 150.f, 100.f, 12.f, 140.f, 20.f, 160.f }; const int32 I = FMath::Clamp(Laquelle, 0, 5);
+	const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0); bJournee = false; HautSoleil = Haut[I]; CapSoleil = FMath::Fmod((Camera ? float(Camera->GetCameraRotation().Yaw) : 0.f) + Cote[I] + 720.f, 360.f);
+}
+
 /** Fait passer les heures et les jours. X va vers le nord, Y vers l'est. Meteo : secondes que le nuage vient de vivre. */
 void ANuages::Tourne(float Duree, double Meteo)
 {
@@ -56,7 +65,7 @@ void ANuages::Tourne(float Duree, double Meteo)
 	if (bJournee)
 	{
 		const float Heures = Vitesse < .5f ? 0.f : DureeJour < 60.f ? Duree * 24.f / (60.f * DureeJour) : float(Meteo / 3600.);
-		Heure = FMath::Fmod(Heure + Heures, 24.f); if (DureeSaison > 0.f) JourAnnee = FMath::Fmod(JourAnnee + Heures / 24.f * 91.3f / DureeSaison, 365.f);
+		Heure = FMath::Fmod(Heure + Heures + 24.f, 24.f); if (DureeSaison > 0.f) JourAnnee = FMath::Fmod(JourAnnee + Heures / 24.f * 91.3f / DureeSaison + 365.f, 365.f);
 		const float Lat = FMath::DegreesToRadians(Latitude), Decl = FMath::DegreesToRadians(-23.44f * FMath::Cos(2.f * UE_PI * (JourAnnee + 10.f) / 365.f)), Angle = FMath::DegreesToRadians(15.f * (Heure - 12.f));
 		HautSoleil = FMath::RadiansToDegrees(FMath::Asin(FMath::Sin(Lat) * FMath::Sin(Decl) + FMath::Cos(Lat) * FMath::Cos(Decl) * FMath::Cos(Angle)));
 		CapSoleil = FMath::RadiansToDegrees(FMath::Atan2(-FMath::Cos(Decl) * FMath::Sin(Angle), FMath::Sin(Decl) * FMath::Cos(Lat) - FMath::Cos(Decl) * FMath::Sin(Lat) * FMath::Cos(Angle))); if (CapSoleil < 0.f) CapSoleil += 360.f;

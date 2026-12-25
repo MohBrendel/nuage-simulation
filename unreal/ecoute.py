@@ -5,7 +5,7 @@
 import os, subprocess, sys, tempfile, wave
 import numpy as np
 ICI = os.path.dirname(os.path.abspath(__file__)); DOSSIER, DONNEES = os.path.join(ICI, "apercu"), os.path.join(ICI, "Nuages/Donnees"); T = 48000
-# Une commande par ligne : « vent s v0 v1 cote » (un vent qui passe de v0 a v1 ; cote : secteur d'une tornade, -1 sans), « tonnerre distance graine », « eclair graine eta »
+# Une commande par ligne : « vent s v0 v1 cote » (un vent qui passe de v0 a v1 ; cote : secteur d'une tornade, -1 sans), « tonnerre distance graine », « eclair graine eta », « genre numero graine » (EGenre dans Foudre.h)
 CODE = r"""
 #include "Son.h"
 #include <cstdlib>
@@ -29,6 +29,7 @@ int main(int, char** A)
 		auto X = Tonnerre(C, { Pied.X + X0, Pied.Y, 2.f }, 1.57f, { { 0.f, 1.f }, { .07f, .6f }, { .16f, .7f } }, 1.f, V, G, Quand);
 		FMoteur M(3); const size_t N = X.size() / 2; std::vector<float> Y(X.size()); M.Ajoute(std::move(X), 0.); M.Rend(Y.data(), int(N)); Ecrit(Y.data(), Y.size());
 	}
+	else if (Q == "genre") for (const FBout& B : NuagesFoudre::Compose(NuagesFoudre::EGenre(std::atoi(A[2])), { 0.f, 0.f, 5200.f }, 1200.f, 11000.f, uint32_t(std::atoi(A[3]))).Bouts) { const float V[8] = { B.A.X, B.A.Y, B.A.Z, B.B.X, B.B.Y, B.B.Z, B.Chemin, B.bTronc ? 1.f : 0.f }; Ecrit(V, 8); }
 	else for (const FBout& B : Eclair(uint32_t(std::atoi(A[2])), F(3))) { const float V[8] = { B.A.X, B.A.Y, B.A.Z, B.B.X, B.B.Y, B.B.Z, B.Eclat, B.bTronc ? 1.f : 0.f }; Ecrit(V, 8); }
 	return 0;
 }
@@ -52,6 +53,8 @@ def verifie(va):
     t = [va("tonnerre", x, 4, DONNEES) for x in (100, 1000, 4000, 12000)]; m = [max(niveau(x[i:i + T // 2]) for i in range(0, 8 * T, T // 4)) for x in t]; h = [aigus(x[:T // 3]) for x in t]; print("tonnerre a 0,1, 1, 4, 12 km :", *(f"{a:.0f} dB {b:.2g} % d'aigus," for a, b in zip(m, h))); assert all(a > b + 3 for a, b in zip(m, m[1:])) and h[0] > 4 * h[2]
     for g in range(6): q = va("eclair", g + 1, 4.5 + .6 * g, n=8); assert q[:, 5].min() == 0 and (q[:, 7] > .5).sum() > 200 and np.isfinite(q).all()
     q = va("eclair", 3, 5, n=8); q = q[q[:, 7] > .5]; a = (q[:, 3:6] - q[:, :3]); a /= np.linalg.norm(a, axis=1)[:, None]; angle = np.degrees(np.arccos(np.clip((a[1:] * a[:-1]).sum(1), -1, 1))).mean(); print(f"eclair : il touche le sol, et tourne de {angle:.0f} degres d'un bout de canal a l'autre"); assert 8 < angle < 35
+    z = {k: va("genre", k, 5, n=8) for k in range(16)}; haut, bas = {k: q[:, 5].max() / 1000 for k, q in z.items() if len(q)}, {k: q[:, 5].min() / 1000 for k, q in z.items() if len(q)}; print("phenomenes, bas et haut (km) :", *(f"{k}: {bas[k]:.1f}-{haut[k]:.0f}" for k in haut))
+    assert not any(len(z[k]) for k in (0, 1, 12, 13)) and all(bas[k] == 0 for k in (4, 5, 6, 9)) and 40 < bas[11] and 80 < haut[11] < 91 and 11 <= bas[14] < haut[14] < 47 and 77 < haut[15] < 91 and haut[10] < 6 and all((np.diff(q[:, 6]) >= 0).all() for q in z.values())
     print("Tout est bon.")
 
 
@@ -65,6 +68,12 @@ def montre(va):
         q = va("eclair", 11 * g + 2, 4.4 + .7 * g, n=8); im = np.zeros((700, 480), np.float32); p = lambda x, z: (int((x * .13 + 240) * 16), int((690 - z * .13) * 16))
         for a in q[np.argsort(q[:, 6])]: cv2.line(im, p(a[0], a[2]), p(a[3], a[5]), float(a[6])**1.2, 2 if a[7] else 1, cv2.LINE_AA, 4)
         h = .5 * cv2.GaussianBlur(im, (0, 0), 3) + cv2.GaussianBlur(im, (0, 0), 15); I.append((np.clip(im[..., None] + h[..., None] * [1., .52, .62], 0, 1)**(1 / 2.2) * 255).astype(np.uint8))
+    G = []
+    for k in (2, 3, 5, 6, 7, 8, 9, 11, 14, 15):
+        q = va("genre", k, 5, n=8); large = max(np.abs(q[:, :6].reshape(-1, 2, 3)[..., 0]).max(), 8000 if k < 11 else 45000); im = np.zeros((420, 380), np.float32); e = min(180 / large, 400 / max(q[:, 5].max(), 1)); p = lambda x, z: (int((190 + x * e) * 16), int((410 - z * e) * 16))
+        for a in q: cv2.line(im, p(a[0], a[2]), p(a[3], a[5]), 1. if a[7] else .45, 1, cv2.LINE_AA, 4)
+        G.append((np.clip(im + 1.2 * cv2.GaussianBlur(im, (0, 0), 5), 0, 1)**(1 / 2.2) * 255).astype(np.uint8))
+    cv2.imwrite(f"{DOSSIER}/phenomenes.png", np.concatenate([np.concatenate(G[:5], 1), np.concatenate(G[5:], 1)], 0))
     cv2.imwrite(f"{DOSSIER}/eclairs.png", np.concatenate(I, 1)); print(f"{DOSSIER}/eclairs.png")
 
 
