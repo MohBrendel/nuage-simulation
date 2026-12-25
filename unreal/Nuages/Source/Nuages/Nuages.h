@@ -82,7 +82,7 @@ struct FNuageRegard
 	FVector3f Oeil = FVector3f::ZeroVector, Avant = FVector3f::ZeroVector, Droite = FVector3f::ZeroVector, Haut = FVector3f::ZeroVector, Derive = FVector3f::ZeroVector, Soleil = FVector3f::ZeroVector, CoulSoleil = FVector3f::ZeroVector, CoulHaut = FVector3f::ZeroVector, CoulCiel = FVector3f::ZeroVector, EclairLieu = FVector3f::ZeroVector, EclairBout = FVector3f::ZeroVector, EclairCouleur = FVector3f::ZeroVector;
 	FVector2f Champ = FVector2f(1.f, 1.f);
 	FIntPoint Ecran = FIntPoint(0, 0);
-	float Relais = 0.f, Bourgeons = 1.f, Temps = 0.f, Jour = 0.f;      // Jour : sinus de la hauteur du soleil
+	float Bourgeons = 1.f, Temps = 0.f, Jour = 0.f;      // Jour : sinus de la hauteur du soleil
 	FVector4f Aspect = FVector4f(1.f, .15f, 0.f, 0.f);      // relief, opacite, flou, vapeur
 	FVector4f Sol = FVector4f(2350.f, 0.f, 0.f, 0.f);      // altitude ou la neige tient (m), automne, hiver, mouille : voir Sol.ush
 	float Ecart = 0.f, Duree = 0.f;                     // degres que la saison ajoute a l'air ; duree de l'image (s)

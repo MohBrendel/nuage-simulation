@@ -192,7 +192,6 @@ public:
 		SHADER_PARAMETER(FVector3f, EclairLieu)
 		SHADER_PARAMETER(FVector3f, EclairBout)
 		SHADER_PARAMETER(FVector3f, EclairCouleur)
-		SHADER_PARAMETER(float, Relais)
 		SHADER_PARAMETER(float, Bourgeons)
 		SHADER_PARAMETER(float, Vapeur)
 		SHADER_PARAMETER(float, Etire)
@@ -377,7 +376,7 @@ struct FNuageSimu
 	// Couches plus epaisses vers le haut, comme couches() de carte.py. Hauteur du domaine (m), et couche ou tombe une altitude
 	double Hauteur() const { const double E = Scene.Etire_Z; return (E > 0. ? FMath::Sinh(E) / E : 1.) * Nz * Dx; }
 	int32 TrouveZ(double Metres) const { const double X = Metres / (Nz * Dx), E = Scene.Etire_Z, Z = X * E; return FMath::Max(FMath::FloorToInt32((E > 0. ? FMath::Loge(Z + FMath::Sqrt(Z * Z + 1.)) / E : X) * Nz), 0); }
-	double Relais() const { return Scene.Etire_Z > 0.f ? 8. : 25.; }      // s : les bourgeons suivent l'air, puis repartent avant d'etre trop etires ; bien plus vite dans une tornade. Deux jeux decales se relaient
+	double Relais(double Dt) const { return FMath::Max(Scene.Etire_Z > 0.f ? 8. : 25., 8. * Dt); }      // s : les bourgeons suivent l'air, puis repartent avant d'etre trop etires ; bien plus vite dans une tornade. Jamais moins de huit pas : voir relais() dans Montre.ush
 
 	/** Meme nuage, autres mailles : l'etat, l'heure et les reglages d'une simulation en cours, au moment ou celle-ci prend la suite. */
 	void Reprend(TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> V) { Heures = V->Lis(); Scene.Formation = V->Scene.Formation; Vieux = V; }
@@ -447,6 +446,7 @@ private:
 	int32 Fait = 0;
 	double CoutTotal = 0., CoutFait = 0., Budget = 0., Heure = 0.;
 	float Pression = 0.f;
+	double Tour = 0., PartTour = 0.;      // des bourgeons, a la fin du dernier pas
 	TSharedPtr<FNuageModele, ESPMode::ThreadSafe> Modele;      // pas encore applique
 	bool bVisuel = false;
 	int32 NbZones = 0, NbMarques = 0, ReliefN = 0;
@@ -473,7 +473,7 @@ private:
 		FNuageSimu& V = *Vieux; if (!V.Tampons[ETAT]) V.Prepare(G);
 		V.Calcule(G, 1e300);
 		for (int32 I : { POSES, RELIEF, MARQUES }) Tampons[I] = V.Tampons[I];
-		NbZones = V.NbZones; NbMarques = V.NbMarques; ReliefN = V.ReliefN; ReliefMax = V.ReliefMax; Vent = V.Vent; VentVoulu = V.VentVoulu; Vmax = V.Vmax; Heure = V.Heure; HeureSuivi = V.HeureSuivi; Orage = V.Orage; Saute = V.Saute; Ecart = V.Ecart; Base.p_repere = V.Base.p_repere; Base.p_Tmer = V.Base.p_Tmer;
+		NbZones = V.NbZones; NbMarques = V.NbMarques; ReliefN = V.ReliefN; ReliefMax = V.ReliefMax; Vent = V.Vent; VentVoulu = V.VentVoulu; Vmax = V.Vmax; Heure = V.Heure; HeureSuivi = V.HeureSuivi; Orage = V.Orage; Saute = V.Saute; Ecart = V.Ecart; Tour = V.Tour; PartTour = V.PartTour; Base.p_repere = V.Base.p_repere; Base.p_Tmer = V.Base.p_Tmer;
 		{ FScopeLock Verrou(&Acces); const double Charge_ = V.Lis().Charge; Heures.Charge = Charge_; Heures.Avant = V.Heures.Apres; Heures.Apres = Heure; Heures.Cible = 0; }
 		for (int32 Quoi = 2; Quoi >= 0; --Quoi)      // 2 : l'air de reference d'abord, les deux autres s'en servent
 		{
@@ -623,6 +623,7 @@ private:
 		FReglages* P = G.AllocParameters<FReglages>(); *P = Base; P->b_s = G.CreateUAV(Lu);
 		P->b_eau = G.CreateUAV(G.RegisterExternalBuffer(Tampons[EAU])); P->b_prof = G.CreateUAV(G.RegisterExternalBuffer(Tampons[PROF])); P->b_rhs = G.CreateUAV(G.RegisterExternalBuffer(Tampons[RHS]));
 		if (Noyau == ENoyau::MONTRE) { FReglages* Avant = G.AllocParameters<FReglages>(); *Avant = *P; Lance(G, ENoyau::COUVRE, Avant, ParQuatre(Taille)); }
+		if (Noyau == ENoyau::DEPLACE) { P->p_a0 = Tour; P->p_h_ = PartTour; }
 		if (Noyau == ENoyau::DEPLACE) P->b_avant = G.CreateUAV(G.RegisterExternalBuffer(Tampons[ETAT]));
 		P->image = G.CreateUAV(T); Lance(G, Noyau, P, ParQuatre(Taille));
 		return T;
@@ -661,7 +662,7 @@ private:
 				P->Im = Nuage; P->Gl = Air; P->Br = G.RegisterExternalTexture(TextureBruit); P->Fi = Fine; P->Relief = G.CreateSRV(FRDGBufferSRVDesc(G.RegisterExternalBuffer(Tampons[RELIEF]))); P->ReliefN = ReliefN; P->ReliefMax = ReliefMax; P->Marques = G.CreateSRV(FRDGBufferSRVDesc(G.RegisterExternalBuffer(Tampons[MARQUES]))); P->MarquesN = R.bMarques ? NbMarques : 0; P->Cache = R.bNuage ? 0 : 1; P->Fin = Scene.Fin; P->Sortie = G.CreateUAV(Neuf); P->SortieLoin = G.CreateUAV(NeufLoin);
 				P->Taille = FVector3f(Cote(), Cote(), Hauteur()); P->Mailles = FVector3f(N, N, Nz); P->Derive = R.Derive; P->Forme = FVector3f(Scene.Base, Scene.Tuiles, Scene.Epaisseur); P->Aspect = FVector3f(R.Aspect.X, R.Aspect.Y, R.Aspect.Z);
 				P->Soleil = R.Soleil; P->CoulSoleil = R.CoulSoleil; P->CoulHaut = R.CoulHaut; P->CoulCiel = R.CoulCiel;
-				P->EclairLieu = R.EclairLieu; P->EclairBout = R.EclairBout; P->EclairCouleur = R.EclairCouleur; P->Relais = R.Relais; P->Bourgeons = R.Bourgeons; P->Vapeur = R.Aspect.W; P->Etire = Scene.Etire; P->EtireZ = Scene.Etire_Z; P->Temps = R.Temps; P->Saison = R.Sol;
+				P->EclairLieu = R.EclairLieu; P->EclairBout = R.EclairBout; P->EclairCouleur = R.EclairCouleur; P->Bourgeons = R.Bourgeons; P->Vapeur = R.Aspect.W; P->Etire = Scene.Etire; P->EtireZ = Scene.Etire_Z; P->Temps = R.Temps; P->Saison = R.Sol;
 			}
 			else
 			{
@@ -782,8 +783,7 @@ private:
 		// Le nouvel etat est dans ETAT_A : Avance() echange les deux quand tout est fait
 		Ajoute(ENoyau::CONDENSE, ETAT_A); Ajoute(ENoyau::PLUIE, ETAT_A);
 		Ajoute(ENoyau::CONDENSE, ETAT_A); if (Bords && Scene.Suivi > 0.f) Ajoute(ENoyau::AXE, ETAT_A, FIntVector(N, N, 1)); Ajoute(ENoyau::SONDE, ETAT_A); Ajoute(ENoyau::VITESSE, ETAT_A);
-		int32 Zero = 0; for (int32 J = 0; J < 2; ++J) if (FMath::FloorToInt32((Heure + J * Relais() / 2.) / Relais()) != FMath::FloorToInt32((Heure + Dt + J * Relais() / 2.) / Relais())) Zero |= 1 << J;
-		Ajoute(ENoyau::SUIT, ETAT_A, FIntVector(N, N, Nz / 2)).p_couleur = Zero;
+		PartTour = Dt / Relais(Dt); Tour = FMath::Frac(Tour + PartTour); { FReglages& P = Ajoute(ENoyau::SUIT, ETAT_A, FIntVector(N, N, Nz / 2)); P.p_a0 = Tour; P.p_h_ = PartTour; }
 		Peau(ETAT_A, false);
 	}
 };
@@ -1266,9 +1266,8 @@ void ANuages::Tick(float Duree)
 	const double Avant = Horloge; Horloge = bVite ? H.Apres : FMath::Min(Horloge + Duree * Vitesse, H.Apres);
 	if (Duree > 0.f) VitesseVraie = FMath::Lerp(VitesseVraie, float((Horloge - Avant) / Duree), FMath::Min(Duree * .5f, 1.f));      // une moyenne sur deux secondes
 	Tourne(Duree, Horloge - Avant); Regard.Duree = Duree;
-	const float Tour = FMath::Frac(Horloge / Simu->Relais());
 	Vue->SetScalarParameterValue(TEXT("Temps"), FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.));
-	Regard.Temps = FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.); Regard.Relais = FMath::Abs(2.f * Tour - 1.f);      // part du second jeu de bourgeons : nulle quand il repart de zero
+	Regard.Temps = FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.);
 	if (VueSol) VueSol->SetScalarParameterValue(TEXT("Temps"), FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.));
 	if (GEngine && H.bArret) GEngine->AddOnScreenDebugMessage(1, 1.f, FColor::Red, TEXT("Le calcul s'est emballé, le nuage est figé. Rouvre la scène dans le menu."));
 	else if (GEngine && bVite) GEngine->AddOnScreenDebugMessage(1, .5f, FColor::White, FString::Printf(TEXT("Le nuage se forme : %.0f min sur %.0f"), H.Apres / 60., R.Formation));

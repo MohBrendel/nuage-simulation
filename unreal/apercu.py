@@ -10,7 +10,7 @@ import numpy as np
 ICI = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [ICI, os.path.dirname(ICI)]
 import carte, exporte, traduit
 from catalogue import SIMULEES
-relais = lambda etire_z: 8. if etire_z else 25.                  # s, comme dans Nuages.cpp
+relais = lambda etire_z, dt: max(8. if etire_z else 25., 8. * dt)      # s, comme dans Nuages.cpp
 DOSSIER = os.path.join(ICI, "apercu")
 
 
@@ -30,7 +30,7 @@ class Images:
         for i, n in enumerate(traduit.TAMPONS): s = s.replace(f"> b_{n};", f"> b_{n} : register(u{i});")
         s = s.replace("RWTexture3D<float4> image;", "RWTexture3D<float4> image : register(u14);")
         self.p = {n: self.c.compute_shader(re.sub(r"layout\(binding = 14, rgba32f\)", "layout(binding = 0, rgba16f)", glsl(f"#define NOYAU {n}\n#define MER 0\n" + s, "Calcule"))) for n in ("COUVRE", "MONTRE", "SUIT", "DEPLACE", "FIN", "RECOLLE", "PEAU", "SONDE", "RAFFINE")}
-        self.chemin, self.autre = (self.c.buffer(np.zeros(6 * g.N // 8, np.float32)) for _ in range(2)); self.t = 0.; self.fin = self.c.buffer(reserve=108 * g.N), self.c.buffer(reserve=108 * g.N); self.neuve = 1; self.vue = None      # vue : seuil et opacite, si la scene a une peau fine
+        self.chemin, self.autre = (self.c.buffer(np.zeros(6 * g.N // 8, np.float32)) for _ in range(2)); self.t = self.tour = self.part = 0.; self.fin = self.c.buffer(reserve=108 * g.N), self.c.buffer(reserve=108 * g.N); self.neuve = 1; self.vue = None      # vue : seuil et opacite, si la scene a une peau fine
 
     def va(self, nom, forme, image=None, **v):
         p = self.p[nom]; v = dict(n=self.g.n, nz=self.g.nz, dx=self.g.dx, t00=self.g.u["t00"], o_sol=self.g.u["o_sol"], frein=self.g.u["frein"], Tmer=self.g.u["Tmer"], repere=self.g.repere, etire=self.g.etire, etire_z=self.g.etire_z, **v); noms = {k.split(".")[-1]: k for k in p}
@@ -40,8 +40,8 @@ class Images:
         p.run(*((a + 3) // 4 for a in forme)); self.c.memory_barrier()
 
     def suit(self, dt):
-        g, t = self.g, self.t; self.t += dt; R = relais(g.etire_z); zero = sum((int((t + d) / R) != int((self.t + d) / R)) << i for i, d in enumerate((0, R / 2)))
-        g.etat.bind_to_storage_buffer(0); self.chemin.bind_to_storage_buffer(1); self.autre.bind_to_storage_buffer(2); self.va("SUIT", (g.n // 2, g.n // 2, g.nz // 2), dt=dt, couleur=zero); self.chemin, self.autre = self.autre, self.chemin
+        g = self.g; self.t += dt; self.part = dt / relais(g.etire_z, dt); self.tour = (self.tour + self.part) % 1
+        g.etat.bind_to_storage_buffer(0); self.chemin.bind_to_storage_buffer(1); self.autre.bind_to_storage_buffer(2); self.va("SUIT", (g.n // 2, g.n // 2, g.nz // 2), dt=dt, a0=self.tour, h_=self.part); self.chemin, self.autre = self.autre, self.chemin
         if self.vue: self.peau(dt)
 
     def peau(self, dt):
@@ -59,7 +59,7 @@ class Images:
 
     def montre(self, r):
         g = self.g; im, gl = (self.c.texture3d(f, 4, dtype="f2") for f in ((g.n, g.n, g.nz), (g.n // 2, g.n // 2, g.nz // 2 * 2))); s = tuple(map(float, vers_soleil(r["haut"], r["azimut"]) * [1, -1, 1])); w = dict(vue=(r["seuil_vue"], r["opacite"] / .15))
-        g.etat.bind_to_storage_buffer(0); self.va("COUVRE", im.size, **w); self.va("MONTRE", im.size, im, soleil=s, **w); self.chemin.bind_to_storage_buffer(0); g.etat.bind_to_storage_buffer(1); self.va("DEPLACE", gl.size, gl)
+        g.etat.bind_to_storage_buffer(0); self.va("COUVRE", im.size, **w); self.va("MONTRE", im.size, im, soleil=s, **w); self.chemin.bind_to_storage_buffer(0); g.etat.bind_to_storage_buffer(1); self.va("DEPLACE", gl.size, gl, a0=self.tour, h_=self.part)
         borde = lambda a: np.pad(a, ((0, 0), (0, 1), (0, 1), (0, 0)), mode="wrap"); return borde(np.frombuffer(im.read(), np.float16).reshape(g.nz, g.n, g.n, 4)), borde(np.frombuffer(gl.read(), np.float16).reshape(gl.size[2], g.n // 2, g.n // 2, 4)), borde(self.image_peau())
 
     def image_peau(self):
@@ -81,9 +81,9 @@ def calcule(cle, minutes=None, n=None):
 HOTE = """#define Texture3DSampleLevel(T, S, u, l) T.SampleLevel(S, u, l)
 %s
 Texture3D Im : register(t0); SamplerState ImS : register(s0); Texture3D Gl : register(t1); SamplerState GlS : register(s1); Texture3D Br : register(t2); SamplerState BrS : register(s2); Texture3D Fi : register(t3); SamplerState FiS : register(s3); RWTexture2D<float4> sortie : register(u0);
-float3 Taille, Mailles, Derive; float Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Vapeur, Etire, EtireZ; float3 Soleil, CoulSoleil, CoulHaut, CoulCiel, EclairLieu, EclairBout, EclairCouleur, oeil, avant, droite, haut; float Relais, Bourgeons, Temps, Fin, foc; int2 ecran;
+float3 Taille, Mailles, Derive; float Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Vapeur, Etire, EtireZ; float3 Soleil, CoulSoleil, CoulHaut, CoulCiel, EclairLieu, EclairBout, EclairCouleur, oeil, avant, droite, haut; float Bourgeons, Temps, Fin, foc; int2 ecran;
 [numthreads(8, 8, 1)] void m(uint3 id : SV_DispatchThreadID) {
-  if (any(int2(id.xy) >= ecran)) return; FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Base; v.Tuiles = Tuiles; v.Epaisseur = Epaisseur; v.Relief = Relief; v.Opacite = Opacite; v.Flou = Flou; v.Vapeur = Vapeur; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil; v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps; v.Fin = Fin;
+  if (any(int2(id.xy) >= ecran)) return; FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Base; v.Tuiles = Tuiles; v.Epaisseur = Epaisseur; v.Relief = Relief; v.Opacite = Opacite; v.Flou = Flou; v.Vapeur = Vapeur; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil; v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Bourgeons = Bourgeons; v.Temps = Temps; v.Fin = Fin;
   float2 q = (float2(id.xy) + .5 - .5*float2(ecran))/float(ecran.x)*2.; float3 d = normalize(avant*foc + droite*q.x - haut*q.y); float loin; float4 r = NuageRend(Im, ImS, Gl, GlS, Br, BrS, Fi, FiS, v, oeil, d, d.z < 0. ? -oeil.z/d.z : 1e6, loin); sortie[id.xy] = r;
 }"""
 
@@ -91,7 +91,7 @@ float3 Taille, Mailles, Derive; float Base, Tuiles, Epaisseur, Relief, Opacite, 
 class Rendu:
     def __init__(self, cle, vue):
         from visite import bruit3d; domes = exporte.domes
-        self.c = c = carte.contexte(); e = np.load(f"{DOSSIER}/{cle}.npz"); q = self.q = {k[2:]: float(e[k]) for k in e.files if k.startswith("r_")}; q.update({k: x for k, x in vue.items() if k not in ("tuiles", "epaisseur", "bourgeons", "fin")}); self.t, dx = float(e["t"]), float(e["dx"]); self.relais = relais(q["etire_z"]); im, gl, fi = e["im"], e["gl"], e["fi"]; fine = fi.shape[0] > 1; b = bruit3d().astype(np.float32) / 255; b[..., 3] = domes(); b = np.pad(b, ((0, 1),) * 3 + ((0, 0),), mode="wrap").astype(np.float16)
+        self.c = c = carte.contexte(); e = np.load(f"{DOSSIER}/{cle}.npz"); q = self.q = {k[2:]: float(e[k]) for k in e.files if k.startswith("r_")}; q.update({k: x for k, x in vue.items() if k not in ("tuiles", "epaisseur", "bourgeons", "fin")}); self.t, dx = float(e["t"]), float(e["dx"]); im, gl, fi = e["im"], e["gl"], e["fi"]; fine = fi.shape[0] > 1; b = bruit3d().astype(np.float32) / 255; b[..., 3] = domes(); b = np.pad(b, ((0, 1),) * 3 + ((0, 0),), mode="wrap").astype(np.float16)
         g = glsl(HOTE % re.sub("#pragma once", "", open(ICI + "/Nuages/Shaders/Rendu.ush", encoding="utf-8").read()), "m")
         for i, k in enumerate(re.findall(r"uniform sampler3D (\w+);", g)): g = g.replace(f"uniform sampler3D {k};", f"layout(binding = {'IGBF'.index(k.split('Combined')[1][0])}) uniform sampler3D {k};")
         self.p = c.compute_shader(g); self.noms = {k.split(".")[-1]: k for k in self.p}; self.tex = [c.texture3d(a.shape[2::-1], a.shape[3], a.tobytes(), dtype="f2") for a in (im, gl, b, fi)]
@@ -99,8 +99,8 @@ class Rendu:
         n = im.shape[1] - 1; self.v = dict(Taille=(carte.largeurs(n, q["etire"]).sum() * dx,) * 2 + (carte.couches(im.shape[0], q["etire_z"]).sum() * dx,), Mailles=(n, n, im.shape[0]), Derive=(0, 0, 0), Soleil=tuple(vers_soleil(q["haut"], q["azimut"])), Base=q["base"], Tuiles=q["tuiles"], Epaisseur=q["epaisseur"], Fin=float(fine), Relief=q["relief"], Opacite=q["opacite"], Flou=q["flou"], Vapeur=q["vapeur"], Etire=q["etire"], EtireZ=q["etire_z"], CoulSoleil=(9., 8.4, 7.2), CoulHaut=(9.6, 9.4, 9.2), CoulCiel=(.23, .28, .37), EclairLieu=(0, 0, 0), EclairBout=(1, 0, 0), EclairCouleur=(0, 0, 0), Bourgeons=q["bourgeons"], Temps=10.)
 
     def image(self, oeil, cap, site, champ=60, L=640, H=400, brut=False, **k):
-        c, s = np.cos(np.radians([cap, site])), np.sin(np.radians([cap, site])); a = np.array([c[0] * c[1], s[0] * c[1], s[1]]); d = np.array([-s[0], c[0], 0]); w = 1 - abs(2 * (self.t / self.relais % 1) - 1)
-        v = {**self.v, "oeil": oeil, "avant": tuple(a), "droite": tuple(d), "haut": tuple(np.cross(a, d)), "Relais": 1 - w, "foc": 1 / np.tan(np.radians(champ / 2)), "ecran": (L, H), **k}
+        c, s = np.cos(np.radians([cap, site])), np.sin(np.radians([cap, site])); a = np.array([c[0] * c[1], s[0] * c[1], s[1]]); d = np.array([-s[0], c[0], 0])
+        v = {**self.v, "oeil": oeil, "avant": tuple(a), "droite": tuple(d), "haut": tuple(np.cross(a, d)), "foc": 1 / np.tan(np.radians(champ / 2)), "ecran": (L, H), **k}
         for n, x in v.items():
             if n in self.noms: self.p[self.noms[n]] = x
         o = self.c.texture((L, H), 4, dtype="f4"); o.bind_to_image(0, read=False, write=True); [t.use(i) for i, t in enumerate(self.tex)]; self.p.run((L + 7) // 8, (H + 7) // 8); self.c.finish(); q = np.frombuffer(o.read(), np.float32).reshape(H, L, 4)

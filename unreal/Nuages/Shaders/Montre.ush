@@ -6,6 +6,14 @@ float p_etire;                                             // mailles plus large
 float2 place(float2 i) { float2 x = (i + .5)/float(p_n) - .5; return p_etire > 0. ? sinh(p_etire*x)*float(p_n)/p_etire : x*float(p_n); }
 float mesureT(int o, int k) { return (b_s[3*T()+o] + p_t00 + b_eau[T()+o])*ex(k); }      // K
 float mesureP(int o, int k) { return .01*r(k)*(b_phi[o] - b_phi[k*p_n*p_n])*p_creux; }      // hPa, par rapport au coin du domaine ; p_creux : 1/duree du sous-pas de phi
+#if NOYAU == SUIT || NOYAU == DEPLACE
+// Chaque jeu de bourgeons repart de zero une fois par tour, pas partout au meme moment : la phase change doucement d'un endroit a l'autre, sinon tout le nuage bat comme un coeur. p_a0 : tour a la fin du pas ; p_h_ : part de tour de ce pas
+// x : ou en est le jeu, de 0 a 1 ; y : son poids, nul dans l'etat qui precede la remise a zero et dans celui qui la suit, car l'image glisse de l'un a l'autre
+float2 relais(int3 c, int s) {
+  float L = 2.*place(float2(p_n - .5, 0.)).x*p_dx, n = max(floor(L/max(3400., 30.*p_dx) + .5), 1.); float3 x = 6.2832*n*float3(place(2.*float2(c.xy) + .5)*p_dx, .7*hauteur(2.*float(c.z) + .5)*p_dx)/L;      // un nombre entier d'ondes : le domaine se repete sans couture
+  float f = frac(p_a0 + .5*float(s) + .3*(sin(x.x + x.z) + sin(x.y - .6*x.z + 2.) + sin(x.x - x.y + 1.3*x.z + 4.))), m = 1.15*p_h_, w = saturate((min(f, 1. - f) - m)/max(.5 - m, .01)); return float2(f, w*w*(3. - 2.*w));
+}
+#endif
 #if NOYAU == SONDE                                          // pour le son. 1 : vent ou est la camera (m/s) ; 2, 3 : pluie et grele au sol dessous (mm/h) ; 5 a 7, pour la vue scientifique : temperature (C, + 200), pression (hPa, + 2000), humidite (%) ; 8 a 15 : vent le plus fort alentour, affaibli par la distance, par secteur de 45 degres autour de la camera ; 16, 17 : direction du vent ici (m/s, + 1000)
 int3 p_sonde;
 float vent(int3 c) { return .5*length(float3(champ(0,c.z,c.y,c.x) + champ(0,c.z,c.y,c.x+1), champ(1,c.z,c.y,c.x) + champ(1,c.z,c.y+1,c.x), champ(2,c.z,c.y,c.x) + champ(2,c.z+1,c.y,c.x))); }
@@ -151,7 +159,7 @@ float3 chemin(int a, int3 c) { int m = p_n/2, o = a + 6*((clamp(c.z, 0, p_nz/2-1
   float3 flou = p_etire_z > 0. ? 0.*w : min(500.*sqrt(p_dt/25.)/(2.*p_dx)*float3(serre(i), serre(j), 1./epais(k)), 1.2);
   for (int s = 0; s < 2; s++) {
     float3 q = 0.; for (int h = 0; h < 8; h++) { float3 y = f + flou*(float3(int3(h&1, h>>1&1, h>>2))*2. - 1.); b = floor(y); w = y - b; for (int n = 0; n < 8; n++) { int3 g = int3(n&1, n>>1&1, n>>2); float3 v = lerp(1. - w, w, float3(g)); q += .125*v.x*v.y*v.z*chemin(3*s, int3(b) + g); } }
-    if (((p_couleur>>s) & 1) != 0) q = 0.; else q += pas;
+    if (relais(c, s).x < p_h_) q = 0.; else q += pas;
     int o = 3*s + 6*((c.z*m + c.y)*m + c.x); b_sortie[o] = q.x; b_sortie[o+1] = q.y; b_sortie[o+2] = q.z;
   }
 }
@@ -162,11 +170,12 @@ Texture3D<float4> ima, imb;
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {      // une maille de plus en x et y, copie de la premiere : le domaine se repete sans couture
   int4 c = int4(int(fil.x)%p_m, int(fil.y)%p_m, int(fil.z), 0); image[fil] = lerp(ima.Load(c), imb.Load(c), p_h_);
 }
-#elif NOYAU == DEPLACE                                      // les deux jeux l'un sur l'autre. y s'inverse dans Unreal. a : opacite de la grele qui tombe, d'apres l'etat, dans avant
+#elif NOYAU == DEPLACE                                      // les deux jeux l'un sur l'autre. y s'inverse dans Unreal. a : dans la premiere moitie, opacite de la grele qui tombe, d'apres l'etat, dans avant ; dans la seconde, part du second jeu
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
   int m = p_n/2, z = p_nz/2; int3 c = int3(fil); if (any(c.xy >= m) || c.z >= 2*z) return;
   int o = (c.z >= z ? 3 : 0) + 6*(((c.z%z)*m + c.y)*m + c.x); float g = 0.; int k = 2*(c.z%z), t = T();
   for (int n = 0; n < 8; n++) { int a = k + (n>>2), h = I(a, 2*c.y + (n>>1&1), 2*c.x + (n&1)); float T_ = (b_avant[3*t+h] + p_t00 + b_eau[t+h])*ex(a); g += .125*1.5*r(a)*max(b_avant[6*t+h], 0.)/.28*max(saturate((T_ - 268.)/8.), saturate(2. - hauteur(float(a))*p_dx/1000.)); }      // en altitude, seule la glace qui tombe en grele se voit ; pres du sol, la neige aussi
+  if (c.z >= z) { float a = relais(int3(c.xy, c.z - z), 0).y, b = relais(int3(c.xy, c.z - z), 1).y; g = b/max(a + b, 1e-3); }
   image[fil] = float4(b_s[o], -b_s[o+1], b_s[o+2], g);
 }
 #elif NOYAU == MESURE                                       // l'air tel que le calcul le donne, pour Science.usf. p_couleur 0 : vent par rapport au sol (m/s) et temperature (C) ; 1 : ecart de pression (hPa), humidite (%), ecart de temperature avec l'air de depart (C), eau et glace (g/m3)
