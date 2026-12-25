@@ -40,7 +40,7 @@ class Carte:
         self.surf = ctx.buffer(np.stack([f32(a) for a in surface])); self.vmax = ctx.buffer(np.zeros(1, np.uint32))
         for i, b in ((3, self.eau), (4, self.profils), (5, self.phi), (6, self.rhs), (7, self.niv), (8, self.surf), (9, self.compte), (10, self.vmax)): b.bind_to_storage_buffer(i)
         self.regles, self.chrono = {}, None
-        self.dx = constantes["dx"]; self.u = dict(n=n, nz=nz, **self.niveaux[0], frein=frein, **constantes); self.pression = 0.; self.restes = []
+        self.dx = constantes["dx"]; self.u = dict(n=n, nz=nz, **self.niveaux[0], frein=frein, **constantes); self.pression = 0.; self.restes = []; self.repere = 0., 0.
         for p in self.p.values(): self.regle(p, self.u)
 
     def multigrille(self, profils, relief):
@@ -110,7 +110,7 @@ class Carte:
 
     def pas(self, dt, terre=False, frotte=False, corio=0., repere=(0, 0), bords=0):
         """Un pas de temps. terre : le sol a sa propre temperature ; bords : 1 l'air se renouvelle a gauche et a droite, 2 des quatre cotes."""
-        va, e = self.va, self.etat; pose = lambda **v: [self.regle(p, v) for p in self.p.values()]; pose(dt=dt)
+        self.repere = tuple(map(float, repere)); va, e = self.va, self.etat; pose = lambda **v: [self.regle(p, v) for p in self.p.values()]; pose(dt=dt)
         if terre or self.u["Tmer"]: self.condense(); va("ECHANGES", e)
         if bords: va("RENOUVELLE", e, quatre=bords - 1)              # avant le pas : sa projection remet aussi les bords d'accord
         if frotte: va("FREINE", e, repere=tuple(map(float, repere)))

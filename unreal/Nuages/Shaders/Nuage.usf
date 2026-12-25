@@ -72,6 +72,7 @@ float2 p_saute;
 float p_creux;
 float p_frein;
 float p_rappel;
+float p_chauffe;
 float2 p_rayon;
 float p_h_max;
 int2 p_pas;
@@ -152,7 +153,7 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
     float a = c0, x = a + p_a0*(b_avant[f*t + o] - a) - h/p_dx*d;
     if (f == 2) x = (x + .5*G*h*(flotte(k, o) + flotte(k-1, o - p_n*p_n)))*(1. - p_eponge*amorti(k));
     if (f == 0 && k < max(H, sol(j, tour(i-1))) || f == 1 && k < max(H, sol(tour(j-1), i)) || f == 2 && k <= H) x = 0.;      // la roche arrete le vent
-    if (k == H) { if (f == 3) x += h/(rd(k)*p_dx)*b_surf[j*p_n+i]/(CP*ex(k)); if (f == 4) x += h/(rd(k)*p_dx)*b_surf[p_n*p_n + j*p_n+i]; }
+    if (k == H) { if (f == 3) x += p_chauffe*h/(rd(k)*p_dx)*b_surf[j*p_n+i]/(CP*ex(k)); if (f == 4) x += p_chauffe*h/(rd(k)*p_dx)*b_surf[p_n*p_n + j*p_n+i]; }
     b_sortie[f*t + o] = x;
   }
 }

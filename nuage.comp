@@ -17,7 +17,7 @@ layout(std430, binding=7) buffer B7 { float niv[]; };       // par niveau : r et
 layout(std430, binding=8) buffer B8 { float surf[]; };      // au sol : chaleur, vapeur, mouille, Ts, profond, capacite, soleil
 layout(std430, binding=9) buffer B9 { float compte[]; };    // par colonne : pluie tombee, charge, eau neuve, vapeur recue ; puis, par carre de 8 x 8 colonnes, la hauteur de la plus haute pluie ou glace
 layout(std430, binding=10) buffer B10 { uint vmax; };
-uniform int n, nz, faces, couleur, m, mz, o_ici, o_bas, o_prof, o_sol, M, MZ, quatre; uniform float dx, dt, a0, t00, eponge, h_, echelle, force, seuil, diffus, Tmer, corio; uniform vec2 repere, saute; uniform float creux, frein, rappel; uniform vec2 rayon;
+uniform int n, nz, faces, couleur, m, mz, o_ici, o_bas, o_prof, o_sol, M, MZ, quatre; uniform float dx, dt, a0, t00, eponge, h_, echelle, force, seuil, diffus, Tmer, corio; uniform vec2 repere, saute; uniform float creux, frein, rappel, chauffe; uniform vec2 rayon;
 const float G = 9.81; const float CP = 1005.; const float LV = 2.5e6; const float LF = 3.34e5;      // une declaration par constante : Unreal efface les autres
 
 float r(int k) { return prof[k+1]; }
@@ -89,7 +89,7 @@ void main() {
     float a = c0, x = a + a0*(avant[f*t + o] - a) - h/dx*d;
     if (f == 2) x = (x + .5*G*h*(flotte(k, o) + flotte(k-1, o - n*n)))*(1. - eponge*amorti(k));
     if (f == 0 && k < max(H, sol(j, tour(i-1))) || f == 1 && k < max(H, sol(tour(j-1), i)) || f == 2 && k <= H) x = 0.;      // la roche arrete le vent
-    if (k == H) { if (f == 3) x += h/(rd(k)*dx)*surf[j*n+i]/(CP*ex(k)); if (f == 4) x += h/(rd(k)*dx)*surf[n*n + j*n+i]; }
+    if (k == H) { if (f == 3) x += chauffe*h/(rd(k)*dx)*surf[j*n+i]/(CP*ex(k)); if (f == 4) x += chauffe*h/(rd(k)*dx)*surf[n*n + j*n+i]; }
     sortie[f*t + o] = x;
   }
 }

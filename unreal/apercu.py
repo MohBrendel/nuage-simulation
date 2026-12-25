@@ -33,7 +33,7 @@ class Images:
         self.chemin, self.autre = (self.c.buffer(np.zeros(6 * g.N // 8, np.float32)) for _ in range(2)); self.t = 0.; self.fin = self.c.buffer(reserve=108 * g.N), self.c.buffer(reserve=108 * g.N); self.neuve = 1; self.vue = None      # vue : seuil et opacite, si la scene a une peau fine
 
     def va(self, nom, forme, image=None, **v):
-        p = self.p[nom]; v = dict(n=self.g.n, nz=self.g.nz, dx=self.g.dx, t00=self.g.u["t00"], o_sol=self.g.u["o_sol"], etire=self.g.etire, etire_z=self.g.etire_z, **v); noms = {k.split(".")[-1]: k for k in p}
+        p = self.p[nom]; v = dict(n=self.g.n, nz=self.g.nz, dx=self.g.dx, t00=self.g.u["t00"], o_sol=self.g.u["o_sol"], frein=self.g.u["frein"], Tmer=self.g.u["Tmer"], repere=self.g.repere, etire=self.g.etire, etire_z=self.g.etire_z, **v); noms = {k.split(".")[-1]: k for k in p}
         for k, x in v.items():
             if "p_" + k in noms: p[noms["p_" + k]] = x
         if image: image.bind_to_image(0, read=False, write=True)

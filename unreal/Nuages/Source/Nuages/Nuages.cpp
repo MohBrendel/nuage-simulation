@@ -122,6 +122,7 @@ public:
 		SHADER_PARAMETER(float, p_creux)
 		SHADER_PARAMETER(float, p_frein)
 		SHADER_PARAMETER(float, p_rappel)
+		SHADER_PARAMETER(float, p_chauffe)
 		SHADER_PARAMETER(FVector2f, p_rayon)
 		SHADER_PARAMETER(float, p_suivi)
 	END_SHADER_PARAMETER_STRUCT()
@@ -308,7 +309,7 @@ struct FNuageSimu
 	void Avance(FRHICommandListImmediate& RHICmdList, double Horloge, bool bVite, FIntVector Camera, FVector3f Soleil, const FNuageRegard& R)
 	{
 		if (Heures.bArret) return;
-		Base.p_sonde = Camera; Base.p_soleil = Soleil;
+		Base.p_sonde = Camera; Base.p_soleil = Soleil; Base.p_chauffe = FMath::Clamp(R.Jour / FMath::Max(FMath::Sin(FMath::DegreesToRadians(Scene.Haut)), .15f), 0.f, 2.5f);      // le soleil du menu chauffe le sol autant qu'il l'eclaire ; la nuit, plus rien
 		FRDGBuilder G(RHICmdList);
 		if (!Tampons[ETAT]) Prepare(G);
 		if (bAttend && Lecture->IsReady())
@@ -808,7 +809,7 @@ FVector ANuages::Eclaire(const FVector& Oeil)
 	// Deux teintes : les bases voient le soleil a travers plus d'air que les sommets
 	auto Direct = [&](float z) { return bLune ? FLinearColor(.014f, .016f, .019f) * Nuit : Traverse(h, z) * 10.f; };      // 10 : l'eclat du soleil de scene.py, celui qui eclaire aussi le ciel et le sol
 	const FLinearColor Voile = FMath::Lerp(FLinearColor(.0012f, .0017f, .0030f), FMath::Lerp(FLinearColor(.115f, .125f, .21f), FLinearColor(.23f, .28f, .37f), FMath::SmoothStep(2.f, 25.f, h)), Jour);
-	const FVector Vers = bLune ? Lune : Soleil;
+	const FVector Vers = bLune ? Lune : Soleil; Regard.Jour = FMath::Max(Soleil.Z, 0.);
 	// L'exposition ne monte jamais au point de bruler un nuage blanc en plein soleil (il renvoie .25 de l'eclairement). 1.2 : la correction de scene.py, moins un tiers de cran
 	const float Blanc = .25f * Direct(3000.f).GetLuminance() + .5f * Voile.GetLuminance();
 	for (TActorIterator<APostProcessVolume> P(GetWorld()); P; ++P) P->Settings.AutoExposureMinBrightness = FMath::Max(FMath::Log2(FMath::Max(Blanc, 1e-4f)) + 1.2f, .6f);

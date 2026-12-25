@@ -288,7 +288,7 @@ def simule(bavard=True, **modifs):
     if ctx and (c.CARTE == 2 or not any(m in ctx.info["GL_RENDERER"] for m in ("llvmpipe", "softpipe"))):         # une carte simulee par le processeur serait plus lente que nuage.c
         nul = np.zeros((n, n), np.float32)
         gpu = carte.Carte(ctx, etat, (rf, rff, tv0, exf, pf, froid, eponge, u0, v0, th0 - t00, q0), (chaleur, vapeur, mouille, Ts, profond, capacite, nul) if jour else (chaleur, vapeur, plaine, nul, nul, nul + 1, nul), sol, nz, n, H,
-                          mer=c.MER is not None, etire=c.ETIRE, etire_z=c.ETIRE_Z, pression=c.CREUX, frein=c.FREIN, rayon=tuple(map(float, c.RAYONNEMENT)), rappel=1 / (3600 * c.RAPPEL) if c.RAPPEL else 0., dx=d, t00=t00, force=c.PLUIE, seuil=c.SEUIL_PLUIE * 1e-3, echelle=c.ECHELLE, Tmer=0. if c.MER is None else c.MER + 273.15, diffus=0.)
+                          mer=c.MER is not None, etire=c.ETIRE, etire_z=c.ETIRE_Z, pression=c.CREUX, frein=c.FREIN, rayon=tuple(map(float, c.RAYONNEMENT)), rappel=1 / (3600 * c.RAPPEL) if c.RAPPEL else 0., chauffe=1., dx=d, t00=t00, force=c.PLUIE, seuil=c.SEUIL_PLUIE * 1e-3, echelle=c.ECHELLE, Tmer=0. if c.MER is None else c.MER + 273.15, diffus=0.)
         if bavard: print("Calcul sur la carte graphique :", ctx.info["GL_RENDERER"], flush=True)
     else: gpu = None
     if c.ETIRE or c.SONDAGE: sys.exit("ETIRE et SONDAGE ne servent que pour Unreal : unreal/exporte.py.")

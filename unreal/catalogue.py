@@ -23,13 +23,13 @@ SC = dict(AIR, LARGEUR=6400, RESOLUTION=192, HAUTEUR=1600, CHALEUR_SOL=15, EVAPO
 
 SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
     "cumulus": ("Cumulus", "Beau temps : des bulles d'air chaud s'élèvent et se condensent", None,
-                dict(LARGEUR=12800, RESOLUTION=128, HAUTEUR=5120, RAYON_CHAUD=1e7, CHALEUR_SOL=260, EVAPORATION_SOL=160, HUMIDITE_SOL=62, HUMIDITE_ALTITUDE=45, STABILITE=4.5, INVERSION=1.5, PLUIE=1),
+                dict(LARGEUR=12800, RESOLUTION=160, HAUTEUR=5120, RAYON_CHAUD=1e7, CHALEUR_SOL=260, EVAPORATION_SOL=160, HUMIDITE_SOL=62, HUMIDITE_ALTITUDE=45, STABILITE=4.5, INVERSION=1.5, PLUIE=1),
                 dict(vapeur=0.15, formation=26, tuiles=7, camera=(-5000, 0, 350), regard=(0, 13), soleil=(38, 130), bourgeons=.45)),
     "averse": ("Cumulus congestus", "Il grandit d'un coup, puis se vide en rideaux de pluie", "orage",
-               dict(LARGEUR=30000, RESOLUTION=128, ETIRE=4, HAUTEUR=9600, STABILITE=4.3, INVERSION=1, BULLE=1.6, RAYON_CHAUD=6000, CHALEUR_SOL=200, EVAPORATION_SOL=130, CISAILLEMENT=8), dict(vapeur=0.1, formation=11, camera=(-11000, -2000, 300), regard=(8, 14), soleil=(24, 130))),
+               dict(LARGEUR=30000, RESOLUTION=160, ETIRE=4, HAUTEUR=9600, STABILITE=4.3, INVERSION=1, BULLE=1.6, RAYON_CHAUD=6000, CHALEUR_SOL=200, EVAPORATION_SOL=130, CISAILLEMENT=8), dict(vapeur=0.1, formation=11, camera=(-11000, -2000, 300), regard=(8, 14), soleil=(24, 130))),
     "orage": ("Cumulonimbus", "Une tour, une enclume, la foudre et la grêle", "orage",
-              dict(LARGEUR=54000, RESOLUTION=144, ETIRE=4, HAUTEUR=13700, BULLE=2, RAYON_CHAUD=9000, CHALEUR_SOL=200, EVAPORATION_SOL=120, CISAILLEMENT=7), dict(formation=20, camera=(-3000, -27000, 500), regard=(86, 12), soleil=(26, 215))),
-    "supercellule": ("Supercellule", "L'orage entier tourne sur lui-même", "supercellule", dict(LARGEUR=54000, RESOLUTION=128, ETIRE=4, CREUX=1), dict(formation=25, camera=(-6000, -31000, 500), regard=(80, 13), soleil=(16, 205))),
+              dict(LARGEUR=54000, RESOLUTION=192, ETIRE=4, HAUTEUR=13700, BULLE=2, RAYON_CHAUD=9000, CHALEUR_SOL=200, EVAPORATION_SOL=120, CISAILLEMENT=7), dict(formation=20, camera=(-3000, -27000, 500), regard=(86, 12), soleil=(26, 215))),
+    "supercellule": ("Supercellule", "L'orage entier tourne sur lui-même", "supercellule", dict(LARGEUR=54000, RESOLUTION=160, ETIRE=6, ETIRE_Z=2.5, CREUX=1, FREIN=.01), dict(formation=40, suivi=2500, camera=(-6000, -31000, 500), regard=(80, 13), soleil=(16, 205))),
     "tornade": ("Tornade", "Le tourbillon se resserre, la pression chute et le nuage descend", "tornade",      # mailles de 30 m au coeur ; a 20 m (RESOLUTION=144) le tourbillon est plus turbulent et la trompe plus tardive. Air humide : base basse. Frottement de Roberts et Xue 2017
                 dict(RESOLUTION=96, ETIRE=6, ETIRE_Z=3, CREUX=1, FREIN=.01, CISAILLEMENT=10, CHALEUR_SOL=40, EVAPORATION_SOL=100, HUMIDITE_SOL=83),
                 dict(formation=10, vitesse=1.5, suivi=1000, camera=(-1500, -500, 70), regard=(18, 12), soleil=(18, 150), bourgeons=.7)),

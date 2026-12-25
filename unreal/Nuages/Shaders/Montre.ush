@@ -167,7 +167,9 @@ float couvre(float3 f) {                                    // couverture en un 
   // Pluie, grele et neige au-dessus retiennent bien plus de lumiere que le nuage seul : la base d'un orage est sombre
   for (int h = 0; h < 6; h++) { float vers = couche(ici + float(h*h)*.6*saut); int z = min(int(vers + .001), p_nz-1), m = I(z, c.y, c.x); dessus += (h > 0 ? couvre(float3(float2(c.xy), vers)) : 0.)*min(p_vue.y*p_dx*saut/110., 1.) + 170.*r(z)*max(b_s[5*t+m] + b_s[6*t+m], 0.); }
   tau *= 1. + .25*min(dessus, 8.);
-  image[fil] = float4(log2(1. + tau), (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(c.z)*b_s[5*t+o], 1e-9), 1.1364), .81)), exp(-.42*dessus), S);
+  // Au-dela de 20 m/s au ras du sol, le vent arrache la poussiere ; les ascendances la portent plus haut. Rangee en negatif, a la place de la pluie
+  float2 ras = float2(champ(0,0,c.y,c.x), champ(1,0,c.y,c.x)) + p_repere; float arrache = p_frein > 0. && p_Tmer <= 0. ? saturate((length(ras) - 20.)/35.) : 0., poussiere = arrache <= 0. ? 0. : .012*arrache*arrache*exp(-ici*p_dx/(50. + 14.*max(champ(2,c.z,c.y,c.x), 0.)));
+  image[fil] = float4(log2(1. + tau), (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(c.z)*b_s[5*t+o], 1e-9), 1.1364), .81)) - poussiere, exp(-.42*dessus), S);
 #endif
 }
 #endif
