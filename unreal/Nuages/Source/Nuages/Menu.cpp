@@ -28,6 +28,10 @@ namespace
 		return SNew(STextBlock).Text(FText::FromString(Texte)).Font(FCoreStyle::GetDefaultFontStyle("Regular", Taille)).ColorAndOpacity(FSlateColor(Couleur)).AutoWrapText(true);
 	}
 
+	TSharedRef<STextBlock> Titre(const FString& Texte) { return Mot(Texte, 11, Clair); }
+
+	FString Virgule(const FString& Nombre) { return Nombre.Replace(TEXT("."), TEXT(",")); }
+
 	/** Nom, valeur ecrite, et curseur. Lit rend une position de 0 a 1, Regle la recoit. */
 	TSharedRef<SWidget> Curseur(const FString& Nom, TFunction<FString()> Ecrit, TFunction<float()> Lit, TFunction<void(float)> Regle)
 	{
@@ -36,7 +40,7 @@ namespace
 			[
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().FillWidth(1.f)[ Mot(Nom, 10, Clair) ]
-				+ SHorizontalBox::Slot().AutoWidth()[ SNew(STextBlock).Text_Lambda([Ecrit] { return FText::FromString(Ecrit()); }).Font(FCoreStyle::GetDefaultFontStyle("Mono", 9)).ColorAndOpacity(FSlateColor(Moyen)) ]
+				+ SHorizontalBox::Slot().AutoWidth()[ SNew(STextBlock).Text_Lambda([Ecrit] { return FText::FromString(Virgule(Ecrit())); }).Font(FCoreStyle::GetDefaultFontStyle("Mono", 9)).ColorAndOpacity(FSlateColor(Moyen)) ]
 			]
 			+ SVerticalBox::Slot().AutoHeight()
 			[
@@ -51,8 +55,27 @@ namespace
 		return Style;
 	}
 
-	/** Un titre, puis des boutons cote a cote. Est : allume ou non ; Clique : ce qu'il change. */
-	TSharedRef<SWidget> Boutons(const FString& Titre, const TArray<FString>& Noms, TFunction<bool(int32)> Est, TFunction<void(int32)> Clique)
+	/** Une case a cocher et son nom. */
+	TSharedRef<SWidget> Case(const FString& Nom, TFunction<bool()> Est, TFunction<void()> Clique)
+	{
+		static const FSlateRoundedBoxBrush Plein(Accent, 4.f), Bord(FLinearColor(.16f, .165f, .17f), 4.f), Fond(FLinearColor(.012f, .0125f, .0135f), 2.f);
+		return SNew(SButton).ButtonStyle(&Bouton()).IsFocusable(false).ContentPadding(FMargin(0.f)).OnClicked_Lambda([Clique] { Clique(); return FReply::Handled(); })
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 8.f, 8.f, 8.f)
+			[
+				SNew(SBox).WidthOverride(16.f).HeightOverride(16.f)
+				[
+					SNew(SBorder).Padding(FMargin(2.f)).BorderImage_Lambda([Est]() -> const FSlateBrush* { return Est() ? &Plein : &Bord; })
+					[ SNew(SBorder).BorderImage(&Fond).Visibility_Lambda([Est] { return Est() ? EVisibility::Hidden : EVisibility::HitTestInvisible; }) ]
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ SNew(STextBlock).Text(FText::FromString(Nom)).Font(FCoreStyle::GetDefaultFontStyle("Regular", 10)).ColorAndOpacity(FSlateColor(Clair)) ]
+		];
+	}
+
+	/** Un titre, puis des boutons cote a cote : un seul choix a la fois. Est : allume ou non ; Clique : ce qu'il change ; Voit : lesquels proposer. */
+	TSharedRef<SWidget> Boutons(const FString& Titre_, const TArray<FString>& Noms, TFunction<bool(int32)> Est, TFunction<void(int32)> Clique, TFunction<bool(int32)> Voit = [](int32) { return true; })
 	{
 		static const FSlateRoundedBoxBrush Choisi(FLinearColor(.075f, .076f, .080f), 6.f), Libre(FLinearColor(.022f, .0225f, .024f), 6.f);
 		TSharedRef<SWrapBox> Rang = SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(4.f, 4.f));
@@ -60,14 +83,14 @@ namespace
 		{
 			Rang->AddSlot()
 			[
-				SNew(SButton).ButtonStyle(&Bouton()).IsFocusable(false).ContentPadding(FMargin(0.f)).OnClicked_Lambda([Clique, I] { Clique(I); return FReply::Handled(); })
+				SNew(SButton).ButtonStyle(&Bouton()).IsFocusable(false).ContentPadding(FMargin(0.f)).Visibility_Lambda([Voit, I] { return Voit(I) ? EVisibility::Visible : EVisibility::Collapsed; }).OnClicked_Lambda([Clique, I] { Clique(I); return FReply::Handled(); })
 				[
 					SNew(SBorder).Padding(FMargin(8.f, 4.f)).BorderImage_Lambda([Est, I]() -> const FSlateBrush* { return Est(I) ? &Choisi : &Libre; })
 					[ SNew(STextBlock).Text(FText::FromString(Noms[I])).Font(FCoreStyle::GetDefaultFontStyle("Regular", 10)).ColorAndOpacity_Lambda([Est, I] { return FSlateColor(Est(I) ? Clair : Moyen); }) ]
 				]
 			];
 		}
-		return SNew(SVerticalBox) + SVerticalBox::Slot().AutoHeight().Padding(0.f, 16.f, 0.f, 8.f)[ Mot(Titre, 9, Moyen) ] + SVerticalBox::Slot().AutoHeight()[ Rang ];
+		return SNew(SVerticalBox) + SVerticalBox::Slot().AutoHeight().Padding(0.f, 16.f, 0.f, 8.f)[ Mot(Titre_, 9, Moyen) ] + SVerticalBox::Slot().AutoHeight()[ Rang ];
 	}
 
 	const TCHAR* Grandeurs[8] = { TEXT("Aucune"), TEXT("Température"), TEXT("Écart de température"), TEXT("Vent"), TEXT("Pression"), TEXT("Humidité"), TEXT("Montée de l'air"), TEXT("Eau et glace") };
@@ -90,18 +113,21 @@ namespace
 			+ SVerticalBox::Slot().AutoHeight()[ Boutons(TEXT("Montrer"), { TEXT("Tout le volume"), TEXT("Des coupes") }, [A](int32 I) { return A.IsValid() && ((A->Science.Coupes & 8) != 0) == (I == 0); }, [A](int32 I) { if (A.IsValid()) A->Science.Coupes = (A->Science.Coupes & 7) | (I == 0 ? 8 : 0); }) ]
 			+ SVerticalBox::Slot().AutoHeight()[ Boutons(TEXT("Affichage"), { TEXT("Dans le ciel"), TEXT("En vue séparée") }, [A](int32 I) { return A.IsValid() && ((A->Science.Coupes >> 2) & 1) == I; }, [A](int32 I) { if (A.IsValid()) A->Science.Coupes = (A->Science.Coupes & 11) | (I << 2); }) ]
 			+ SVerticalBox::Slot().AutoHeight()[ Si(false, SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight()[ Boutons(TEXT("Coupes"), { TEXT("Horizontale"), TEXT("Verticale") }, Allume(&FNuageScience::Coupes), Bascule(&FNuageScience::Coupes)) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Case(TEXT("Coupe horizontale"), [Allume] { return Allume(&FNuageScience::Coupes)(0); }, [Bascule] { Bascule(&FNuageScience::Coupes)(0); }) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Case(TEXT("Coupe verticale"), [Allume] { return Allume(&FNuageScience::Coupes)(1); }, [Bascule] { Bascule(&FNuageScience::Coupes)(1); }) ]
 			+ SVerticalBox::Slot().AutoHeight()[ Curseur(TEXT("Altitude"), Ecrit([](const ANuages& N) { return FString::Printf(TEXT("%.0f m"), N.Science.Altitude); }), Lit([](const ANuages& N) { return FMath::Sqrt(FMath::Max(N.Science.Altitude - N.Plancher, 0.f) / (N.Plafond - N.Plancher)); }), Regle([](ANuages& N, float V) { N.Science.Altitude = FMath::Lerp(N.Plancher, N.Plafond, V * V); })) ]
 			+ SVerticalBox::Slot().AutoHeight()[ Curseur(TEXT("Position de la verticale"), Ecrit([](const ANuages& N) { return FString::Printf(TEXT("%+.1f km"), N.Science.Position * .001f); }), Lit([](const ANuages& N) { const float X = N.Science.Position / N.Demi; return .5f + .5f * FMath::Sign(X) * FMath::Sqrt(FMath::Abs(X)); }), Regle([](ANuages& N, float V) { const float X = 2.f * V - 1.f; N.Science.Position = X * FMath::Abs(X) * N.Demi; })) ]) ]
 			+ SVerticalBox::Slot().AutoHeight()[ Curseur(TEXT("Zoom de la vue séparée"), Ecrit([](const ANuages& N) { return FString::Printf(TEXT("× %.1f"), N.Science.Zoom); }), Lit([](const ANuages& N) { return FMath::Loge(N.Science.Zoom) / FMath::Loge(20.f); }), Regle([](ANuages& N, float V) { N.Science.Zoom = FMath::Pow(20.f, V); })) ]
-			+ SVerticalBox::Slot().AutoHeight()[ Boutons(TEXT("Nuage"), { TEXT("Gardé"), TEXT("Caché") }, [A](int32 I) { return A.IsValid() && A->Science.bNuage == (I == 0); }, [A](int32 I) { if (A.IsValid()) A->Science.bNuage = I == 0; }) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Case(TEXT("Garder le nuage"), [A] { return A.IsValid() && A->Science.bNuage; }, [A] { if (A.IsValid()) A->Science.bNuage = !A->Science.bNuage; }) ]
 			+ SVerticalBox::Slot().AutoHeight()[ Boutons(TEXT("Couleur de l'air"), Noms, Pris(&FNuageScience::Grandeur), Prend(&FNuageScience::Grandeur)) ]
 			+ SVerticalBox::Slot().AutoHeight()[ Si(false, Boutons(TEXT("Vent"), { TEXT("Rien"), TEXT("Flèches"), TEXT("Lignes de courant") }, Pris(&FNuageScience::Vecteurs), Prend(&FNuageScience::Vecteurs))) ]
 			+ SVerticalBox::Slot().AutoHeight()[ Si(true, Boutons(TEXT("Vent"), { TEXT("Rien"), TEXT("Lignes partout") }, [A](int32 I) { return A.IsValid() && (A->Science.Vecteurs > 0) == (I == 1); }, [A](int32 I) { if (A.IsValid()) A->Science.Vecteurs = 2 * I; })) ]
 			+ SVerticalBox::Slot().AutoHeight()[ Si(true, Curseur(TEXT("Nombre de lignes"), Ecrit([](const ANuages& N) { return FString::Printf(TEXT("%.0f"), N.Science.Densite * 12544.f); }), Lit([](const ANuages& N) { return N.Science.Densite; }), Regle([](ANuages& N, float V) { N.Science.Densite = V; }))) ]
-			+ SVerticalBox::Slot().AutoHeight()[ Boutons(TEXT("Par-dessus"), { TEXT("Pression"), TEXT("Bord du nuage") }, Allume(&FNuageScience::Couches), Bascule(&FNuageScience::Couches)) ];
+			+ SVerticalBox::Slot().AutoHeight()[ SNew(SBox).Padding(FMargin(0.f, 16.f, 0.f, 0.f))[ Mot(TEXT("Superposer"), 9, Moyen) ] ]
+			+ SVerticalBox::Slot().AutoHeight()[ Case(TEXT("Pression"), [Allume] { return Allume(&FNuageScience::Couches)(0); }, [Bascule] { Bascule(&FNuageScience::Couches)(0); }) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Case(TEXT("Bord du nuage"), [Allume] { return Allume(&FNuageScience::Couches)(1); }, [Bascule] { Bascule(&FNuageScience::Couches)(1); }) ];
 		return SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight()[ Boutons(TEXT("Vue scientifique (V)"), { TEXT("Cachée"), TEXT("Montrée") }, [A](int32 I) { return A.IsValid() && A->VoitScience() == (I == 1); }, [A](int32 I) { if (A.IsValid() && A->VoitScience() != (I == 1)) A->OuvreScience(); }) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Case(TEXT("Vue scientifique (V)"), [A] { return A.IsValid() && A->VoitScience(); }, [A] { if (A.IsValid()) A->OuvreScience(); }) ]
 			+ SVerticalBox::Slot().AutoHeight()[ Reglages ];
 	}
 }
@@ -123,6 +149,32 @@ namespace
 		static const FSlateRoundedBoxBrush Plein(FLinearColor(.075f, .076f, .080f), 6.f);
 		return SNew(SButton).ButtonStyle(&Bouton()).IsFocusable(false).ContentPadding(FMargin(0.f)).Visibility_Lambda([Voit] { return Voit() ? EVisibility::Visible : EVisibility::Collapsed; }).OnClicked_Lambda([Fait] { Fait(); return FReply::Handled(); })
 			[ SNew(SBorder).Padding(FMargin(12.f, 8.f)).BorderImage(&Plein)[ Mot(Texte, 10, Clair) ] ];
+	}
+
+	/** Le soleil a la main, ou l'heure, la date et le lieu qui le placent. */
+	TSharedRef<SWidget> PanneauCiel(TWeakObjectPtr<ANuages> A)
+	{
+		auto Un = [A](bool bJournee, const FString& Nom, TFunction<FString(const ANuages&)> Ecrit, TFunction<float(const ANuages&)> Lit, TFunction<void(ANuages&, float)> Regle)
+		{
+			return SNew(SBox).Visibility_Lambda([A, bJournee] { return A.IsValid() && A->bJournee == bJournee ? EVisibility::Visible : EVisibility::Collapsed; })
+				[ Curseur(Nom, [A, Ecrit] { return A.IsValid() ? Ecrit(*A) : FString(); }, [A, Lit] { return A.IsValid() ? FMath::Clamp(Lit(*A), 0.f, 1.f) : 0.f; }, [A, Regle](float V) { if (A.IsValid()) Regle(*A, V); }) ];
+		};
+		auto Date = [](const ANuages& N)
+		{
+			static const TCHAR* Mois[12] = { TEXT("janvier"), TEXT("février"), TEXT("mars"), TEXT("avril"), TEXT("mai"), TEXT("juin"), TEXT("juillet"), TEXT("août"), TEXT("septembre"), TEXT("octobre"), TEXT("novembre"), TEXT("décembre") }; static const int32 Longs[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+			int32 Jour = FMath::Clamp(int32(N.JourAnnee), 0, 364), M = 0; while (Jour >= Longs[M]) Jour -= Longs[M++]; return FString::Printf(TEXT("%d %s"), Jour + 1, Mois[M]);
+		};
+		return SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 8.f, 0.f, 0.f)[ Case(TEXT("Heure et saisons"), [A] { return A.IsValid() && A->bJournee; }, [A] { if (A.IsValid()) A->bJournee = !A->bJournee; }) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Un(false, TEXT("Hauteur du soleil"), [](const ANuages& N) { return FString::Printf(TEXT("%.0f°"), N.HautSoleil); }, [](const ANuages& N) { return (N.HautSoleil + 20.f) / 100.f; }, [](ANuages& N, float V) { N.HautSoleil = V * 100.f - 20.f; }) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Un(false, TEXT("Direction du soleil"), [](const ANuages& N) { return FString::Printf(TEXT("%.0f°"), N.CapSoleil); }, [](const ANuages& N) { return N.CapSoleil / 360.f; }, [](ANuages& N, float V) { N.CapSoleil = V * 360.f; }) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Un(true, TEXT("Heure"), [](const ANuages& N) { const int32 T = int32(N.Heure * 60.f); return FString::Printf(TEXT("%d h %02d"), T / 60 % 24, T % 60); }, [](const ANuages& N) { return N.Heure / 24.f; }, [](ANuages& N, float V) { N.Heure = FMath::Min(V * 24.f, 23.99f); }) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Un(true, TEXT("Un jour dure"), [](const ANuages& N) { return N.DureeJour < 60.f ? FString::Printf(TEXT("%.0f min"), N.DureeJour) : FString(TEXT("l'heure du nuage")); }, [](const ANuages& N) { return FMath::Loge(N.DureeJour) / FMath::Loge(60.f); }, [](ANuages& N, float V) { N.DureeJour = V > .985f ? 60.f : FMath::Min(FMath::RoundToFloat(FMath::Pow(60.f, V)), 59.f); }) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Un(true, TEXT("Date"), Date, [](const ANuages& N) { return N.JourAnnee / 365.f; }, [](ANuages& N, float V) { N.JourAnnee = FMath::Min(V * 365.f, 364.9f); }) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Un(true, TEXT("Une saison dure"), [](const ANuages& N) { return N.DureeSaison < .5f ? FString(TEXT("date fixe")) : FString::Printf(TEXT("%.0f jours"), N.DureeSaison); }, [](const ANuages& N) { return N.DureeSaison / 30.f; }, [](ANuages& N, float V) { N.DureeSaison = FMath::RoundToFloat(V * 30.f); }) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Un(true, TEXT("Latitude"), [](const ANuages& N) { return FString::Printf(TEXT("%.0f° %s"), FMath::Abs(N.Latitude), N.Latitude < 0.f ? TEXT("sud") : TEXT("nord")); }, [](const ANuages& N) { return .5f + N.Latitude / 130.f; }, [](ANuages& N, float V) { N.Latitude = FMath::RoundToFloat(V * 130.f - 65.f); }) ]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 16.f, 0.f, 0.f)[ SNew(STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Regular", 9)).ColorAndOpacity(FSlateColor(Moyen)).Visibility_Lambda([A] { return A.IsValid() && A->bJournee ? EVisibility::Visible : EVisibility::Collapsed; })
+				.Text_Lambda([A] { return A.IsValid() ? FText::FromString(FString::Printf(TEXT("Air : %+.0f °C par rapport au plein été. L'air met quelques minutes à suivre la date."), A->Saison())) : FText::GetEmpty(); }) ];
 	}
 
 	/** Le bac a sable : on choisit quoi poser, on clique sur le sol, on regle. */
@@ -161,11 +213,12 @@ namespace
 			[
 				SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(4.f, 4.f))
 				+ SWrapBox::Slot()[ Commande(TEXT("Supprimer"), [Pris] { return Pris() != nullptr; }, [A] { if (A.IsValid()) A->Supprime(); }) ]
-				+ SWrapBox::Slot()[ Commande(TEXT("Tout enlever"), [A] { return A.IsValid() && A->Bac.Num() > 0; }, [A] { if (A.IsValid()) { A->Bac.Reset(); A->Choisi = -1; A->bBacChange = true; } }) ]
+				+ SWrapBox::Slot()[ Commande(TEXT("Tout enlever"), [A] { return A.IsValid() && A->Bac.Num() > 0; }, [A] { if (A.IsValid()) A->Vide(); }) ]
+				+ SWrapBox::Slot()[ Commande(TEXT("Remettre"), [A] { return A.IsValid() && A->Enleves.Num() > 0; }, [A] { if (A.IsValid()) A->Remet(); }) ]
 				+ SWrapBox::Slot()[ Commande(TEXT("Recommencer l'air"), [] { return true; }, [A] { if (A.IsValid()) A->ChangeScene(FString(A->Depart)); }) ]
 			];
 		return SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight()[ Boutons(TEXT("Bac à sable"), { TEXT("Ouvrir") }, [A](int32) { return A.IsValid() && A->bTerre; }, [A](int32) { if (A.IsValid() && !A->bTerre) A->ChangeScene(TEXT("bac")); }) ]
+			+ SVerticalBox::Slot().AutoHeight()[ SNew(SBox).Padding(FMargin(0.f, 8.f, 0.f, 0.f))[ Commande(TEXT("Ouvrir le bac à sable"), [A] { return A.IsValid() && !A->bTerre; }, [A] { if (A.IsValid()) A->ChangeScene(TEXT("bac")); }) ] ]
 			+ SVerticalBox::Slot().AutoHeight()[ Corps ];
 	}
 
@@ -176,7 +229,7 @@ namespace
 		auto Sert = [A](const FString& Cle) { return A.IsValid() && A->Atelier.Contains(Cle); };
 		for (const FNuageCurseur& R : A->Curseurs)
 		{
-			if (R.Groupe != Groupe) { Liste->AddSlot().Padding(0.f, Groupe.IsEmpty() ? 0.f : 24.f, 8.f, 0.f)[ Mot(R.Groupe, 9, Moyen) ]; Groupe = R.Groupe; }
+			if (R.Groupe != Groupe) { Liste->AddSlot().Padding(0.f, Groupe.IsEmpty() ? 0.f : 24.f, 8.f, 0.f)[ Titre(R.Groupe) ]; Groupe = R.Groupe; }
 			const bool bLog = R.Min > 0.f && R.Max / R.Min > 100.f;
 			Liste->AddSlot().Padding(0.f, 0.f, 8.f, 0.f)
 			[
@@ -193,7 +246,7 @@ namespace
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 16.f, 0.f, 4.f)[ SNew(STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Mono", 9)).ColorAndOpacity_Lambda([A] { return FSlateColor(A.IsValid() && Mailles(*A).X > 12.f ? Accent : Moyen); }).Text_Lambda([A]
 			{
 				if (!A.IsValid()) return FText::GetEmpty();
-				const FVector2f M = Mailles(*A); return FText::FromString(FString::Printf(TEXT("Mailles de %.0f m au centre, %.1f millions, %.1f Go%s"), M.Y, M.X, M.X * .41f, M.X > 12.f ? TEXT(" : trop pour la carte") : TEXT("")));
+				const FVector2f M = Mailles(*A); return FText::FromString(Virgule(FString::Printf(TEXT("Mailles de %.0f m au centre, %.1f millions, %.1f Go%s"), M.Y, M.X, M.X * .41f, M.X > 12.f ? TEXT(" : trop pour la carte") : TEXT(""))));
 			}) ]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 8.f, 0.f, 8.f)[ SNew(SEditableTextBox).HintText(FText::FromString(TEXT("Nom de la scène"))).Text_Lambda([A] { return A.IsValid() ? FText::FromString(A->NomScene) : FText::GetEmpty(); }).OnTextChanged_Lambda([A](const FText& T) { if (A.IsValid()) A->NomScene = T.ToString().Left(40); }) ]
 			+ SVerticalBox::Slot().AutoHeight()
@@ -205,11 +258,10 @@ namespace
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 12.f, 0.f, 0.f)[ SNew(SProgressBar).Percent_Lambda([A] { return TOptional<float>(A.IsValid() ? FMath::Max(A->Progres, 0.f) : 0.f); }).FillColorAndOpacity(FSlateColor(Accent)).Visibility_Lambda([A] { return A.IsValid() && A->Travaille() ? EVisibility::Visible : EVisibility::Collapsed; }) ]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 8.f, 0.f, 0.f)[ SNew(STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Regular", 9)).ColorAndOpacity_Lambda([A] { return FSlateColor(A.IsValid() && A->Progres < 0.f ? Accent : Moyen); }).Text_Lambda([A] { return A.IsValid() ? FText::FromString(A->Etat) : FText::GetEmpty(); }) ];
-		auto Ouvert = [A] { return A.IsValid() && A->bAtelier ? EVisibility::Visible : EVisibility::Collapsed; };
 		return SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight()[ Boutons(TEXT("Atelier : créer une scène"), { TEXT("Fermé"), TEXT("Ouvert") }, [A](int32 I) { return A.IsValid() && A->bAtelier == (I == 1); }, [A](int32 I) { if (A.IsValid()) A->bAtelier = I == 1; }) ]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 16.f, 0.f, 0.f)[ SNew(SBox).MaxDesiredHeight(560.f).Visibility_Lambda(Ouvert)[ Liste ] ]
-			+ SVerticalBox::Slot().AutoHeight()[ SNew(SBox).Visibility_Lambda(Ouvert)[ Bas ] ];
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 8.f, 0.f, 16.f)[ Mot(TEXT("Change l'air de la scène ouverte et génère la tienne."), 9, Moyen) ]
+			+ SVerticalBox::Slot().AutoHeight()[ SNew(SBox).MaxDesiredHeight(560.f)[ Liste ] ]
+			+ SVerticalBox::Slot().AutoHeight()[ Bas ];
 	}
 }
 
@@ -246,7 +298,7 @@ TSharedRef<SWidget> NuagesScience(ANuages* Nuages, UTextureRenderTarget2D* Toile
 			if (!A.IsValid()) return FText::GetEmpty();
 			const int32 G = A->Science.Grandeur; float Bas = A->Bornes.X, Haut = A->Bornes.Y;
 			if (G == 2 || G == 4 || G == 6) { Haut = FMath::Max(FMath::Abs(Bas), FMath::Abs(Haut)); Bas = -Haut; }      // comme Science.usf : zero au milieu
-			const float V = FMath::Lerp(Bas, Haut, Part); return FText::FromString(FMath::Abs(Haut - Bas) < 10.f ? FString::Printf(TEXT("%.1f"), V) : FString::Printf(TEXT("%.0f"), V));
+			const float V = FMath::Lerp(Bas, Haut, Part); return FText::FromString(FMath::Abs(Haut - Bas) < 10.f ? Virgule(FString::Printf(TEXT("%.1f"), V)) : FString::Printf(TEXT("%.0f"), V));
 		});
 	};
 	return SNew(SOverlay).Visibility(EVisibility::HitTestInvisible)
@@ -256,7 +308,7 @@ TSharedRef<SWidget> NuagesScience(ANuages* Nuages, UTextureRenderTarget2D* Toile
 			SNew(SBorder).BorderImage(&Fond).Padding(FMargin(16.f, 12.f))
 			[
 				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Mono", 10)).ColorAndOpacity(FSlateColor(Clair)).Text_Lambda([A] { return A.IsValid() ? FText::FromString(A->MesureIci()) : FText::GetEmpty(); }) ]
+				+ SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Mono", 10)).ColorAndOpacity(FSlateColor(Clair)).Text_Lambda([A] { return A.IsValid() ? FText::FromString(Virgule(A->MesureIci())) : FText::GetEmpty(); }) ]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 12.f, 0.f, 0.f)
 				[
 					SNew(SVerticalBox).Visibility_Lambda([A] { return A.IsValid() && A->Science.Grandeur > 0 ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
@@ -279,7 +331,7 @@ TSharedRef<SWidget> NuagesScience(ANuages* Nuages, UTextureRenderTarget2D* Toile
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 4.f, 0.f, 0.f)
 				[
 					SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 9)).ColorAndOpacity(FSlateColor(Moyen)).Visibility_Lambda([A] { return A.IsValid() && (A->Science.Couches & 1) != 0 ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-					.Text_Lambda([A] { if (!A.IsValid()) return FText::GetEmpty(); const float Pas = PasRond(A->Bornes.Z); return FText::FromString((A->Science.Coupes & 8) != 0 ? FString::Printf(TEXT("Pression : une surface tous les %g hPa, violette si elle est basse, blanche si elle est haute"), Pas) : FString::Printf(TEXT("Pression : une ligne tous les %g hPa"), Pas)); })
+					.Text_Lambda([A] { if (!A.IsValid()) return FText::GetEmpty(); const float Pas = PasRond(A->Bornes.Z); return FText::FromString(Virgule((A->Science.Coupes & 8) != 0 ? FString::Printf(TEXT("Pression : une surface tous les %g hPa, violette si elle est basse, blanche si elle est haute"), Pas) : FString::Printf(TEXT("Pression : une ligne tous les %g hPa"), Pas))); })
 				]
 			]
 		];
@@ -287,7 +339,7 @@ TSharedRef<SWidget> NuagesScience(ANuages* Nuages, UTextureRenderTarget2D* Toile
 
 TSharedRef<SWidget> NuagesMenu(ANuages* Nuages)
 {
-	static const FSlateColorBrush Fond(FLinearColor(.012f, .0125f, .0135f, .94f));
+	static const FSlateColorBrush Fond(FLinearColor(.012f, .0125f, .0135f, .94f)), Filet(Accent), Vide(FLinearColor::Transparent);
 	static const FSlateRoundedBoxBrush Choisi(FLinearColor(.055f, .056f, .060f), 6.f), Rien(FLinearColor::Transparent, 6.f);
 	TWeakObjectPtr<ANuages> A = Nuages;
 
@@ -296,18 +348,22 @@ TSharedRef<SWidget> NuagesMenu(ANuages* Nuages)
 	FString Groupe;
 	for (const FNuageChoix& C : Nuages->Choix)
 	{
-		if (C.Groupe != Groupe) { Liste->AddSlot().Padding(12.f, Groupe.IsEmpty() ? 0.f : 20.f, 0.f, 8.f)[ Mot(C.Groupe, 9, Moyen) ]; Groupe = C.Groupe; }
+		if (C.Cle == TEXT("bac")) continue;      // il a son onglet
+		if (C.Groupe != Groupe) { Liste->AddSlot().Padding(12.f, Groupe.IsEmpty() ? 0.f : 24.f, 0.f, 8.f)[ Titre(C.Groupe) ]; Groupe = C.Groupe; }
 		auto Ici = [A, Cle = C.Cle] { return A.IsValid() && A->Depart == Cle; };
 		Liste->AddSlot().Padding(0.f, 0.f, 8.f, 2.f)
 		[
 			SNew(SButton).ButtonStyle(&Bouton()).IsFocusable(false).ContentPadding(FMargin(0.f)).OnClicked_Lambda([A, Cle = C.Cle] { if (A.IsValid()) A->ChangeScene(Cle); return FReply::Handled(); })
 			[
-				SNew(SBorder).Padding(FMargin(12.f, 8.f)).BorderImage_Lambda([Ici]() -> const FSlateBrush* { return Ici() ? &Choisi : &Rien; })
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth()[ SNew(SBox).WidthOverride(2.f)[ SNew(SBorder).BorderImage_Lambda([Ici]() -> const FSlateBrush* { return Ici() ? &Filet : &Vide; }) ] ]
+				+ SHorizontalBox::Slot().FillWidth(1.f)
+				[ SNew(SBorder).Padding(FMargin(12.f, 8.f)).BorderImage_Lambda([Ici]() -> const FSlateBrush* { return Ici() ? &Choisi : &Rien; })
 				[
 					SNew(SVerticalBox)
 					+ SVerticalBox::Slot().AutoHeight()[ Mot(C.Titre, 11, Clair) ]
 					+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 4.f, 0.f, 0.f)[ SNew(SBox).Visibility_Lambda([Ici] { return Ici() ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })[ Mot(C.Phrase, 9, Moyen) ] ]
-				]
+				] ]
 			]
 		];
 	}
@@ -315,6 +371,10 @@ TSharedRef<SWidget> NuagesMenu(ANuages* Nuages)
 	auto Regle = [A](TFunction<void(ANuages&, float)> F) { return TFunction<void(float)>([A, F](float V) { if (A.IsValid()) F(*A, V); }); };
 	auto Lit = [A](TFunction<float(const ANuages&)> F) { return TFunction<float()>([A, F] { return A.IsValid() ? F(*A) : 0.f; }); };
 	auto Ecrit = [A](TFunction<FString(const ANuages&)> F) { return TFunction<FString()>([A, F] { return A.IsValid() ? F(*A) : FString(); }); };
+	static const int32 Parts[4] = { 100, 125, 150, 200 };
+	// A droite, un panneau a la fois ; recliquer sur son nom le ferme
+	const TSharedRef<SWidget> Onglets = Boutons(TEXT("Réglages"), { TEXT("Ciel"), TEXT("Science"), TEXT("Atelier"), TEXT("Bac à sable") }, [A](int32 I) { return A.IsValid() && A->Onglet == I; }, [A](int32 I) { if (A.IsValid()) A->Onglet = A->Onglet == I ? -1 : I; });
+	auto Page = [A](int32 I, TSharedRef<SWidget> Quoi) { return SNew(SBox).Visibility_Lambda([A, I] { return A.IsValid() && A->Onglet == I ? EVisibility::Visible : EVisibility::Collapsed; })[ Quoi ]; };
 	return SNew(SHorizontalBox)
 	+ SHorizontalBox::Slot().AutoWidth()
 	[
@@ -327,13 +387,11 @@ TSharedRef<SWidget> NuagesMenu(ANuages* Nuages)
 				+ SVerticalBox::Slot().AutoHeight().Padding(12.f, 16.f, 12.f, 0.f)
 				[
 					SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight()[ Mot(TEXT("Soleil"), 9, Moyen) ]
-					+ SVerticalBox::Slot().AutoHeight()[ Curseur(TEXT("Hauteur"), Ecrit([](const ANuages& N) { return FString::Printf(TEXT("%.0f°"), N.HautSoleil); }), Lit([](const ANuages& N) { return (N.HautSoleil + 20.f) / 100.f; }), Regle([](ANuages& N, float V) { N.HautSoleil = V * 100.f - 20.f; })) ]
-					+ SVerticalBox::Slot().AutoHeight()[ Curseur(TEXT("Direction"), Ecrit([](const ANuages& N) { return FString::Printf(TEXT("%.0f°"), N.CapSoleil); }), Lit([](const ANuages& N) { return N.CapSoleil / 360.f; }), Regle([](ANuages& N, float V) { N.CapSoleil = V * 360.f; })) ]
-					+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 20.f, 0.f, 0.f)[ Mot(TEXT("Lecture"), 9, Moyen) ]
-					+ SVerticalBox::Slot().AutoHeight()[ Curseur(TEXT("Vitesse du temps"), Ecrit([](const ANuages& N) { return N.Vitesse < .5f ? FString(TEXT("pause")) : FString::Printf(TEXT("× %.0f"), N.Vitesse); }), Lit([](const ANuages& N) { return FMath::Sqrt(N.Vitesse / 150.f); }), Regle([](ANuages& N, float V) { N.Vitesse = V < .06f ? 0.f : 150.f * V * V; })) ]
+					+ SVerticalBox::Slot().AutoHeight()[ Titre(TEXT("Lecture")) ]
+					+ SVerticalBox::Slot().AutoHeight()[ Curseur(TEXT("Vitesse du temps"), Ecrit([](const ANuages& N) { if (N.Vitesse < .5f) return FString(TEXT("pause")); return N.VitesseVraie < .7f * N.Vitesse ? FString::Printf(TEXT("× %.0f, la carte suit à × %.0f"), N.Vitesse, N.VitesseVraie) : FString::Printf(TEXT("× %.0f"), N.Vitesse); }), Lit([](const ANuages& N) { return FMath::Sqrt(N.Vitesse / 150.f); }), Regle([](ANuages& N, float V) { N.Vitesse = V < .06f ? 0.f : 150.f * V * V; })) ]
 					+ SVerticalBox::Slot().AutoHeight()[ Curseur(TEXT("Son"), Ecrit([](const ANuages& N) { return FString::Printf(TEXT("%.0f %%"), N.Son * 100.f); }), Lit([](const ANuages& N) { return N.Son / 1.5f; }), Regle([](ANuages& N, float V) { N.Son = V * 1.5f; })) ]
 					+ SVerticalBox::Slot().AutoHeight()[ Curseur(TEXT("Netteté"), Ecrit([](const ANuages& N) { return FString::Printf(TEXT("%.0f %%"), N.Nettete * 100.f); }), Lit([](const ANuages& N) { return (N.Nettete - .3f) / .7f; }), Regle([](ANuages& N, float V) { N.RegleNettete(.3f + .7f * V); })) ]
+					+ SVerticalBox::Slot().AutoHeight()[ Boutons(TEXT("Finesse du calcul, sans recommencer le nuage"), { TEXT("Scène"), TEXT("× 1,25"), TEXT("× 1,5"), TEXT("× 2") }, [A](int32 I) { return A.IsValid() && A->Finesse == Parts[I]; }, [A](int32 I) { if (A.IsValid()) A->Affine(Parts[I]); }, [A](int32 I) { return A.IsValid() && A->Finesses.Contains(Parts[I]); }) ]
 					+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 20.f, 0.f, 0.f)
 					[
 						SNew(SHorizontalBox)
@@ -344,16 +402,19 @@ TSharedRef<SWidget> NuagesMenu(ANuages* Nuages)
 			]
 		]
 	]
-	+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(8.f, 0.f, 0.f, 0.f)
+	+ SHorizontalBox::Slot().FillWidth(1.f).HAlign(HAlign_Right).VAlign(VAlign_Top)
 	[
-		SNew(SBox).WidthOverride(300.f)[ SNew(SBorder).BorderImage(&Fond).Padding(FMargin(16.f, 8.f, 16.f, 24.f)).OnMouseButtonDown_Lambda(Garde)[ PanneauDeScience(A) ] ]
-	]
-	+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(8.f, 0.f, 0.f, 0.f)
-	[
-		SNew(SBox).WidthOverride(320.f)[ SNew(SBorder).BorderImage(&Fond).Padding(FMargin(16.f, 8.f, 16.f, 24.f)).OnMouseButtonDown_Lambda(Garde)[ PanneauAtelier(A) ] ]
-	]
-	+ SHorizontalBox::Slot().FillWidth(1.f).HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(8.f, 0.f, 0.f, 0.f)
-	[
-		SNew(SBox).WidthOverride(300.f)[ SNew(SBorder).BorderImage(&Fond).Padding(FMargin(16.f, 8.f, 16.f, 24.f)).OnMouseButtonDown_Lambda(Garde)[ PanneauBac(A) ] ]
+		SNew(SBox).WidthOverride(328.f)
+		[
+			SNew(SBorder).BorderImage(&Fond).Padding(FMargin(16.f, 8.f, 16.f, 24.f)).OnMouseButtonDown_Lambda(Garde)
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()[ Onglets ]
+				+ SVerticalBox::Slot().AutoHeight()[ Page(0, PanneauCiel(A)) ]
+				+ SVerticalBox::Slot().AutoHeight()[ Page(1, PanneauDeScience(A)) ]
+				+ SVerticalBox::Slot().AutoHeight()[ Page(2, PanneauAtelier(A)) ]
+				+ SVerticalBox::Slot().AutoHeight()[ Page(3, PanneauBac(A)) ]
+			]
+		]
 	];
 }

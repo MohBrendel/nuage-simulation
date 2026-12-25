@@ -393,7 +393,7 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
 #define FILS [numthreads(8, 8, 4)]
 
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
-  CELLULE; int t = T(), A = p_nz + 2; b_s[3*t+o] += p_saute.x; b_s[4*t+o] = b_eau[o] + (b_s[4*t+o] - b_eau[o])*p_saute.y;
+  CELLULE; int t = T(), A = p_nz + 2; b_s[3*t+o] += p_saute.x; b_s[4*t+o] = b_eau[o] + (b_s[4*t+o] - b_eau[o])*p_saute.y; if (k == 0) { b_surf[3*p_n*p_n+o] += p_saute.x; b_surf[4*p_n*p_n+o] += p_saute.x; }      // le sol suit
   if (i + j == 0) { float q = b_prof[10*A + k+1]; b_prof[9*A + k+1] += p_saute.x; b_prof[10*A + k+1] = q*p_saute.y; b_prof[2*A + k+1] = (b_prof[9*A + k+1] + p_t00)*(1. + .61*q*p_saute.y); }
 }
 

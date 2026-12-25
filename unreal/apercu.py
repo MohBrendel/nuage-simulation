@@ -49,6 +49,14 @@ class Images:
         g, (a, b), forme = self.g, self.fin, (self.g.n, self.g.n, self.g.nz); g.condense(); self.va("COUVRE", forme, vue=self.vue); a.bind_to_storage_buffer(1); b.bind_to_storage_buffer(2); self.va("FIN", forme, dt=dt, couleur=self.neuve); self.neuve = 0
         b.bind_to_storage_buffer(0); g.etat.bind_to_storage_buffer(1); self.va("RECOLLE", forme, vue=self.vue, creux=1 / g.pression if g.vraie and g.pression else 0.); self.fin = b, a
 
+    def reprend(self, v):
+        """L'air d'une autre Carte v passe sur les mailles de celle-ci, comme Herite() dans Nuages.cpp."""
+        g = self.g; tout = ((3, g.eau), (4, g.profils), (5, g.phi), (6, g.rhs), (7, g.niv), (8, g.surf), (9, g.compte), (10, g.vmax))
+        for quoi, neuf, vieux in ((2, g.profils, v.profils), (1, g.surf, v.surf), (0, g.etat, v.etat)):
+            neuf.bind_to_storage_buffer(0); vieux.bind_to_storage_buffer(1); g.profils.bind_to_storage_buffer(4); v.profils.bind_to_storage_buffer(5)
+            self.va("RAFFINE", (2 * g.n, 2 * g.n, g.nz), couleur=quoi, m=v.n, mz=v.nz, a0=v.dx, saute=(0., 1.))
+        g.pression = 0.; [b.bind_to_storage_buffer(i) for i, b in tout]
+
     def montre(self, r):
         g = self.g; im, gl = (self.c.texture3d(f, 4, dtype="f2") for f in ((g.n, g.n, g.nz), (g.n // 2, g.n // 2, g.nz // 2 * 2))); s = tuple(map(float, vers_soleil(r["haut"], r["azimut"]) * [1, -1, 1])); w = dict(vue=(r["seuil_vue"], r["opacite"] / .15))
         g.etat.bind_to_storage_buffer(0); self.va("COUVRE", im.size, **w); self.va("MONTRE", im.size, im, soleil=s, **w); self.chemin.bind_to_storage_buffer(0); g.etat.bind_to_storage_buffer(1); self.va("DEPLACE", gl.size, gl)
@@ -76,7 +84,7 @@ Texture3D Im : register(t0); SamplerState ImS : register(s0); Texture3D Gl : reg
 float3 Taille, Mailles, Derive; float Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Vapeur, Etire, EtireZ; float3 Soleil, CoulSoleil, CoulHaut, CoulCiel, EclairLieu, EclairBout, EclairCouleur, oeil, avant, droite, haut; float Relais, Bourgeons, Temps, Fin, foc; int2 ecran;
 [numthreads(8, 8, 1)] void m(uint3 id : SV_DispatchThreadID) {
   if (any(int2(id.xy) >= ecran)) return; FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Base; v.Tuiles = Tuiles; v.Epaisseur = Epaisseur; v.Relief = Relief; v.Opacite = Opacite; v.Flou = Flou; v.Vapeur = Vapeur; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil; v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps; v.Fin = Fin;
-  float2 q = (float2(id.xy) + .5 - .5*float2(ecran))/float(ecran.x)*2.; float3 d = normalize(avant*foc + droite*q.x - haut*q.y); float loin; float4 r = NuageRend(Im, ImS, Gl, GlS, Br, BrS, Fi, FiS, v, oeil, d, d.z < 0. ? -oeil.z/d.z : 1e6, loin), g = NuageDevant(Im, ImS, Gl, GlS, Br, BrS, Fi, FiS, v, oeil, d); sortie[id.xy] = r*(1. - g.a) + g;
+  float2 q = (float2(id.xy) + .5 - .5*float2(ecran))/float(ecran.x)*2.; float3 d = normalize(avant*foc + droite*q.x - haut*q.y); float loin; float4 r = NuageRend(Im, ImS, Gl, GlS, Br, BrS, Fi, FiS, v, oeil, d, d.z < 0. ? -oeil.z/d.z : 1e6, loin); sortie[id.xy] = r;
 }"""
 
 
@@ -118,11 +126,18 @@ def verifie():
     print(f"peau : {100 * zone.mean():.0f} % des mailles, eau a {perte:.0e} pres ; mailles de nuage montrees : {vus[1]:.0f}, au lieu de {vus[0]} sans elle"); assert zone.any() and perte < 2e-3 and vus[1] > vus[0]
     # Le vent pour le son : une seule maille a 60 m/s, entendue sur place, puis deux fois moins fort a 1500 m
     e = np.zeros((7, nz, n, n), np.float32); e[0, 9, 20, 20:22] = 60; g.etat.write(e); g.etat.bind_to_storage_buffer(0); d = round(1500 / g.dx); entend = []
-    for i in (20, 20 + d): b = g.ctx.buffer(np.zeros(18, np.float32)); b.bind_to_storage_buffer(10); im.va("SONDE", (n, n, nz), sonde=(i, 20, 9)); x = np.frombuffer(b.read(), np.float32); entend.append(x[[1, 4]])
+    for i in (20, 20 + d): b = g.ctx.buffer(np.zeros(18, np.float32)); b.bind_to_storage_buffer(10); im.va("SONDE", (n, n, nz), sonde=(i, 20, 9)); x = np.frombuffer(b.read(), np.float32); entend.append([x[1], x[8:16].max()])
     print("vent ici et entendu (m/s) :", *np.round(entend, 1)); assert np.allclose(entend, [[60, 60], [0, 60 / (1 + d * g.dx / 1500)]], atol=.1)
     assert x[8:16].argmax() == 4 and x[12] > 0 and x[8] == 0, "le vent est vers -x, donc dans le secteur 4"
+    # Le meme nuage sur des mailles plus fines : ni l'eau ni le nuage ne changent, et le calcul continue. Puis un coup de froid : l'humidite relative reste, le nuage aussi
+    def bilan(g): g.condense(); P = np.frombuffer(g.profils.read(), np.float32).reshape(-1, g.nz + 2)[0, 1:-1]; w = (np.outer(g.largeurs, g.largeurs) * (P * g.epais)[:, None, None]) * g.dx**3; e = np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n); return np.array([(e[4:].sum(0) * w).sum(), (np.frombuffer(g.eau.read(4 * g.N), np.float32).reshape(g.nz, g.n, g.n) * w).sum(), np.abs(e[2]).max()])
+    g, c, F = exporte.depart("averse", type("Vraie", (carte.Carte,), {}), RESOLUTION=64); F = exporte.forme("averse", g, c, F, 720); v, garde = g, {k: np.frombuffer(getattr(g, k).read(), np.float32).copy() for k in ("etat", "profils", "surf")}; a = bilan(v)
+    g, c, _ = exporte.depart("averse", type("Vraie", (carte.Carte,), {}), RESOLUTION=80, couches=8, HAUTEUR=c["HAUTEUR"]); Images(g).reprend(type("Vieille", (), dict(n=v.n, nz=v.nz, dx=v.dx, **{k: g.ctx.buffer(x) for k, x in garde.items()}))); b = bilan(g); exporte.forme("averse", g, c, F, 780, debut=720); d = bilan(g)
+    print(f"mailles {v.n} vers {g.n} : eau {b[0] / a[0] - 1:+.1e}, nuage {b[1] / a[1] - 1:+.0%}, ascendance {a[2]:.1f}, {b[2]:.1f} puis {d[2]:.1f} m/s"); assert abs(b[0] / a[0] - 1) < .01 and abs(b[1] / a[1] - 1) < .25 and .5 < d[2] / a[2] < 2
+    for _ in range(25): g.saison(-.2)
+    e = bilan(g); print(f"5 degres de moins : eau x {e[0] / d[0]:.3f}, nuage x {e[1] / d[1]:.3f}"); assert abs(e[0] / d[0] / np.exp(-.325) - 1) < .02 and abs(e[1] / d[1] - 1) < .25
     # Les vues dessinees par le plugin se compilent
-    for f, passes in (("Vue", 2), ("Science", 3)):
+    for f, passes in (("Vue", 2), ("Science", 3), ("Pluie", 2)):
         lit = lambda f: open(f"{ICI}/Nuages/Shaders/{f}", encoding="utf-8").read(); s = re.sub(r'#include "/(\w+)/.*?(\w+\.ush)"', lambda m: "" if m[1] == "Engine" else lit(m[2]).replace("#pragma once", ""), lit(f + ".usf")); [glsl(f"#define PASSE {k}\n" + s, "Dessine") for k in range(passes)]
     print("Tout est bon.")
 

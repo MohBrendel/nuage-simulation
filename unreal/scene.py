@@ -1,5 +1,4 @@
 """Cree dans Unreal le materiau des nuages et la carte /Game/Nuages/Ciel. Lance par installe.py, dans l'editeur."""
-import os
 import unreal
 
 DOSSIER = "/Game/Nuages"
@@ -23,14 +22,13 @@ def actif(nom, classe, fabrique=None):
 VUE = """
 FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = 0.; v.Etire = Etire; v.EtireZ = EtireZ; v.Fin = 0.; v.Soleil = Soleil;
 """
-# Vue.usf a deja dessine les nuages : on pose son image dans la direction de chaque pixel, puis les gouttes. Ce qui est devant le nuage le cache
+# Vue.usf a deja dessine les nuages : on pose son image dans la direction de chaque pixel. Ce qui est devant le nuage le cache
 RENDU = VUE + """
-v.CoulSoleil = CoulSoleil; v.CoulCiel = CoulCiel; v.Temps = Temps;
 float3 d = (WP - Oeil)/100.; float l = length(d); d /= l;
 if (l < NuageSortie(v, Oeil/100., d)*.999 - 2.) return 0.;
-float4 g = NuageDevant(Im, ImSampler, Gl, GlSampler, Br, BrSampler, Im, ImSampler, v, Oeil/100., d), r = 0.; float z = dot(d, Avant); float2 u = float2(dot(d, Droite), -dot(d, Haut))/max(z, 1e-4)/Champ.xy;
+float4 r = 0.; float z = dot(d, Avant); float2 u = float2(dot(d, Droite), -dot(d, Haut))/max(z, 1e-4)/Champ.xy;
 if (z > 0. && all(abs(u) < 1.)) { u = u*.5 + .5; r = Texture2DSampleLevel(Nue, NueSampler, u, 0); r *= smoothstep(.8, .95, Fond/Prof*l/max(Texture2DSampleLevel(NueLoin, NueLoinSampler, u, 0).x*1000., 1.)); }
-return r*(1. - g.a) + g;
+return r;
 """
 OMBRE = VUE + "return NuageOmbre(Im, ImSampler, Im, ImSampler, Im, ImSampler, Im, ImSampler, v, WP/100.);"
 NUIT = "return NuitCiel(Br, BrSampler, normalize(WP - Oeil), normalize(Lune), Nuit);"
@@ -67,8 +65,8 @@ def cree_materiau():
     regle(m, use_translucency_vertex_fog=False)                    # l'air entre nous et le nuage est compte dans Rendu.ush
     noeud = lambda classe, y, x=-800: dessin.create_material_expression(m, classe, x, y)
     e = {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Fond": noeud(unreal.MaterialExpressionSceneDepth, 160), "Prof": noeud(unreal.MaterialExpressionPixelDepth, 240),
-         "Im": image(noeud, images["Image"], 320), "Gl": image(noeud, images["Glisse"], 480), "Br": image(noeud, images["Bruit"], 640), "Nue": image(noeud, images["Nue"], 720), "NueLoin": image(noeud, images["NueLoin"], 800), "Etire": nombre(noeud, "Etire", 910, 0.), "EtireZ": nombre(noeud, "EtireZ", 915, 0.), "Temps": nombre(noeud, "Temps", 920, 0.)}
-    for i, (nom, v) in enumerate({**FORME, "Avant": (1, 0, 0), "Droite": (0, 1, 0), "Haut": (0, 0, 1), "Champ": (1, 1, 0), "CoulSoleil": (9., 8.4, 7.2), "CoulCiel": (.23, .28, .37)}.items()): e[nom] = couleur(noeud, nom, 960 + 200 * i, v)
+         "Nue": image(noeud, images["Nue"], 720), "NueLoin": image(noeud, images["NueLoin"], 800), "Etire": nombre(noeud, "Etire", 910, 0.), "EtireZ": nombre(noeud, "EtireZ", 915, 0.)}
+    for i, (nom, v) in enumerate({**FORME, "Avant": (1, 0, 0), "Droite": (0, 1, 0), "Haut": (0, 0, 1), "Champ": (1, 1, 0)}.items()): e[nom] = couleur(noeud, nom, 960 + 200 * i, v)
     c = calcule(noeud, RENDU, unreal.CustomMaterialOutputType.CMOT_FLOAT4, 300, e, ["/Plugin/Nuages/Rendu.ush"])
     for canaux, propriete, y in (("rgb", unreal.MaterialProperty.MP_EMISSIVE_COLOR, 250), ("a", unreal.MaterialProperty.MP_OPACITY, 400)):
         x = noeud(unreal.MaterialExpressionComponentMask, y, -200); [x.set_editor_property(k, k in canaux) for k in "rgba"]
@@ -98,8 +96,8 @@ def cree_eclair():
 
 def cree_sol(bruit):
     m = actif("M_Sol", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(m); noeud = lambda classe, y, x=-800: dessin.create_material_expression(m, classe, x, y)
-    code = "float d = length(WP - Oeil)/100.; return SolCouleur(Br, BrSampler, WP.xy/100., d*.0011/max(abs(WP.z - Oeil.z)/100./max(d, 1.), .15), Mer, Temps);"
-    c = calcule(noeud, code, unreal.CustomMaterialOutputType.CMOT_FLOAT4, 200, {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Br": image(noeud, bruit, 160), "Mer": nombre(noeud, "Mer", 320, 0.), "Temps": nombre(noeud, "Temps", 400, 0.)}, ["/Plugin/Nuages/Sol.ush"])
+    code = "float d = length(WP - Oeil)/100.; return SolCouleur(Br, BrSampler, WP.xy/100., d*.0011/max(abs(WP.z - Oeil.z)/100./max(d, 1.), .15), Mer, Temps, float4(Neige, Automne, Hiver, Mouille*exp(-d/4000.)));"
+    c = calcule(noeud, code, unreal.CustomMaterialOutputType.CMOT_FLOAT4, 200, {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Br": image(noeud, bruit, 160), "Mer": nombre(noeud, "Mer", 320, 0.), "Temps": nombre(noeud, "Temps", 400, 0.), "Neige": nombre(noeud, "Neige", 480, 9999.), "Automne": nombre(noeud, "Automne", 560, 0.), "Hiver": nombre(noeud, "Hiver", 640, 0.), "Mouille": nombre(noeud, "Mouille", 720, 0.)}, ["/Plugin/Nuages/Sol.ush"])
     for canaux, propriete, y in (("rgb", unreal.MaterialProperty.MP_BASE_COLOR, 150), ("a", unreal.MaterialProperty.MP_ROUGHNESS, 300)):
         x = noeud(unreal.MaterialExpressionComponentMask, y, -200); [x.set_editor_property(k, k in canaux) for k in "rgba"]
         if not (dessin.connect_material_expressions(c, "", x, "") and dessin.connect_material_property(x, "", propriete)): raise RuntimeError("sol non branche")

@@ -84,6 +84,12 @@ struct FNuageRegard
 	FIntPoint Ecran = FIntPoint(0, 0);
 	float Relais = 0.f, Bourgeons = 1.f, Temps = 0.f, Jour = 0.f;      // Jour : sinus de la hauteur du soleil
 	FVector4f Aspect = FVector4f(1.f, .15f, 0.f, 0.f);      // relief, opacite, flou, vapeur
+	FVector4f Sol = FVector4f(2350.f, 0.f, 0.f, 0.f);      // altitude ou la neige tient (m), automne, hiver, mouille : voir Sol.ush
+	float Ecart = 0.f, Duree = 0.f;                     // degres que la saison ajoute a l'air ; duree de l'image (s)
+	// Les gouttes autour de la camera, voir Pluie.usf
+	FVector2f Vent = FVector2f(0.f, 0.f), Chemin = FVector2f(0.f, 0.f);
+	FVector3f OeilPres = FVector3f::ZeroVector, Bouge = FVector3f::ZeroVector;
+	float Phase = 0.f, Froid = 15.f;
 	bool bNuage = true;                                 // dessiner le nuage et son ombre
 	bool bMarques = false;                              // montrer au sol ce qu'on a pose
 	FTextureResource* Vers = nullptr;
@@ -133,7 +139,6 @@ public:
 	FString MesureIci() const;
 
 	/** L'atelier : on change l'air de la scene ouverte, et atelier.py calcule la scene qui en nait. */
-	bool bAtelier = false;
 	TArray<FNuageCurseur> Curseurs;
 	TMap<FString, TMap<FString, float>> Origines;      // par scene, ses reglages d'origine
 	TMap<FString, float> Atelier;                       // ceux du panneau
@@ -148,8 +153,23 @@ public:
 	int32 Outil = -1, Choisi = -1;
 	float VentForce = 3.f, VentCap = 0.f;
 	bool Modele(const APlayerController* C);
+	TArray<FNuageObjet> Enleves;                        // ce qu'on vient d'enlever, pour pouvoir le remettre
 	void Supprime();
+	void Vide();
+	void Remet();
 	float Terrain(float X, float Y, float& Eau) const;
+
+	/** Heure, date et lieu : le soleil et la lune en decoulent, et la saison change l'air et le sol. */
+	bool bJournee = false;
+	float Heure = 14.f, JourAnnee = 196.f, Latitude = 45.f, DureeJour = 10.f, DureeSaison = 0.f;      // DureeJour : minutes reelles, a partir de 60 l'heure du nuage ; DureeSaison : jours, 0 la date ne bouge pas
+
+	/** Finesse du calcul, en % de celle de la scene. Affine() continue le meme nuage sur d'autres mailles. */
+	int32 Finesse = 100;
+	TArray<int32> Finesses;
+	void Affine(int32 Part);
+	float VitesseVraie = 0.f;                           // ce que la carte arrive a suivre, en secondes de meteo par seconde
+	int32 Onglet = 0;                                   // du menu, a droite ; -1 : ferme
+	float Saison() const { return Regard.Ecart; }
 
 	bool Travaille() const { return Travail.IsValid(); }
 	FNuageScience Science;
@@ -260,6 +280,14 @@ private:
 	TObjectPtr<USoundWaveProcedural> Onde;
 
 	void Arrete();
+	void Installe();
+	void Tourne(float Duree, double Meteo);
+	void Goutte(float Duree, const FVector& Oeil, const FVector4f& Sonde, const FVector2f& Cap);
+	FString FichierBac() const;
+	FString BacAvant;                                   // le bac a sable d'ou part la scene que l'atelier calcule
+	float EcartBac = 0.f, Mouille = 0.f;
+	FVector OeilAvant = FVector::ZeroVector;
+	FVector2D Chemin = FVector2D::ZeroVector;
 	void LitScenes();
 	void Surveille();
 	void LitBac();

@@ -47,6 +47,7 @@ float Etire;
 float EtireZ;
 float Fin;
 float Temps;
+float4 Saison;                                             // voir Sol.ush
 // Bac a sable. x : altitude du sol (m), y : eau, au-dela de .5
 float2 Terrain(float2 p) {
   float2 u = (p/Taille.xy + .5)*float(ReliefN); if (any(u < 0.) || any(u >= float(ReliefN))) return 0.; int2 c = int2(u); float2 w = frac(u); int m = ReliefN + 1, o = c.y*m + c.x, k = m*m;
@@ -70,9 +71,9 @@ float4 Sol(FNuageVue v, float3 d, float t) {
   if (a > 0.) {
     float jour = 1.; if (Soleil.z > 0. && Cache < 1) jour = NuageOmbre(Im, Lisse, Gl, Lisse, Br, Lisse, Fi, Lisse, v, p);
     if (h.y > .5) {                                        // l'eau : sombre d'en haut, elle rend le ciel de biais et le soleil dans ses rides
-      float3 r = normalize(float3(.05*mi.xy, 1.)), s = reflect(d, r); float f = .02 + .98*pow(1. - saturate(-d.z), 5.); C = SolCouleur(Br, Lisse, p.xy, 1e3, 1., Temps).rgb*.318*(CoulSoleil*max(Soleil.z, 0.)*jour + 3.14*CoulCiel) + f*CoulCiel*1.5 + CoulSoleil*jour*f*10.*pow(saturate(dot(s, Soleil)), 70.);
+      float3 r = normalize(float3(.05*mi.xy, 1.)), s = reflect(d, r); float f = .02 + .98*pow(1. - saturate(-d.z), 5.); C = SolCouleur(Br, Lisse, p.xy, 1e3, 1., Temps, 0.).rgb*.318*(CoulSoleil*max(Soleil.z, 0.)*jour + 3.14*CoulCiel) + f*CoulCiel*1.5 + CoulSoleil*jour*f*10.*pow(saturate(dot(s, Soleil)), 70.);
     } else {
-      n = normalize(n + float3(.9*mi.xy*smoothstep(0., 400., h.x), 0.)); float3 b = SolRelief(SolCouleur(Br, Lisse, p.xy, pixel, 0., Temps), p.z, n.z).rgb; C = b*.318*(CoulSoleil*max(dot(n, Soleil), 0.)*jour + 3.14*CoulCiel*(.55 + .45*n.z));
+      n = normalize(n + float3(.9*mi.xy*smoothstep(0., 400., h.x), 0.)); float4 b = SolRelief(SolCouleur(Br, Lisse, p.xy, pixel, 0., Temps, Saison), p.z, n.z, Saison.x); C = b.rgb*.318*(CoulSoleil*max(dot(n, Soleil), 0.)*jour + 3.14*CoulCiel*(.55 + .45*n.z)) + CoulCiel*(1. - smoothstep(.1, .6, b.a))*(.03 + .97*pow(1. - saturate(-dot(d, n)), 5.));      // mouille, il rend le ciel
     }
   }
   C *= a; float3 vif = .16*CoulSoleil.g + CoulCiel.g; const float3 teintes[8] = { float3(1., .36, .06), float3(.10, .42, 1.), float3(.05, .75, .62), float3(.85, .66, .22), float3(.62, .22, .95), float3(.92, .92, .92), float3(.55, .38, .24), float3(.06, .30, .85) };

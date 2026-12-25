@@ -112,8 +112,14 @@ python3 unreal/installe.py "chemin/Nuage.uproject" # si le projet n'est pas trou
 ```
 
 Le script inscrit le plugin dans ton projet C++, le compile, prépare les scènes, crée la carte `Nuages/Ciel` et ouvre l'éditeur. Appuie sur Play.
-ZQSD et souris pour voler, Maj pour aller 6 fois plus vite, E ou Espace pour monter, A ou Ctrl pour descendre, molette pour régler la vitesse. Menu ouvert, garde un bouton de la souris appuyé sur le ciel pour regarder autour. **Tab** (ou M) ouvre le menu : choix de la scène,
-hauteur et direction du soleil (sous l'horizon : étoiles, Voie lactée, lune), vitesse du temps, son, netteté (la baisser si l'image rame).
+ZQSD et souris pour voler, Maj pour aller 6 fois plus vite, E ou Espace pour monter, A ou Ctrl pour descendre, molette pour régler la vitesse. Menu ouvert, garde un bouton de la souris appuyé sur le ciel pour regarder autour. **Tab** (ou M) ouvre le menu. À gauche : la scène, la vitesse du temps, le son, la netteté (la baisser si l'image rame) et la finesse du calcul. À droite, quatre onglets : ciel, vue scientifique, atelier, bac à sable.
+
+**Le ciel.** Règle le soleil à la main (sous l'horizon : étoiles, Voie lactée, lune), ou coche « Heure et saisons ». L'heure, la date et la latitude placent alors le soleil, et la lune en face. Un jour dure d'une minute à une heure, ou suit l'heure du nuage ; une saison dure de 1 à 30 jours, ou la date ne bouge pas.
+La saison change l'air du calcul lui-même : chaque scène est prise au plus chaud de l'année, et l'hiver lui ôte jusqu'à 22 °C à 45° de latitude, à humidité relative égale (`SAISON` dans `nuage.comp`). S'il gèle près du sol, il neige. Les bois roussissent en automne, la neige tient au-dessus d'une altitude qui descend avec le froid.
+
+**La finesse du calcul** passe le même nuage sur des mailles 1,25, 1,5 ou 2 fois plus petites, sans le recommencer (`RAFFINE` dans `Montre.ush`). Deux fois plus fin, c'est huit fois plus de mailles et deux fois plus de pas de temps : si la carte ne suit pas, le nuage ralentit plutôt que l'image, et le menu dit à quelle vitesse. Seules les tailles qui tiennent dans 8 Go sont proposées.
+
+**La pluie** est faite de vraies gouttes en trois dimensions (`Pluie.usf`), là où le calcul en a. Leur nombre et leur taille suivent l'intensité (Marshall et Palmer), leur vitesse de chute suit leur taille, et le vent calculé les emporte. Elles éclaboussent, la grêle rebondit, la terre fonce et garde des flaques.
 
 Il y a une scène par type de nuage, décrite dans `unreal/catalogue.py` :
 - cumulus, congestus, cumulonimbus, supercellule, tornade, cyclone naissent de bulles d'air chaud, du cisaillement du vent ou d'une mer chaude ;
@@ -124,20 +130,20 @@ Aucun nuage n'est dessiné : tous sont calculés, formés d'avance par ta carte 
 **L'atelier**, dans le menu, crée tes propres scènes. Pars d'une scène, change son air (température, humidité, stabilité, vent, rotation…) et la finesse du calcul, donne un nom, puis « Générer ». Le jeu lance `unreal/atelier.py`, qui calcule le nuage sur ta carte pendant que la scène ouverte continue ; la nouvelle s'ouvre ensuite toute seule, avec ton point de vue et ton soleil du moment. Les réglages d'aspect (relief, bords, opacité) agissent tout de suite, sans rien recalculer.
 Chaque recette est gardée dans `unreal/mes_scenes` et survit aux mises à jour ; le même nom remplace la scène, effacer le fichier la retire à la prochaine installation. « Ébauche rapide » fait naître le nuage sur des mailles 1,5 fois plus larges avant de les resserrer : c'est ainsi que la tornade garde sa trompe avec des mailles fines.
 
-**Le bac à sable** s'ouvre en haut à droite du menu. Choisis un outil, clique sur le sol pour poser l'objet, garde appuyé pour le déplacer, règle-le à droite (force, longueur, largeur, orientation, épaisseur d'air), Suppr pour l'enlever. Clic droit : regarder. Tout agit pendant que l'air tourne :
+**Le bac à sable** a son onglet. Choisis un outil, clique sur le sol pour poser l'objet, garde appuyé pour le déplacer, règle-le à droite (force, longueur, largeur, orientation, épaisseur d'air), Suppr pour l'enlever, « Remettre » pour le retrouver. Clic droit : regarder. Tout agit pendant que l'air tourne :
 - chaleur, froid, air humide, air sec : l'air de la zone est mené vers cette température ou cette humidité en 5 minutes de scène ;
 - dépression, anticyclone : une poussée horizontale près du sol, qui s'éteint avec l'altitude ; l'air converge et monte, ou descend et s'écarte ;
 - montagne : l'air la contourne et la franchit, et ses versants au soleil chauffent plus que les autres ;
 - eau : elle évapore et reste plus fraîche que la terre, d'où des brises ;
 - vent : force et direction, pour tout le domaine.
 
-Le bac fait 20 km de côté, avec des mailles de 128 m : pour l'air, une montagne est un escalier de marches de 128 m. Il est gardé dans `Saved/nuages_bac.txt` du projet. Les textures du sol et de l'eau sont provisoires, et la vue scientifique coupe à travers le relief sans le montrer.
+Le bac fait 20 km de côté, avec des mailles de 128 m : pour l'air, une montagne est un escalier de marches de 128 m. Il est gardé dans `Saved/nuages_bac.txt` du projet ; une scène de l'atelier qui en vient a son propre fichier. Les textures du sol et de l'eau sont provisoires, et la vue scientifique coupe à travers le relief sans le montrer.
 
 **V** ouvre la vue scientifique. Elle montre tout le volume calculé, pas seulement une tranche, et ses couches se superposent :
 - la couleur de l'air : température (avec une surface tous les quelques degrés), écart de température, vent, pression, humidité, montée de l'air ou eau ;
 - les lignes de vent, partout, qui avancent dans le sens du vent ; leur couleur donne la vitesse, et elles sont plus vives là où l'air monte ou descend ;
 - des surfaces de même pression, violettes où elle est basse, blanches où elle est haute. C'est l'écart avec l'air au repos : la pression totale ne montrerait que l'altitude ;
-- le bord du nuage. Le nuage lui-même, avec son ombre, se garde ou se cache (« Nuage » dans le menu) ; il revient quand on ferme la vue.
+- le bord du nuage. Le nuage lui-même, avec son ombre, se garde ou se cache (« Garder le nuage ») ; il revient quand on ferme la vue.
 
 Elle se pose dans le ciel, ou à part sur la moitié droite de l'écran, où tout le domaine tient dans une boîte. « Des coupes » rend les deux tranches, plus précises pour lire une valeur (`Nuages/Shaders/Science.usf`).
 
@@ -167,16 +173,15 @@ Pour l'instant : sol plat (champs, bois ou mer dessinés par `Nuages/Shaders/Sol
 ## Vérifier
 
 ```bash
+python3 unreal/essaie.py     # tout le plugin, sans Unreal : C++ compilé avec un faux moteur, shaders, sons (« rapide » saute les simulations)
 python3 nuage.py --test      # base du nuage, eau et énergie conservées, air au repos
 python3 nuage.py --equilibre # à la longue, pluie = évaporation (quelques minutes)
 python3 visite.py --test     # lumière renvoyée par une couche nuageuse
 python3 atlas.py --test      # noms admis et refusés
 python3 scenes.py --test ; python3 son.py
 python3 planete.py --test ; python3 monde.py --test   # conservation, tour du monde
-python3 unreal/traduit.py --test ; python3 unreal/installe.py --test   # shaders d'Unreal comparés au processeur
-python3 unreal/atelier.py --test   # recettes, bornes, generation d'une petite scene
-python3 unreal/ecoute.py --test    # vent, tonnerre et forme des eclairs
-python3 unreal/reprise.py    # dessin partiel des nuages compare au dessin complet
+python3 unreal/installe.py --test   # la vraie installation, essayée à blanc
+python3 unreal/reprise.py    # dessin partiel des nuages compare au dessin complet, apres apercu.py orage et stratocumulus
 python3 carte.py             # la carte graphique trouve-t-elle le meme resultat que le processeur, et combien de fois plus vite
 ```
 
@@ -189,7 +194,6 @@ python3 carte.py             # la carte graphique trouve-t-elle le meme resultat
 - `scenes.py` : scènes prêtes à observer ; `son.py` : vent, pluie, grêle
 - `carte.py`, `nuage.comp` : la même simulation sur la carte graphique (OpenGL 4.3), utilisée d'office si elle est là ; `CARTE = 0` garde le processeur
 - `planete.py`, `planete.c` : la planète ; `monde.py` : le domaine fin qui suit le joueur
-- `unreal/` : plugin Unreal ; `traduit.py` tire ses shaders de `nuage.comp`, `exporte.py` prépare les départs, `scene.py` crée la carte
+- `unreal/` : plugin Unreal ; `traduit.py` tire ses shaders de `nuage.comp`, `exporte.py` prépare les départs, `bruitages.py` les sons, `scene.py` crée la carte
 - `visite.py`, `visite.glsl` : rendu sur la carte graphique
-- `vdb.py` : export VDB facultatif pour Unreal, Blender ou Houdini
-  (`sudo apt install python3-openvdb`, puis `/usr/bin/python3 vdb.py`)
+

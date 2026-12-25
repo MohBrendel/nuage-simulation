@@ -54,10 +54,10 @@ plancher = lambda c: float(c["SONDAGE"][0][0]) if c["SONDAGE"] else 0.      # al
 fine = lambda c: c["MER"] is None      # la peau du nuage, deux fois plus fine que la grille
 
 
-def depart(cle, modele=carte.Carte, **modifs):
+def depart(cle, modele=carte.Carte, couches=16, **modifs):
     """L'etat de depart d'une scene simulee : nuage.py est arrete juste avant le premier pas de temps. Rend la Carte, les reglages et le vent du repere."""
     _, _, base, reglages, v = SIMULEES[cle]; c = {**nuage.REGLAGES, **(getattr(nuage, base.upper()) if base else {}), "RELIEF": 0, **reglages, "CARTE": 2, **modifs}
-    n = c["RESOLUTION"] = c["RESOLUTION"] if "RESOLUTION" in modifs else 16 * round(c["RESOLUTION"] * float(os.environ.get("FINESSE", 1)) / 16); d = c["LARGEUR"] / carte.largeurs(n, c["ETIRE"]).sum(); e = 16 * d * carte.couches(16, c["ETIRE_Z"]).mean(); c["HAUTEUR"] = e * max(1, round(c["HAUTEUR"] / e))       # la multigrille va plus vite si la hauteur se divise bien par deux
+    n = c["RESOLUTION"] = c["RESOLUTION"] if "RESOLUTION" in modifs else 16 * round(c["RESOLUTION"] * float(os.environ.get("FINESSE", 1)) / 16); d = c["LARGEUR"] / carte.largeurs(n, c["ETIRE"]).sum(); e = couches * d * carte.couches(16, c["ETIRE_Z"]).mean(); c["HAUTEUR"] = e * max(1, round(c["HAUTEUR"] / e))       # la multigrille va plus vite si la hauteur se divise bien par deux
     if c["HEURE"] is not None: sys.exit(f"{cle} : le cycle du jour n'est pas encore dans Unreal.")
     vu = {}; terre = SIMULEES[cle][4].get("terre")
     class Copie(modele):
@@ -118,17 +118,25 @@ def mene(cle, fin, suivi=lambda g, c: (lambda dt: None), **modifs):
 
 def exporte_simulee(cle):
     """Avec une vraie carte graphique, le nuage est forme d'avance : la scene s'ouvre toute prete. Sinon Unreal le forme au lancement."""
-    v = SIMULEES[cle][4]; ctx = carte.contexte(); vraie = ctx is not None and "llvmpipe" not in ctx.info["GL_RENDERER"]
+    v = SIMULEES[cle][4]; fin = lambda n: 16 * round(n / 16); ctx = carte.contexte(); vraie = ctx is not None and "llvmpipe" not in ctx.info["GL_RENDERER"]
     if ctx: ctx.release()
     if not vraie: g, c, F = depart(cle)
     else:
         g, c, F = mene(cle, 60 * v["formation"]); lu = {k: np.frombuffer(getattr(g, k).read(), np.float32) for k in ("etat", "surf", "profils")}; niv0 = np.frombuffer(g.niv.read(), np.float32); taille = g.phi.size // 4; g.ctx.release()
         for k, a in lu.items(): setattr(g, k, Tampon(a))
         g.niv, g.phi, v = Tampon(niv0), Tampon(reserve=4 * taille), {**v, "formation": 0, "decale": 0}
-    u, n, nz = g.u, g.n, g.nz; mer = c["MER"] is not None; vent = np.abs(g.etat.a[:3 * g.N]).reshape(3, -1)
+    pose(cle, cle, g, c, F, v)
+    for part in (125, 150, 200):                                  # des mailles plus fines pour le meme nuage, que le jeu peut prendre en route : il en reprend l'etat, seuls les profils sont ecrits
+        a, b, _ = depart(cle, couches=8, RESOLUTION=fin(g.n * part / 100), HAUTEUR=c["HAUTEUR"])      # le meme plafond, a une demi-tranche pres
+        if a.n**2 * a.nz <= 8e6: a.etat.a = a.etat.a[:1]; pose(f"{cle}.{part}", cle, a, b, F, v)      # au-dela, une carte de 8 Go ne suit plus
+
+
+def pose(nom, cle, g, c, F, v):
+    """Ecrit une Carte dans Nuages/Donnees. Un etat d'une seule valeur : rien que les mailles."""
+    u, n, nz = g.u, g.n, g.nz; plein = g.etat.a.size > 1; mer = c["MER"] is not None; vent = np.abs(g.etat.a[:3 * g.N]).reshape(3 if plein else 1, -1)
     r = dict({k: u[k] for k in ("dx", "t00", "force", "seuil", "echelle", "Tmer")}, corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., vmax=vent.sum(0).max(), Fx=F[0], Fy=F[1], base=plancher(c), rayon_haut=u["rayon"][0], rayon_bas=u["rayon"][1], rappel=u["rappel"], eclairs=0. if c["SONDAGE"] else 1., couvert=.25, etire=c["ETIRE"], etire_z=c["ETIRE_Z"], creux=c["CREUX"], frein=c["FREIN"], **vue(v, u["dx"], fine(c), c["LARGEUR"], plancher(c)))
     niv = np.array([[a[k] for k in ("m", "mz", "o_ici", "o_prof", "o_sol")] for a in g.niveaux], np.int32); bords = 0 if mer or not (c["VENT"] or c["CISAILLEMENT"]) else 2 if c["CISAILLEMENT"] else 1
-    ecrit(cle, [0, n, nz, 2 if v.get("terre") else mer, bool(v.get("terre") or mer or c["PERTURBATION"] or c["CISAILLEMENT"]), bords, g.phi.a.size, len(niv)], r, [niv, np.array([a["h_max"] for a in g.niveaux]), decale(g.etat.a, (7, nz, n, n), v), g.profils.a, g.niv.a, decale(g.surf.a, (7, n, n), v)])
+    ecrit(nom, [0, n, nz, 2 if v.get("terre") else mer, bool(v.get("terre") or mer or c["PERTURBATION"] or c["CISAILLEMENT"]), bords, g.phi.a.size, len(niv)], r, [niv, np.array([a["h_max"] for a in g.niveaux]), decale(g.etat.a, (7, nz, n, n), v) if plein else g.etat.a, g.profils.a, g.niv.a, decale(g.surf.a, (7, n, n), v)])
 
 
 def prudent(cle):
