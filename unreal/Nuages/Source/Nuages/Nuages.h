@@ -10,7 +10,7 @@
 #include <vector>
 #include "Nuages.generated.h"
 
-namespace NuagesSon { class FMoteur; struct FEnregistrement; }
+namespace NuagesSon { class FMoteur; struct FTonnerres; }
 struct FNuageClaque;
 
 class APlayerController;
@@ -284,7 +284,7 @@ private:
 	FNuageEclair Eclair, Prochain;      // Prochain : celui que Prepare calcule
 	TFuture<TSharedPtr<FNuageClaque, ESPMode::ThreadSafe>> Prepare;
 	std::shared_ptr<NuagesSon::FMoteur> Moteur;
-	std::vector<std::shared_ptr<const NuagesSon::FEnregistrement>> Tonnerres;      // trois proches, trois moyens, trois lointains
+	std::shared_ptr<const NuagesSon::FTonnerres> Tonnerres;
 	TSharedPtr<SWidget> Menu, PanneauScience;
 	FVector3f Releve = FVector3f::ZeroVector;
 	float VentIci = 0.f;

@@ -3,7 +3,7 @@ import os
 import numpy as np
 
 ICI = os.path.dirname(os.path.abspath(__file__))
-NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE GLISSE MOYENNE AJOUTE ZONES MODELE FOND".split()
+NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE GLISSE MOYENNE AJOUTE ZONES MODELE SAISON FOND".split()
 f32 = lambda a: np.ascontiguousarray(a, np.float32)
 
 
@@ -71,6 +71,10 @@ class Carte:
         """Bac a sable : relief (m), eau libre (0 ou 1), soleil en plus ou en moins selon la pente (W/m2), temperature du sol en profondeur (K)."""
         sol = np.clip(np.round(h / self.dx), 0, self.nz - 8); prof = np.frombuffer(self.profils.read(), np.float32).reshape(-1, self.nz + 2); self.multigrille((prof[0, 1:-1], prof[1, 1:]), sol)
         b = self.ctx.buffer(np.stack([f32(eau), f32(soleil), f32(profonde)])); b.bind_to_storage_buffer(1); self.va("MODELE")
+
+    def saison(self, degres):
+        """Rechauffe ou refroidit tout l'air d'un coup, a humidite relative egale. Peu a la fois : 0,05 degre par pas."""
+        self.condense(); self.va("SAISON", self.etat, saute=(degres, float(np.exp(.065 * degres))))
 
     def glisse(self, pas):
         self.A.bind_to_storage_buffer(2); self.va("GLISSE", self.etat, pas=tuple(map(int, pas))); self.etat, self.A = self.A, self.etat; self.pression = 0.; self.compte.write(np.full((self.n // 8)**2, 1e6, np.float32), 16 * self.n**2)      # la carte des pluies n'a pas glisse

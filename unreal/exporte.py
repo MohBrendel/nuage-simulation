@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Prepare les scenes du plugin Unreal, decrites dans catalogue.py, dans Nuages/Donnees : python3 unreal/exporte.py [scene ...]"""
-import glob, hashlib, os, shutil, sys, wave, zlib
+import glob, hashlib, os, sys, zlib
 import numpy as np
 ICI = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(ICI))
 import carte, nuage
@@ -27,36 +27,6 @@ def domes(n=96):
     for m, part in ((6, 1.),):
         c = (np.stack(np.meshgrid(*[np.arange(m)] * 3, indexing="ij"), -1).reshape(-1, 3) + alea.random((m**3, 3))) / m; w = w + part * np.clip(1 - (cKDTree(c, boxsize=1).query(p)[0] * m)**2 / .9, 0, 1)
     return w.reshape(n, n, n)
-
-
-def lit_son(nom, taux=44100):
-    """Un enregistrement de sons/sources, en mono, au bon debit, entre -1 et 1."""
-    with wave.open(os.path.join(ICI, "sons/sources", nom + ".wav")) as f: x = np.frombuffer(f.readframes(f.getnframes()), "<i2").reshape(-1, f.getnchannels()).mean(1); r = f.getframerate()
-    n = len(x) * taux // r; return np.interp(np.arange(n) * r / taux, np.arange(len(x)), x) / 32768
-
-
-def eloigne(x, ton, grave, salle, graine, taux=44100):
-    """Le meme tonnerre, d'ailleurs : ralenti, sans ses aigus (l'air les absorbe), brouille par les echos du relief, et etale en stereo."""
-    from scipy.signal import butter, sosfilt, fftconvolve
-    a = np.random.default_rng(graine); n = int(len(x) / ton); x = np.interp(np.arange(n) * ton, np.arange(len(x)), x); x = sosfilt(butter(2, 28, "high", fs=taux, output="sos"), x)
-    if grave: x = sosfilt(butter(2, grave, fs=taux, output="sos"), x)
-    t = np.arange(int(4 * taux)) / taux; e = sosfilt(butter(1, [60, 1200], "band", fs=taux, output="sos"), a.standard_normal((2, len(t))), axis=1) * np.exp(-t / (.5 + 1.2 * salle)) * np.minimum(t / .02, 1)
-    m = np.stack([fftconvolve(x, c) for c in e], 1); s = np.zeros_like(m); s[:n] = x[:, None]; s = s / abs(s).max() + salle * m / abs(m).max()
-    f = np.minimum(1, (len(s) - np.arange(len(s))) / (4. * taux)); s = (s * f[:, None]); s /= abs(s).max(); return np.sign(s) * abs(s)**.85 * .95
-
-
-def sons():
-    """Les .wav que le moteur du plugin (Son.h) melange. Tonnerres et pluie : de vrais enregistrements (sons/SOURCES.md). Grele : son.py. Le vent est calcule en direct."""
-    from son import Ambiance, TAUX
-    from visite import ecrit_son
-    d = os.path.join(ICI, "Nuages/Donnees"); os.makedirs(d, exist_ok=True)
-    def boucle(x, f): r = np.linspace(0, 1, f)[:, None]; n = len(x) - f; y = x[:n].copy(); y[:f] = x[:f] * np.sqrt(r) + x[n:] * np.sqrt(1 - r); return y      # la fin se fond dans le debut
-    a = Ambiance(4); a.morceau(TAUX, grele=20); ecrit_son(boucle(a.morceau(13 * TAUX, grele=20), TAUX), os.path.join(d, "son_grele.wav"))
-    from scipy.signal import butter, sosfilt
-    p = sosfilt(butter(2, 90, "high", fs=44100, output="sos"), lit_son("pluie")); m = len(p) // 2; ecrit_son(boucle(np.stack([p[:m], p[m:2 * m]], 1) / p.std() * .16, 44100), os.path.join(d, "son_pluie.wav"), 44100)      # deux moments du meme enregistrement, un par oreille
-    proche, long_, sec = (lit_son("tonnerre_" + n) for n in ("proche", "roulement", "sec")); deux = proche.copy(); deux[int(.9 * 44100):][:len(sec)] += .8 * sec[:len(deux) - int(.9 * 44100)]
-    for i, q in enumerate(((proche, 1., 0, .12), (sec, 1.04, 0, .2), (deux, .93, 0, .15), (long_, 1., 1800, .25), (proche, .9, 700, .4), (deux, .85, 900, .4), (long_, .94, 260, .6), (proche, .8, 220, .8), (sec, .72, 200, .9))): ecrit_son(eloigne(*q, i), os.path.join(d, f"son_tonnerre{i}.wav"), 44100)
-    for f in glob.glob(os.path.join(ICI, "sons/*.wav")): shutil.copy2(f, os.path.join(d, "son_" + os.path.basename(f)))      # un .wav a toi, du meme nom, passe devant : tonnerre0.wav, pluie.wav...
 
 
 # Reglages d'une scene, dans l'ordre ou Nuages.cpp les lit
@@ -169,13 +139,13 @@ def prudent(cle):
 
 def exporte_tout():
     """Toutes les scenes, le bruit et la liste du menu. Ne refait que ce qui a change."""
-    sources = [os.path.join(d, f) for d in (ICI, os.path.dirname(ICI)) for f in ("exporte.py", "catalogue.py", "nuage.py", "nuage.c", "carte.py", "nuage.comp", "son.py") if os.path.isfile(os.path.join(d, f))]; marque = os.path.join(DONNEES, "version.txt")
+    sources = [os.path.join(d, f) for d in (ICI, os.path.dirname(ICI)) for f in ("exporte.py", "catalogue.py", "nuage.py", "nuage.c", "carte.py", "nuage.comp") if os.path.isfile(os.path.join(d, f))]; marque = os.path.join(DONNEES, "version.txt")
     version = hashlib.sha1(b"".join(open(f, "rb").read() for f in sources)).hexdigest(); import atelier; miennes = atelier.lit(); cles = [*SIMULEES]; version += os.environ.get("FINESSE", "")
     fini = lambda: (atelier.scenes(DONNEES, [k for k in miennes if os.path.isfile(os.path.join(DONNEES, k + ".bin"))]), atelier.decrit(DONNEES, [k for k in cles if os.path.isfile(os.path.join(DONNEES, k + ".bin"))]))
     if os.path.isfile(marque) and open(marque).read() == version and all(os.path.isfile(os.path.join(DONNEES, k + ".bin")) for k in cles if k not in miennes): [prudent(k) for k in miennes if not os.path.isfile(os.path.join(DONNEES, k + ".bin"))]; fini(); return print("Scenes deja pretes.")
     from visite import bruit3d
     b = bruit3d().astype(np.float32) / 255; b[..., 3] = domes(); os.makedirs(DONNEES, exist_ok=True); [os.remove(f) for f in glob.glob(DONNEES + "/*.bin")]; np.pad(b, ((0, 1),) * 3 + ((0, 0),), mode="wrap").astype(np.float32).tofile(os.path.join(DONNEES, "bruit.raw"))
-    sons(); [exporte_simulee(k) if k not in miennes else prudent(k) for k in cles]
+    [exporte_simulee(k) if k not in miennes else prudent(k) for k in cles]
     with open(os.path.join(DONNEES, "scenes.txt"), "w", encoding="utf-8-sig") as f: f.writelines(f"{k}|{g}|{SIMULEES[k][0]}|{SIMULEES[k][1]}\n" for g, d in (("Cumulus et orages", [k for k in SIMULEES if k not in COUCHES and k not in miennes]), ("Couches et voiles", COUCHES)) for k in d)
     fini(); open(marque, "w").write(version)
 

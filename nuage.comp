@@ -297,6 +297,13 @@ void main() {
   surf[2*N+l] = lac ? 1. : .3; surf[4*N+l] = fond; surf[5*N+l] = lac ? 1e9 : 1.3e5; surf[6*N+l] = avant[N+l];
 }
 
+#elif NOYAU == SAISON                                       // l'air change de saison : partout saute.x degres de plus, a humidite relative egale (saute.y : rapport des vapeurs), et l'air de reference avec lui
+TAILLE(8, 8, 4);
+void main() {
+  CELLULE; int t = T(), A = nz + 2; s[3*t+o] += saute.x; s[4*t+o] = eau[o] + (s[4*t+o] - eau[o])*saute.y;
+  if (i + j == 0) { float q = prof[10*A + k+1]; prof[9*A + k+1] += saute.x; prof[10*A + k+1] = q*saute.y; prof[2*A + k+1] = (prof[9*A + k+1] + t00)*(1. + .61*q*saute.y); }
+}
+
 #elif NOYAU == GLISSE                                       // le domaine avance de pas mailles sur la planete : l'air qui sort d'un cote rentre de l'autre
 uniform ivec2 pas; TAILLE(8, 8, 4);
 void main() {

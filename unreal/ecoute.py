@@ -23,10 +23,10 @@ int main(int, char** A)
 	}
 	else if (Q == "tonnerre")
 	{
-		std::vector<std::shared_ptr<const FEnregistrement>> V; for (int I = 0; I < 9; ++I) V.push_back(Charge((std::string(A[4]) + "/son_tonnerre" + std::to_string(I) + ".wav").c_str()));
+		const std::string Ou = std::string(A[4]) + "/son_tonnerre_"; const FTonnerres V{ Charge((Ou + "proche.wav").c_str()), Charge((Ou + "roulement.wav").c_str()), Charge((Ou + "sec.wav").c_str()) };
 		const float D = F(2); const uint32_t G = uint32_t(std::atoi(A[3])); auto C = Eclair(G, 5.f); const auto Nuage = NuagesFoudre::Claque({ 0.f, 0.f, 5200.f }, { 4000.f, 1500.f, 300.f }, false, 5.f, G + 9u); C.insert(C.end(), Nuage.begin(), Nuage.end()); double Quand; float X0 = D; FPoint Pied; for (const FBout& B : C) if (B.bTronc && B.B.Z <= 0.f) Pied = B.B;
-		const auto& R = V[size_t((D < 1500.f ? 0 : D < 6000.f ? 3 : 6) + int(G % 3u))]; for (float P = 0.f; P < D; X0 += 10.f) { P = 1e9f; for (const FBout& B : C) P = std::min(P, Longueur(B.B - FPoint{ Pied.X + X0, Pied.Y, 2.f })); }      // le canal penche : on recule jusqu'a etre vraiment a cette distance
-		auto X = Tonnerre(C, { Pied.X + X0, Pied.Y, 2.f }, 1.57f, { { 0.f, 1.f }, { .07f, .6f }, { .16f, .7f } }, 1.f, R.get(), G, Quand);
+		for (float P = 0.f; P < D; X0 += 10.f) { P = 1e9f; for (const FBout& B : C) P = std::min(P, Longueur(B.B - FPoint{ Pied.X + X0, Pied.Y, 2.f })); }      // le canal penche : on recule jusqu'a etre vraiment a cette distance
+		auto X = Tonnerre(C, { Pied.X + X0, Pied.Y, 2.f }, 1.57f, { { 0.f, 1.f }, { .07f, .6f }, { .16f, .7f } }, 1.f, V, G, Quand);
 		FMoteur M(3); const size_t N = X.size() / 2; std::vector<float> Y(X.size()); M.Ajoute(std::move(X), 0.); M.Rend(Y.data(), int(N)); Ecrit(Y.data(), Y.size());
 	}
 	else for (const FBout& B : Eclair(uint32_t(std::atoi(A[2])), F(3))) { const float V[8] = { B.A.X, B.A.Y, B.A.Z, B.B.X, B.B.Y, B.B.Z, B.Eclat, B.bTronc ? 1.f : 0.f }; Ecrit(V, 8); }

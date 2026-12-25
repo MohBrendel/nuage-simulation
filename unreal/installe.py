@@ -88,7 +88,7 @@ def main():
     if subprocess.run(["pgrep", "-x", "UnrealEditor"], capture_output=True).returncode == 0: sys.exit("Unreal est ouvert : enregistre, ferme-le, puis relance.")
 
     change(projet, lambda a: inscrit(a, ICI), "Plugin inscrit"); change(os.path.join(os.path.dirname(projet), "Config/DefaultEngine.ini"), sm5, "Niveau graphique SM5")
-    print("\n== Scenes (la carte graphique forme les nuages d'avance : quelques minutes, une seule fois)", flush=True); import exporte; exporte.exporte_tout()
+    print("\n== Scenes (la carte graphique forme les nuages d'avance : quelques minutes, une seule fois)", flush=True); import bruitages, exporte; bruitages.sons(); exporte.exporte_tout()
     lance("Compilation du plugin (quelques minutes la premiere fois)", f"{ue}/Engine/Build/BatchFiles/Linux/Build.sh", os.path.basename(cibles[0])[:-len(".Target.cs")], "Linux", "Development", f"-project={projet}", "-waitmutex")
     carte = os.path.join(os.path.dirname(projet), "Content/Nuages/Ciel.umap")
     # La carte est refaite quand scene.py a change ; l'ancienne est gardee dans Saved

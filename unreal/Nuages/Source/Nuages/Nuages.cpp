@@ -61,7 +61,7 @@ class FNuagesModule : public IModuleInterface
 IMPLEMENT_MODULE(FNuagesModule, Nuages)
 
 // Meme ordre que dans Nuage.usf ; traduit.py --test le verifie
-enum class ENoyau : int32 { CONDENSE, ETAPE, DIVERGE, LISSE, DESCEND, MONTE, CORRIGE, ZERO, PLUIE, VITESSE, ECHANGES, FREINE, TOURNE, RENOUVELLE, DECALE, GLISSE, MOYENNE, AJOUTE, ZONES, MODELE, FOND, MONTRE, BRUIT, SONDE, COUVRE, SUIT, DEPLACE, MELANGE, AXE, FIN, RECOLLE, PEAU, MESURE, NOMBRE };
+enum class ENoyau : int32 { CONDENSE, ETAPE, DIVERGE, LISSE, DESCEND, MONTE, CORRIGE, ZERO, PLUIE, VITESSE, ECHANGES, FREINE, TOURNE, RENOUVELLE, DECALE, GLISSE, MOYENNE, AJOUTE, ZONES, MODELE, SAISON, FOND, MONTRE, BRUIT, SONDE, COUVRE, SUIT, DEPLACE, MELANGE, AXE, FIN, RECOLLE, PEAU, MESURE, RAFFINE, NOMBRE };
 
 class FNuageCS : public FGlobalShader
 {
@@ -1169,8 +1169,7 @@ void ANuages::Frappe(const FVector& Oeil, FVector2D Foyer)
 		// Le tonnerre roule surtout le long du canal cache dans le nuage, bien plus long que celui qu'on voit
 		const std::vector<NuagesFoudre::FBout> Cache = NuagesFoudre::Claque(Point(Origine), Point(FVector(Vise.X, Vise.Y, FMath::Clamp(Vise.Z, -1500., 2500.))), false, 5.f, Graine + 9u, 500); Bouts.insert(Bouts.end(), Cache.begin(), Cache.end());
 		double Pres = 1e9; for (const NuagesFoudre::FBout& B : Bouts) Pres = FMath::Min(Pres, (FVector(B.B.X, B.B.Y, B.B.Z) - Oreille).Size());
-		const size_t Lequel = (Pres < 1500. ? 0 : Pres < 6000. ? 3 : 6) + Graine % 3u;
-		if (Pres < 25000.) R->Son = NuagesSon::Tonnerre(Bouts, Point(Oreille), Regarde, Coups, Force, Lequel < Sons.size() ? Sons[Lequel].get() : nullptr, Graine, R->Debut);
+		if (Pres < 25000. && Sons) R->Son = NuagesSon::Tonnerre(Bouts, Point(Oreille), Regarde, Coups, Force, *Sons, Graine, R->Debut);
 		return R;
 	});
 }
@@ -1203,7 +1202,7 @@ void ANuages::Foudre(bool bVite)
 void ANuages::AllumeSon()
 {
 	Moteur = std::make_shared<NuagesSon::FMoteur>(uint32(FMath::Rand()) + 1u); auto Lit = [](const FString& Nom) { return NuagesSon::Charge(TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(FPaths::Combine(Donnees(), TEXT("son_") + Nom + TEXT(".wav"))))); };
-	Moteur->Pluie = Lit(TEXT("pluie")); Moteur->Grele = Lit(TEXT("grele")); Tonnerres.clear(); for (int32 I = 0; I < 9; ++I) Tonnerres.push_back(Lit(FString::Printf(TEXT("tonnerre%d"), I)));
+	Moteur->Pluie = Lit(TEXT("pluie")); Moteur->Grele = Lit(TEXT("grele")); Tonnerres = std::make_shared<NuagesSon::FTonnerres>(NuagesSon::FTonnerres{ Lit(TEXT("tonnerre_proche")), Lit(TEXT("tonnerre_roulement")), Lit(TEXT("tonnerre_sec")) });
 	Onde = NewObject<USoundWaveProcedural>(this); Onde->SetSampleRate(NuagesSon::TAUX); Onde->NumChannels = 2; Onde->Duration = 10000.f;      // la valeur par laquelle Unreal entend « sans fin »
 	Onde->OnSoundWaveProceduralUnderflow = FOnSoundWaveProceduralUnderflow::CreateLambda([M = Moteur](USoundWaveProcedural* W, int32 Voulus)      // appele par le fil du son
 	{

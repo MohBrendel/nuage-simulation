@@ -18,6 +18,32 @@ float vent(int3 c) { return .5*length(float3(champ(0,c.z,c.y,c.x) + champ(0,c.z,
   if (ici.z < p_nz) { int k = max(ici.z, 0), o = I(k, ici.y, ici.x); float T_ = mesureT(o, k); b_vmax[5] = asuint(T_ - 73.15); b_vmax[6] = asuint(mesureP(o, k) + 2000.); b_vmax[7] = asuint(100.*b_s[4*t+o]/qsat(T_, pr(k))); }
   b_vmax[2] = asuint(e.x*400.); b_vmax[3] = asuint(e.y*400.);
 }
+#elif NOYAU == RAFFINE                                      // le meme air sur d'autres mailles : on reprend l'etat d'une grille p_m x p_m x p_mz (mailles de p_a0 metres), sans recommencer le nuage. Avant : b_avant ; son air de reference : b_phi
+// p_couleur 0 : l'air ; 1 : le sol ; 2 : l'air de reference. Temperature et vapeur s'interpolent en ecart a cette reference, sinon l'air ambiant semblerait sature entre deux couches
+float vieux(int f, int k, int j, int i) { return b_avant[f*p_m*p_m*p_mz + (k*p_m + (j%p_m + p_m)%p_m)*p_m + (i%p_m + p_m)%p_m]; }
+float reference(int f, int k) { return b_phi[f*(p_mz + 2) + k + 1]; }
+float ancienne(float z) { float x = z*p_dx/(p_a0*float(p_mz)); return (p_etire_z > 0. ? log(x*p_etire_z + sqrt(x*x*p_etire_z*p_etire_z + 1.))/p_etire_z : x)*float(p_mz); }      // z en mailles du sol, bord bas d'une couche
+[numthreads(8, 8, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
+  int3 c = int3(fil); float R = float(p_m)/float(p_n);
+  if (p_couleur == 2) {
+    int k = c.z, A = p_nz + 2; if (c.x + c.y > 0 || k >= p_nz) return; float z = clamp(ancienne(hauteur(float(k))) - .5, 0., float(p_mz - 1)); int a = min(int(z), p_mz - 2); float w = z - float(a);
+    for (int f = 2; f < 11; f++) if (f == 2 || f > 6) b_s[f*A + k + 1] = lerp(reference(f, a), reference(f, a + 1), w);
+    return;
+  }
+  if (any(c.xy >= p_n)) return;
+  if (p_couleur == 1) {
+    if (c.z > 0) return; float2 x = (float2(c.xy) + .5)*R - .5, b = floor(x), w = x - b; int M = p_m*p_m;
+    for (int f = 0; f < 7; f++) { float v = 0.; for (int g = 0; g < 4; g++) { int2 d = int2(b) + int2(g&1, g>>1); d = (d%p_m + p_m)%p_m; v += (g&1 ? w.x : 1. - w.x)*(g>>1 ? w.y : 1. - w.y)*b_avant[f*M + d.y*p_m + d.x]; } b_s[f*p_n*p_n + c.y*p_n + c.x] = v; }
+    return;
+  }
+  if (c.z >= p_nz) return; float h = hauteur(float(c.z)), hf = p_etire_z > 0. ? sinh(p_etire_z*float(c.z)/float(p_nz))*float(p_nz)/p_etire_z : float(c.z);
+  for (int f = 0; f < 7; f++) {
+    float3 x = float3(float2(c.xy) + .5, 0.)*R - .5; if (f == 0) x.x = float(c.x)*R; if (f == 1) x.y = float(c.y)*R; x.z = f == 2 ? ancienne(hf) : ancienne(h) - .5; x.z = clamp(x.z, f == 2 ? 0. : -.5, float(p_mz - 1));
+    float3 b = floor(x), w = x - b; float v = 0.;
+    for (int g = 0; g < 8; g++) { int3 e = int3(g&1, g>>1&1, g>>2), d = int3(b) + e; d.z = clamp(d.z, 0, p_mz - 1); float3 u = lerp(1. - w, w, float3(e)); v += u.x*u.y*u.z*(vieux(f, d.z, d.y, d.x) - (f == 3 ? reference(9, d.z) : f == 4 ? reference(10, d.z) : 0.)); }
+    b_s[f*T() + I(c.z, c.y, c.x)] = f == 3 ? v + th0(c.z) : f == 4 ? max(v + q0(c.z), 0.) : f > 4 ? max(v, 0.) : f == 2 && c.z == 0 ? 0. : v;
+  }
+}
 #elif NOYAU == AXE                                          // l'ascendance qui tourne, a la hauteur p_suivi : le domaine la suit. Range dans un compte qui ne sert pas ici
 float p_suivi;
 [numthreads(8, 8, 1)] void Calcule(uint3 fil : SV_DispatchThreadID) {
