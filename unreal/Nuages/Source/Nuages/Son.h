@@ -83,11 +83,11 @@ namespace NuagesSon
 		{
 			{
 				std::unique_lock<std::mutex> V(Verrou, std::try_to_lock);
-				if (V.owns_lock()) { But = Voulu; if (bVide) { Joue.clear(); bVide = false; } // 5 a 10 Mo chacun : au-dela de seize, le plus avance s'efface. Le nouveau coup, lui, s'entend toujours
+				if (V.owns_lock()) { But = Voulu; if (bVide) { Joue.clear(); bVide = false; } // 5 a 10 Mo chacun : au-dela de trente-deux, celui qu'on entend le moins s'efface en deux secondes
 				for (FVoix& A : Arrivent)
 				{
-					FVoix* Vieux = nullptr; size_t Vifs = 0; for (FVoix& T : Joue) if (!T.bMeurt) { ++Vifs; if (!Vieux || T.Ou > Vieux->Ou) Vieux = &T; }
-					if (Vifs >= 16) Vieux->bMeurt = true;
+					FVoix* Vieux = nullptr; size_t Vifs = 0; for (FVoix& T : Joue) if (!T.bMeurt) { ++Vifs; if (!Vieux || T.Reste_() < Vieux->Reste_()) Vieux = &T; }
+					if (Vifs >= 32) Vieux->bMeurt = true;
 					Joue.push_back(std::move(A));
 				}
 				Arrivent.clear(); }
@@ -102,10 +102,10 @@ namespace NuagesSon
 			FHasard G{ 1 }; float Fil = .01f, Fin = .003f, Decale = 0.f, V = 0.f, Loin = 0.f, Rose = 0.f, Sourd = 0.f, OmbreG = 0.f, OmbreD = 0.f, Ligne[RETARD] = {}, Gains[6] = {};
 			FFiltre Souffle, Grave, Hurle, Siffle, Feuille, Gronde, Gronde2;
 		};
-		struct FVoix { std::vector<float> X; int64_t Attend = 0; size_t Ou = 0; bool bMeurt = false; float Reste = 1.f; };
+		struct FVoix { std::vector<float> X; int64_t Attend = 0; size_t Ou = 0; bool bMeurt = false; float Reste = 1.f, Niveau = 1.f; float Reste_() const { return Niveau * (1.f - float(Ou) / float(X.size() + 1)); } };
 
 		FHasard H; FSource Src[SOURCES]; float Table[1024]; int Tete = 0; double Temps = 0., Porte = 0.;
-		std::mutex Verrou; FReglages Voulu, But, Est; std::vector<FVoix> Arrivent, Joue; bool bVide = false; float Frappe = 0.f, TonneG = 0.f, TonneD = 0.f, SousG = 0.f, SousD = 0.f, Oreille = 0.f; size_t OuPluie = 0, OuGrele = 0;
+		std::mutex Verrou; FReglages Voulu, But, Est; std::vector<FVoix> Arrivent, Joue; bool bVide = false; float Frappe = 0.f, TonneG = 0.f, TonneD = 0.f, SousG = 0.f, SousD = 0.f; size_t OuPluie = 0, OuGrele = 0;
 
 		/** Bruit lisse a deux dimensions : ce que les rafales font d'un endroit a l'autre. */
 		float Lisse(double X, double Y) const
@@ -120,7 +120,7 @@ namespace NuagesSon
 			Va(Est.Ici, But.Ici); Est.Cap = But.Cap; Va(Est.Hauteur, But.Hauteur); Va(Est.Terre, But.Terre); Va(Est.Pluie, But.Pluie); Va(Est.Grele, But.Grele); Va(Est.Neige, But.Neige); Est.Volume += (But.Volume - Est.Volume) * std::min(1.f, Dt / .05f);
 			{ float D = But.Regard - Est.Regard; D -= TOUR * std::floor(D / TOUR + .5f); Est.Regard += D * std::min(1.f, Dt / .04f); }
 			Temps += Dt; Porte += double(Dt) * Est.Ici;      // le chemin de l'air : les rafales voyagent avec lui et passent d'une source a l'autre
-			const float PresDuSol = 1.f / (1.f + (Est.Hauteur / 60.f) * (Est.Hauteur / 60.f)), Creux = 1.f / (1.f + 2.5f * Frappe), Averse = 1.f / (1.f + 1.2f * Frappe), Etouffe = Est.Neige * PresDuSol;
+			const float PresDuSol = 1.f / (1.f + (Est.Hauteur / 60.f) * (Est.Hauteur / 60.f)), Creux = 1.f / (1.f + 1.5f * Frappe), Averse = 1.f / (1.f + 1.f * Frappe), Etouffe = Est.Neige * PresDuSol;
 			const float Feutre = 1.f - std::exp(-TOUR * 20000.f * std::pow(.10f, Etouffe) / float(TAUX));      // 20 kHz sans neige, 2 kHz sur un sol couvert
 			float Ambiance[2 * BLOC] = {}, Eaux[2 * BLOC] = {};
 			for (int I = 0; I < SOURCES; ++I)
@@ -156,7 +156,7 @@ namespace NuagesSon
 			for (size_t A = 0; A < Joue.size();)
 			{
 				FVoix& T = Joue[A]; int K = 0; if (T.Attend > 0) { K = int(std::min<int64_t>(T.Attend, N)); T.Attend -= K; }
-				for (; K < N && T.Ou + 1 < T.X.size(); ++K, T.Ou += 2) { if (T.bMeurt) T.Reste = std::max(T.Reste - 1.f / (.3f * TAUX), 0.f); Tonne[2 * K] += T.Reste * T.X[T.Ou]; Tonne[2 * K + 1] += T.Reste * T.X[T.Ou + 1]; }
+				for (; K < N && T.Ou + 1 < T.X.size(); ++K, T.Ou += 2) { if (T.bMeurt) T.Reste = std::max(T.Reste - 1.f / (2.f * TAUX), 0.f); Tonne[2 * K] += T.Reste * T.X[T.Ou]; Tonne[2 * K + 1] += T.Reste * T.X[T.Ou + 1]; }
 				if (T.Ou + 1 >= T.X.size() || T.Reste <= 0.f) { if (A + 1 < Joue.size()) std::swap(Joue[A], Joue.back()); Joue.pop_back(); } else ++A;
 			}
 			// Apres un coup tout proche, l'oreille n'entend plus le vent un moment : le tonnerre parait d'autant plus fort. L'averse, elle, reste : dans un orage violent les coups s'enchainent et on ne l'entendrait plus jamais
@@ -164,9 +164,9 @@ namespace NuagesSon
 			{
 				TonneG += Feutre * (Tonne[2 * K] - TonneG); TonneD += Feutre * (Tonne[2 * K + 1] - TonneD); if (Etouffe > .01f) { Tonne[2 * K] = TonneG; Tonne[2 * K + 1] = TonneD; }
 				SousG += .02f * (Tonne[2 * K] - SousG); SousD += .02f * (Tonne[2 * K + 1] - SousD); Tonne[2 * K] += 2.f * (Tonne[2 * K] - SousG); Tonne[2 * K + 1] += 2.f * (Tonne[2 * K + 1] - SousD);      // au-dessus de 150 Hz, 10 dB de plus : l'oreille y est bien plus sensible, et peu d'enceintes rendent le reste
-				// Les pressions de tous les tonnerres sont deja sommees : le niveau est 20 log10 de cette somme. L'oreille, elle, en suit a peu pres la racine (Stevens) : 114 dB sature presque, 94 dB reste plus fort que la pluie
-				Oreille = std::max({ Oreille * .99992f, std::fabs(Tonne[2 * K]), std::fabs(Tonne[2 * K + 1]), 1e-4f }); const float Sonie = 1.f / std::sqrt(10.f * Oreille); for (float* V : { &Tonne[2 * K], &Tonne[2 * K + 1] }) *V = 1.15f * std::tanh(2.4f * Sonie * *V);      // la saturation, celle de l'oreille et du micro, donne au grondement les harmoniques qu'un petit haut-parleur peut rendre
-				Frappe = std::max(Frappe * .99997f, std::min(std::fabs(Tonne[2 * K]) + std::fabs(Tonne[2 * K + 1]), 3.f));
+				// Les tonnerres s'ajoutent, aucun n'en baisse un autre : chacun est arrive avec son niveau (Entendu). Le niveau de l'ensemble est 20 log10 de cette somme
+				for (float* V : { &Tonne[2 * K], &Tonne[2 * K + 1] }) *V = 1.15f * std::tanh(1.1f * *V);      // la saturation, celle de l'oreille et du micro, donne au grondement les harmoniques qu'un petit haut-parleur peut rendre
+				{ const float Fort = std::min(std::fabs(Tonne[2 * K]) + std::fabs(Tonne[2 * K + 1]), 2.f); Frappe += (Fort - Frappe) * (Fort > Frappe ? 4e-4f : 1.5e-5f); }      // en 50 ms, puis une seconde et demie : la pluie ne hache pas
 				for (int O = 0; O < 2; ++O) Sortie[2 * K + O] = std::tanh((Ambiance[2 * K + O] * Creux + Eaux[2 * K + O] * Averse + Tonne[2 * K + O]) * Est.Volume);
 			}
 		}
@@ -175,10 +175,14 @@ namespace NuagesSon
 	/** Les vrais tonnerres dont tout est fait : un coup proche, un roulement, un coup sec. */
 	struct FTonnerres { std::shared_ptr<const FEnregistrement> Proche, Roulement, Sec; };
 
-	/** Pression du tonnerre (Pa, en crete) a D metres : 10 Pa a 1 km, soit 114 dB, le haut des mesures (Rakov et Uman 2003). -20 log10 au loin, ou l'onde est spherique, -10 log10 tout pres, ou elle est cylindrique (Few 1969) ; l'air en prend 1 dB par km, et rien n'arrive au-dela de 25 km. */
-	inline float Pression(float D) { return 10.f * (D > 300.f ? 1000.f / D : 3.33f * std::sqrt(300.f / D)) * std::pow(10.f, -D / 20000.f) * Borne((25000.f - D) / 5000.f, 0.f, 1.f); }
+	/** Pression du tonnerre (Pa, en crete) a D metres : 10 Pa a 1 km, soit 114 dB, le haut des mesures (Rakov et Uman 2003). -20 log10 au loin, ou l'onde est spherique, -10 log10 tout pres, ou elle est cylindrique (Few 1969) ; l'air en prend 1 dB par km, et Entendu la ferme au loin. */
+	inline float Pression(float D) { return 10.f * (D > 300.f ? 1000.f / D : 3.33f * std::sqrt(300.f / D)) * std::pow(10.f, -D / 20000.f); }
 
-	/** Le tonnerre d'un eclair, en pascals, entendu depuis Oreille en regardant vers Regard (radians). Coups : instant et puissance de chaque decharge, qui repassent par le meme tronc. Rend du stereo et l'instant ou il commence (s).
+	constexpr float PORTEE = 20000.f;      // m : au-dela de 15 a 20 km l'air courbe le son vers le haut et on n'entend plus rien (Organisation meteorologique mondiale, NOAA)
+	/** Ce qu'on entend d'un tonnerre a D metres : la racine de la pression, comme l'oreille (Stevens), fermee en douceur a PORTEE par la fenetre (1 - (D/PORTEE)^4)^2 des moteurs de jeu (Karis 2013). */
+	inline float Entendu(float D) { const float X = Borne(D / PORTEE, 0.f, 1.f), F = 1.f - X * X * X * X; return std::sqrt(Pression(D) / 10.f) * F * F; }
+
+	/** Le tonnerre d'un eclair, entendu depuis Oreille en regardant vers Regard (radians). Coups : instant et puissance de chaque decharge, qui repassent par le meme tronc. Rend du stereo et l'instant ou il commence (s).
 	 *  La forme du canal dit quand le son arrive, de quel cote et avec quelle force ; la matiere vient toujours d'enregistrements : rien n'est synthetise. */
 	inline std::vector<float> Tonnerre(const std::vector<FBout>& Canal, FPoint Oreille, float Regard, const std::vector<std::pair<float, float>>& Coups, float Force, const FTonnerres& Vrais, uint32_t Graine, double& Debut)
 	{
@@ -193,7 +197,7 @@ namespace NuagesSon
 			if (K >= 0 && K < Cases) { Arrive[size_t(K)] += E * E; Cote[size_t(K)] += E * E * std::sin(std::atan2(V.Y, V.X) - Regard); }
 		}
 		auto Etale = [&](const std::vector<float>& De, float Monte, float Baisse) { std::vector<float> R(De.size()); float U = 0.f; for (size_t K = 0; K < De.size(); ++K) { const float T = De[K] > U ? Monte : Baisse; U += (De[K] - U) * std::min(1.f, float(PAS) / (T * TAUX)); R[K] = U; } return R; };
-		const std::vector<float> Vif = Etale(Arrive, .012f, .05f), Fond = Etale(Arrive, .10f, .9f); float Plus = 1e-12f, PlusFond = 1e-12f; for (float V : Vif) Plus = std::max(Plus, V);
+		const std::vector<float> Vif = Etale(Arrive, .012f, .05f), Fond = Etale(Arrive, Melange(.10f, .5f, Doux(500.f, 5000.f, Pres)), Melange(.9f, 2.f, Doux(500.f, 5000.f, Pres))); float Plus = 1e-12f, PlusFond = 1e-12f; for (float V : Vif) Plus = std::max(Plus, V);
 		for (float V : Fond) PlusFond = std::max(PlusFond, V);
 		// L'air mange les aigus en chemin : passe-bas de plus en plus sourd avec la distance
 		auto Coupure = [](float D) { return 1.f - std::exp(-TOUR * Borne(3200.f * std::pow(D / 1000.f, -.8f), 160.f, 19000.f) / float(TAUX)); };
@@ -203,14 +207,14 @@ namespace NuagesSon
 		if (Vrais.Roulement) { Lourds.push_back({ Vrais.Roulement.get(), 1.2f, 2.f }); Lourds.push_back({ Vrais.Roulement.get(), 4.7f, 2.2f }); Lourds.push_back({ Vrais.Roulement.get(), 11.2f, 2.4f }); }
 		auto Pose = [&](const FExtrait& Q, int Ou, float Gain, float S, float Ton, float D)
 		{
-			const std::vector<float>& O = Q.De->X; const int M = int(Q.Dure * TAUX), Traine = int(.8f * TAUX); const float A = Coupure(D), Vive = 5.f * (1.f - Doux(80.f, 1100.f, D)), B = 1.f - std::exp(-TOUR * 900.f / float(TAUX));      // Vive : de pres, on rend aux enregistrements les aigus que leurs micros, plus loin, n'ont pas eus
+			const std::vector<float>& O = Q.De->X; const int M = int(Q.Dure * TAUX), Traine = int(1.2f * TAUX); const float Monte = Melange(150.f, 14000.f, Doux(500.f, 6000.f, D)); const float A = Coupure(D), Vive = 5.f * (1.f - Doux(80.f, 1100.f, D)), B = 1.f - std::exp(-TOUR * 900.f / float(TAUX));      // Vive : de pres, on rend aux enregistrements les aigus que leurs micros, plus loin, n'ont pas eus
 			for (int Oeil = 0; Oeil < 2; ++Oeil)
 			{
 				const float G = Gain * (1.f + .4f * (Oeil ? S : -S)), Retard = .0003f * (Oeil ? -S : S); float U = 0.f, W = 0.f, Grave = 0.f; const int Vers = Ou + int((Retard + .0004f) * TAUX);
 				for (int K = 0; K < M + Traine && Vers + K < N; ++K)
 				{
 					const float P = (Q.Ou * TAUX + float(K) * Ton); const size_t I = size_t(P); if (2 * I + 3 >= O.size()) break;
-					const float Brut = Melange(O[2 * I], O[2 * I + 2], P - float(I)) * std::min(1.f, float(K) / 150.f) * (K > M ? .5f + .5f * std::cos(3.14159f * float(K - M) / float(Traine)) : 1.f); Grave += B * (Brut - Grave); const float V = Brut + Vive * (Brut - Grave); U += A * (V - U); W += A * (U - W); X[size_t(Vers + K) * 2 + size_t(Oeil)] += G * W;
+					const float Brut = Melange(O[2 * I], O[2 * I + 2], P - float(I)) * std::min(1.f, float(K) / Monte) * (K > M ? .5f + .5f * std::cos(3.14159f * float(K - M) / float(Traine)) : 1.f); Grave += B * (Brut - Grave); const float V = Brut + Vive * (Brut - Grave); U += A * (V - U); W += A * (U - W); X[size_t(Vers + K) * 2 + size_t(Oeil)] += G * W;
 				}
 			}
 		};
@@ -220,20 +224,26 @@ namespace NuagesSon
 		for (const auto& P : Pics)
 		{
 			if (Pris.size() >= 16) break;
-			bool bLibre = true; for (int Q : Pris) bLibre = bLibre && std::abs(Q - P.second) > int(.18f * TAUX) / PAS;
+			bool bLibre = true; for (int Q : Pris) bLibre = bLibre && std::abs(Q - P.second) > int(Melange(.22f, .7f, Doux(300.f, 6000.f, Pres)) * TAUX) / PAS;      // de loin, des coups serres hacheraient : ils se fondent dans le roulement
 			if (!bLibre || Secs.empty() || Lourds.empty()) continue;
 			const float D = Pres + float(P.second * PAS) / TAUX * SONV, S = Borne(Cote[size_t(P.second)] / std::max(Arrive[size_t(P.second)], 1e-12f), -1.f, 1.f), G = std::pow(P.first / Plus, .42f), Lourd = Doux(500.f, 4500.f, D); const int Ou = std::max(P.second - 2, 0) * PAS; Pris.push_back(P.second);
 			if (Lourd < .95f) Pose(Secs[size_t(H.Un() * float(Secs.size())) % Secs.size()], Ou, G * (1.f - .8f * Lourd), S, H.Entre(.86f, 1.12f), D);
-			Pose(Lourds[size_t(H.Un() * float(Lourds.size())) % Lourds.size()], Ou, .8f * G, S, H.Entre(.78f, 1.02f), D);
+			Pose(Lourds[size_t(H.Un() * float(Lourds.size())) % Lourds.size()], Ou, .8f * G * (1.f - .7f * Lourd), S, H.Entre(.78f, 1.02f), D);
 		}
 		// Le roulement dessous : le meme enregistrement pris a deux endroits, un par oreille, dont la force suit ce qui arrive
 		if (Vrais.Roulement) for (int Oeil = 0; Oeil < 2; ++Oeil)
 		{
 			const std::vector<float>& O = Vrais.Roulement->X; const size_t M = O.size() / 2; size_t I = size_t(H.Entre(0.f, .35f) * float(M)); float U = 0.f, W = 0.f;
-			for (int K = 0; K < N && M > 0; ++K, I = I + 1 < M ? I + 1 : 0) { const int C = std::min(K / PAS, Cases - 1); const float A = Coupure(Pres + float(K) / TAUX * SONV), E = std::sqrt(Fond[size_t(C)] / PlusFond); U += A * (O[2 * I] - U); W += A * (U - W); X[size_t(K) * 2 + size_t(Oeil)] += .55f * E * W; }
+			for (int K = 0; K < N && M > 0; ++K, I = I + 1 < M ? I + 1 : 0) { const int C = std::min(K / PAS, Cases - 1); const float A = Coupure(Pres + float(K) / TAUX * SONV), E = std::sqrt(Fond[size_t(C)] / PlusFond); U += A * (O[2 * I] - U); W += A * (U - W); X[size_t(K) * 2 + size_t(Oeil)] += Melange(.55f, 1.3f, Doux(800.f, 6000.f, Pres)) * E * W; }
 		}
-		float Haut = 1e-6f; for (float V : X) Haut = std::max(Haut, std::fabs(V));
-		const float Gain = Pression(Pres) * std::sqrt(Force) / Haut; const int Fin = 2 * TAUX;
+		// L'oreille serre les ecarts : on releve les creux du roulement, dans tout le tonnerre a l'avance. Fait en direct sur l'ensemble, chaque coup baisserait les autres
+		std::vector<float> Env(size_t(Cases) + 1, 0.f); for (int K = 0; K < Cases * PAS; ++K) Env[size_t(K / PAS)] += (X[size_t(K) * 2] * X[size_t(K) * 2] + X[size_t(K) * 2 + 1] * X[size_t(K) * 2 + 1]) / float(2 * PAS);
+		const float Lent = float(PAS) / (.15f * TAUX); for (int K = 1; K <= Cases; ++K) Env[size_t(K)] = Env[size_t(K - 1)] + Lent * (Env[size_t(K)] - Env[size_t(K - 1)]); for (int K = Cases - 1; K >= 0; --K) Env[size_t(K)] = Env[size_t(K + 1)] + Lent * (Env[size_t(K)] - Env[size_t(K + 1)]);
+		float Fort = 1e-12f; for (float V : Env) Fort = std::max(Fort, V);
+		const float Serre = Melange(.18f, .38f, Doux(200.f, 4000.f, Pres)); for (float& V : Env) V = std::pow(std::max(V / Fort, 1e-5f), -Serre);      // sur la puissance : .25 divise les decibels par deux
+		for (int K = 0; K < N; ++K) { const int C = std::min(K / PAS, Cases - 1); const float F = Melange(Env[size_t(C)], Env[size_t(C) + 1], float(K % PAS) / float(PAS)); X[size_t(K) * 2] *= F; X[size_t(K) * 2 + 1] *= F; }
+		const float Haut = 2.2f * std::sqrt(Fort);      // sur l'energie, pas sur la pointe : un seul pic ne rend pas tout le reste muet ; la saturation du mixage arrondit ce qui depasse
+		const float Gain = Entendu(Pres) * std::sqrt(Force) / Haut; const int Fin = 2 * TAUX;
 		for (int K = 0; K < N; ++K) { const float F = Gain * std::min(1.f, float(N - K) / float(Fin)); X[size_t(K) * 2] *= F; X[size_t(K) * 2 + 1] *= F; }
 		return X;
 	}

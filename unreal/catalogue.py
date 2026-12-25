@@ -2,9 +2,9 @@
 Les couches (stratus, altocumulus, cirrus...) partent d'un sondage : l'air mesure ou publie a chaque altitude. Leur sommet se refroidit en rayonnant, un front souleve l'air, le vent l'etire.
 FINESSE=1.5 python3 unreal/installe.py : mailles 1,5 fois plus fines dans toutes les scenes, si ta carte suit ; 0.75 : plus fluide.
 
-Vue commune : camera (x, y, altitude en m), regard (cap, site en degres), soleil (hauteur, azimut en degres), vitesse (secondes de meteo par seconde), relief (0 lisse, 1 choux-fleurs), opacite (1/m), flou du bord (m), vapeur (0 bourgeons nets, 1 meches effilochees), suivi (altitude de l'ascendance que le domaine suit), seuil (1/m) : opacite a partir de laquelle l'air compte comme du nuage. tuiles : combien de fois la couche se repete, jusqu'a l'horizon. ebauche : minutes calculees d'abord sur des mailles 1,5 fois plus larges."""
+Vue commune : camera (x, y, altitude en m), regard (cap, site en degres), soleil (hauteur, azimut en degres), vitesse (secondes de meteo par seconde), relief (0 lisse, 1 choux-fleurs), opacite (1/m), flou du bord (m), vapeur (0 bourgeons nets, 1 meches effilochees), suivi (altitude de l'ascendance que le domaine suit), seuil (1/m) : opacite a partir de laquelle l'air compte comme du nuage. tuiles : combien de fois la couche se repete, jusqu'a l'horizon. voile : altitude au-dessus de laquelle il n'y a que des cirrus, dans un ciel a plusieurs etages. heure : heure solaire du depart, si la scene suit une journee. ebauche : minutes calculees d'abord sur des mailles 1,5 fois plus larges."""
 import math
-COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=10, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0., suivi=4000, seuil=.02, ebauche=0, terre=0)
+COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=10, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0., suivi=4000, seuil=.02, ebauche=0, terre=0, voile=0, heure=0)
 
 
 
@@ -25,6 +25,13 @@ SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
     "cumulus": ("Cumulus", "Beau temps : des bulles d'air chaud s'élèvent et se condensent", None,
                 dict(LARGEUR=12800, RESOLUTION=160, HAUTEUR=5120, RAYON_CHAUD=1e7, CHALEUR_SOL=260, EVAPORATION_SOL=160, HUMIDITE_SOL=62, HUMIDITE_ALTITUDE=45, STABILITE=4.5, INVERSION=1.5, PLUIE=1),
                 dict(vapeur=0.15, formation=26, tuiles=7, camera=(-5000, 0, 350), regard=(0, 13), soleil=(38, 130), bourgeons=.45)),
+    "etages": ("Ciel à trois étages", "Des cumulus, un banc d'altocumulus et des cirrus, chacun né de sa couche d'air humide", None,      # un seul calcul : l'ombre, le vent et l'eau passent d'un etage a l'autre
+               dict(RAYON_CHAUD=1e7, CHALEUR_SOL=240, EVAPORATION_SOL=140, LARGEUR=14400, RESOLUTION=160, HAUTEUR=11520, RAYONNEMENT=(60, 30), RAPPEL=2,
+                    SONDAGE=[(0, 296, 10.3, -4), (1000, 296, 10.1, -3), *sondage((1300, 297.3, 75, -2), (2300, 302, 45, 0), (2600, 304.5, 25, 0), (4000, 310, 60, 1), (4200, 311, 94, 2), (4560, 311, 111, 3), (4680, 314, 35, 4), (6500, 319.5, 20, 6), (7600, 324, 60, 6), (8300, 328.2, 80, 8), (8400, 328.6, 80, 9), (9300, 327.8, 108, 14), (9450, 332, 35, 15), (11000, 349, 10, 15), (12500, 363, 5, 17))]),
+               dict(vapeur=.3, formation=45, tuiles=7, camera=(-5000, 0, 300), regard=(0, 24), soleil=(34, 130), bourgeons=.45, vent=6, voile=6500)),
+    "journee": ("Une journée d'été", "Matin clair, cumulus vers 9 h, tours vers midi, orages l'après-midi, enclumes le soir", None,      # rien n'est calcule d'avance : le soleil chauffe le sol, le reste suit
+                dict(LARGEUR=40000, RESOLUTION=160, HAUTEUR=13000, RAYON_CHAUD=1e7, TEMPERATURE_SOL=18, HUMIDITE_SOL=80, HUMIDITE_ALTITUDE=60, STABILITE=3.6, INVERSION=1, COUCHE_BRASSEE=300, TROPOPAUSE=10500, CHALEUR_SOL=300, EVAPORATION_SOL=220),
+                dict(vapeur=.15, formation=0, vitesse=40, heure=7, camera=(-12000, 0, 400), regard=(0, 12), soleil=(65, 180), bourgeons=.6)),
     "averse": ("Cumulus congestus", "Il grandit d'un coup, puis se vide en rideaux de pluie", "orage",
                dict(LARGEUR=30000, RESOLUTION=160, ETIRE=4, HAUTEUR=9600, STABILITE=4.3, INVERSION=1, BULLE=1.6, RAYON_CHAUD=6000, CHALEUR_SOL=200, EVAPORATION_SOL=130, CISAILLEMENT=8), dict(vapeur=0.1, formation=11, camera=(-11000, -2000, 300), regard=(8, 14), soleil=(24, 130))),
     "orage": ("Cumulonimbus", "Une tour, une enclume, la foudre et la grêle", "orage",

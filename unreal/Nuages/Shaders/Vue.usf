@@ -42,6 +42,7 @@ float3 EclairBout;
 float3 EclairCouleur;
 float Bourgeons;
 float Vapeur;
+float Voile;
 float Etire;
 float EtireZ;
 float Fin;
@@ -84,7 +85,7 @@ float4 Sol(FNuageVue v, float3 d, float t) {
 }
 [numthreads(8, 8, 1)] void Dessine(uint3 id : SV_DispatchThreadID) {
   int2 p = int2(id.xy)*2 + Decal; if (any(p >= Ecran)) return;
-  FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = Vapeur; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil;
+  FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = Vapeur; v.Voile = Voile; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil;
   v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Bourgeons = Bourgeons; v.Temps = Temps; v.Fin = Fin;
   // shortcut: le sol plat et le relief du bac a sable arretent les rayons, pas les autres objets ; donner ici la profondeur de la scene quand il y en aura
   float3 d = Regard(float2(p), Avant, Droite, Haut, Champ); float t1 = Butee(d); float loin = t1; float4 c = 0.; if (Cache < 1) c = NuageRend(Im, Lisse, Gl, Lisse, Br, Lisse, Fi, Lisse, v, Oeil, d, t1, loin); float4 g = Sol(v, d, t1); loin = lerp(loin, lerp(loin, t1, g.a), 1. - c.a); c += g*(1. - c.a); Sortie[id.xy] = c; SortieLoin[id.xy] = loin*.001;

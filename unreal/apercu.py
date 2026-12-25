@@ -58,7 +58,7 @@ class Images:
         g.pression = 0.; [b.bind_to_storage_buffer(i) for i, b in tout]
 
     def montre(self, r):
-        g = self.g; im, gl = (self.c.texture3d(f, 4, dtype="f2") for f in ((g.n, g.n, g.nz), (g.n // 2, g.n // 2, g.nz // 2 * 2))); s = tuple(map(float, vers_soleil(r["haut"], r["azimut"]) * [1, -1, 1])); w = dict(vue=(r["seuil_vue"], r["opacite"] / .15))
+        g = self.g; im, gl = (self.c.texture3d(f, 4, dtype="f2") for f in ((g.n, g.n, g.nz), (g.n // 2, g.n // 2, g.nz // 2 * 2))); s = tuple(map(float, vers_soleil(r["haut"], r["azimut"]) * [1, -1, 1])); w = dict(vue=exporte.VOILES(r, g.dx))
         g.etat.bind_to_storage_buffer(0); self.va("COUVRE", im.size, **w); self.va("MONTRE", im.size, im, soleil=s, **w); self.chemin.bind_to_storage_buffer(0); g.etat.bind_to_storage_buffer(1); self.va("DEPLACE", gl.size, gl, a0=self.tour, h_=self.part)
         borde = lambda a: np.pad(a, ((0, 0), (0, 1), (0, 1), (0, 0)), mode="wrap"); return borde(np.frombuffer(im.read(), np.float16).reshape(g.nz, g.n, g.n, 4)), borde(np.frombuffer(gl.read(), np.float16).reshape(gl.size[2], g.n // 2, g.n // 2, 4)), borde(self.image_peau())
 
@@ -72,7 +72,7 @@ def calcule(cle, minutes=None, n=None):
     """Mene une scene jusqu'a l'instant voulu et garde ses images 3D."""
     os.makedirs(DOSSIER, exist_ok=True); v = SIMULEES[cle][4]; fin, t0, vu = 60 * (minutes or v["formation"] + 8), time.time(), {}
     def suivi(g, c):
-        images = Images(g); r = dict(base=exporte.plancher(c), etire=c["ETIRE"], etire_z=c["ETIRE_Z"], **exporte.vue(v, g.dx, exporte.fine(c), c["LARGEUR"], exporte.plancher(c))); images.vue = (r["seuil_vue"], r["opacite"] / .15) if r["fin"] else None; vu.update(images=images, r=r); return images.suit
+        images = Images(g); r = dict(base=exporte.plancher(c), etire=c["ETIRE"], etire_z=c["ETIRE_Z"], **exporte.vue(v, g.dx, exporte.fine(c), c["LARGEUR"], exporte.plancher(c))); images.vue = exporte.VOILES(r, g.dx) if r["fin"] else None; vu.update(images=images, r=r); return images.suit
     g, c, F = exporte.mene(cle, fin, suivi, **({"RESOLUTION": n} if n else {})); images, r = vu["images"], vu["r"]
     print(f"{cle} : {fin / 60:.0f} min calculees en {time.time() - t0:.0f} s", flush=True)
     im, gl, fi = images.montre(r); np.savez(f"{DOSSIER}/{cle}.npz", im=im, gl=gl, fi=fi[..., :1], t=images.t, dx=g.dx, **{"r_" + k: x for k, x in r.items() if k != "dx"})
@@ -81,9 +81,9 @@ def calcule(cle, minutes=None, n=None):
 HOTE = """#define Texture3DSampleLevel(T, S, u, l) T.SampleLevel(S, u, l)
 %s
 Texture3D Im : register(t0); SamplerState ImS : register(s0); Texture3D Gl : register(t1); SamplerState GlS : register(s1); Texture3D Br : register(t2); SamplerState BrS : register(s2); Texture3D Fi : register(t3); SamplerState FiS : register(s3); RWTexture2D<float4> sortie : register(u0);
-float3 Taille, Mailles, Derive; float Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Vapeur, Etire, EtireZ; float3 Soleil, CoulSoleil, CoulHaut, CoulCiel, EclairLieu, EclairBout, EclairCouleur, oeil, avant, droite, haut; float Bourgeons, Temps, Fin, foc; int2 ecran;
+float3 Taille, Mailles, Derive; float Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Vapeur, Voile, Etire, EtireZ; float3 Soleil, CoulSoleil, CoulHaut, CoulCiel, EclairLieu, EclairBout, EclairCouleur, oeil, avant, droite, haut; float Bourgeons, Temps, Fin, foc; int2 ecran;
 [numthreads(8, 8, 1)] void m(uint3 id : SV_DispatchThreadID) {
-  if (any(int2(id.xy) >= ecran)) return; FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Base; v.Tuiles = Tuiles; v.Epaisseur = Epaisseur; v.Relief = Relief; v.Opacite = Opacite; v.Flou = Flou; v.Vapeur = Vapeur; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil; v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Bourgeons = Bourgeons; v.Temps = Temps; v.Fin = Fin;
+  if (any(int2(id.xy) >= ecran)) return; FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Base; v.Tuiles = Tuiles; v.Epaisseur = Epaisseur; v.Relief = Relief; v.Opacite = Opacite; v.Flou = Flou; v.Vapeur = Vapeur; v.Voile = Voile; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil; v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Bourgeons = Bourgeons; v.Temps = Temps; v.Fin = Fin;
   float2 q = (float2(id.xy) + .5 - .5*float2(ecran))/float(ecran.x)*2.; float3 d = normalize(avant*foc + droite*q.x - haut*q.y); float loin; float4 r = NuageRend(Im, ImS, Gl, GlS, Br, BrS, Fi, FiS, v, oeil, d, d.z < 0. ? -oeil.z/d.z : 1e6, loin); sortie[id.xy] = r;
 }"""
 
@@ -96,7 +96,7 @@ class Rendu:
         for i, k in enumerate(re.findall(r"uniform sampler3D (\w+);", g)): g = g.replace(f"uniform sampler3D {k};", f"layout(binding = {'IGBF'.index(k.split('Combined')[1][0])}) uniform sampler3D {k};")
         self.p = c.compute_shader(g); self.noms = {k.split(".")[-1]: k for k in self.p}; self.tex = [c.texture3d(a.shape[2::-1], a.shape[3], a.tobytes(), dtype="f2") for a in (im, gl, b, fi)]
         for t in self.tex: t.repeat_x = t.repeat_y = t.repeat_z = False
-        n = im.shape[1] - 1; self.v = dict(Taille=(carte.largeurs(n, q["etire"]).sum() * dx,) * 2 + (carte.couches(im.shape[0], q["etire_z"]).sum() * dx,), Mailles=(n, n, im.shape[0]), Derive=(0, 0, 0), Soleil=tuple(vers_soleil(q["haut"], q["azimut"])), Base=q["base"], Tuiles=q["tuiles"], Epaisseur=q["epaisseur"], Fin=float(fine), Relief=q["relief"], Opacite=q["opacite"], Flou=q["flou"], Vapeur=q["vapeur"], Etire=q["etire"], EtireZ=q["etire_z"], CoulSoleil=(9., 8.4, 7.2), CoulHaut=(9.6, 9.4, 9.2), CoulCiel=(.23, .28, .37), EclairLieu=(0, 0, 0), EclairBout=(1, 0, 0), EclairCouleur=(0, 0, 0), Bourgeons=q["bourgeons"], Temps=10.)
+        n = im.shape[1] - 1; self.v = dict(Taille=(carte.largeurs(n, q["etire"]).sum() * dx,) * 2 + (carte.couches(im.shape[0], q["etire_z"]).sum() * dx,), Mailles=(n, n, im.shape[0]), Derive=(0, 0, 0), Soleil=tuple(vers_soleil(q["haut"], q["azimut"])), Base=q["base"], Tuiles=q["tuiles"], Epaisseur=q["epaisseur"], Fin=float(fine), Relief=q["relief"], Opacite=q["opacite"], Flou=q["flou"], Vapeur=q["vapeur"], Voile=q.get("voile", 0.), Etire=q["etire"], EtireZ=q["etire_z"], CoulSoleil=(9., 8.4, 7.2), CoulHaut=(9.6, 9.4, 9.2), CoulCiel=(.23, .28, .37), EclairLieu=(0, 0, 0), EclairBout=(1, 0, 0), EclairCouleur=(0, 0, 0), Bourgeons=q["bourgeons"], Temps=10.)
 
     def image(self, oeil, cap, site, champ=60, L=640, H=400, brut=False, **k):
         c, s = np.cos(np.radians([cap, site])), np.sin(np.radians([cap, site])); a = np.array([c[0] * c[1], s[0] * c[1], s[1]]); d = np.array([-s[0], c[0], 0])
@@ -120,7 +120,7 @@ def rend(cle):
 
 def verifie():
     """La peau contient-elle la meme eau que la grille, et montre-t-elle les petits nuages que la grille calcule ?"""
-    v = SIMULEES["cumulus"][4]; g, c, F = exporte.depart("cumulus", type("Vraie", (carte.Carte,), {}), RESOLUTION=48); im = Images(g); r = dict(**exporte.vue(v, g.dx, True)); im.vue = (.02, r["opacite"] / .15); exporte.forme("cumulus", g, c, F, 1500, im.suit)
+    v = SIMULEES["cumulus"][4]; g, c, F = exporte.depart("cumulus", type("Vraie", (carte.Carte,), {}), RESOLUTION=48); im = Images(g); r = dict(**exporte.vue(v, g.dx, True)); im.vue = exporte.VOILES(r, g.dx); exporte.forme("cumulus", g, c, F, 1500, im.suit)
     a, _, fi = im.montre(r); f = np.frombuffer(im.fin[0].read(), np.float32); n, nz, N = g.n, g.nz, g.N; zone = f[26 * N:].reshape(nz, n, n) == 2; q0 = np.frombuffer(g.profils.read(), np.float32).reshape(-1, nz + 2)[10, 1:-1]
     q = f[8 * N:16 * N].reshape(nz, 2, n, 2, n, 2).mean((1, 3, 5)) + q0[:, None, None]; e = np.frombuffer(g.etat.read(), np.float32).reshape(7, nz, n, n)[4]; perte = abs(q[zone].sum() / e[zone].sum() - 1); vus = (a[:, :-1, :-1, 3] > .5).sum(), (fi[:, :-1, :-1, 0] > .5).sum() / 8
     print(f"peau : {100 * zone.mean():.0f} % des mailles, eau a {perte:.0e} pres ; mailles de nuage montrees : {vus[1]:.0f}, au lieu de {vus[0]} sans elle"); assert zone.any() and perte < 2e-3 and vus[1] > vus[0]

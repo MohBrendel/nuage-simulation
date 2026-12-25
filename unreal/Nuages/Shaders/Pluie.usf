@@ -32,7 +32,7 @@ Texture2D<float4> Plein;                                   // l'image sans la pl
 Texture2D<float4> PleinLoin;
 RWStructuredBuffer<uint> Traits;                           // trois nombres par pixel : opacite de l'eau, opacite de la glace, lumiere de la glace, x 4096
 FNuageVue vue() {
-  FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = 0.; v.Opacite = .15; v.Flou = 0.; v.Vapeur = 0.; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil;
+  FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = 0.; v.Opacite = .15; v.Flou = 0.; v.Vapeur = 0.; v.Voile = 0.; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil;
   v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulSoleil; v.CoulCiel = CoulCiel; v.EclairLieu = 0.; v.EclairBout = 0.; v.EclairCouleur = 0.; v.Bourgeons = 1.; v.Temps = Temps; v.Fin = Fin; return v;
 }
 

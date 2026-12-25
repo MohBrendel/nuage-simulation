@@ -43,7 +43,7 @@ def domes(n=96):
 
 
 # Reglages d'une scene, dans l'ordre ou Simu.h les lit
-FLOTTANTS = "dx t00 force seuil echelle Tmer corio vmax Fx Fy base tuiles epaisseur relief opacite flou seuil_vue bourgeons vent formation vitesse cx cy cz cap site haut azimut eclairs couvert vapeur etire etire_z creux frein suivi fin rayon_haut rayon_bas rappel".split()
+FLOTTANTS = "dx t00 force seuil echelle Tmer corio vmax Fx Fy base tuiles epaisseur relief opacite flou seuil_vue bourgeons vent formation vitesse cx cy cz cap site haut azimut eclairs couvert vapeur etire etire_z creux frein suivi fin rayon_haut rayon_bas rappel voile heure".split()
 DONNEES = os.path.join(ICI, "Nuages/Donnees")
 AVANCE, PRET = lambda part: None, 1.      # atelier.py y suit la formation du nuage, de 0 a 1 ; PRET : sa duree, en s
 
@@ -56,11 +56,14 @@ def ecrit(nom, entiers, reglages, tableaux):
     print(f"{nom:14} {entiers[1]}x{entiers[1]}x{entiers[2]} mailles de {reglages['dx']:.0f} m, {len(c) / 1e6:.1f} Mo", flush=True)
 
 
+VOILES = lambda r, dx: (r["seuil_vue"], r["opacite"] / .15, (r["voile"] - r.get("base", 0)) / dx if r["voile"] else 1e6)      # p_vue de Montre.ush, comme dans Simu.h
+
+
 def vue(v, dx, fin=False, large=0., bas=0.):
     """large, bas : largeur du domaine et altitude de son plancher ; une couche se repete assez pour que son bord passe sous l'horizon."""
     v = {**COMMUN, **v}; (cx, cy, cz), (cap, site), (haut, azimut) = v["camera"], v["regard"], v["soleil"]
     tuiles = v["tuiles"] or 2 * int(np.ceil(max(30000, 13 * bas) / max(large, 1))) + 1
-    return dict(tuiles=tuiles, seuil_vue=v["seuil"], fin=float(fin), epaisseur=(3.5 if fin else 6) * dx, relief=v["relief"], opacite=v["opacite"], flou=v["flou"], vapeur=v["vapeur"], bourgeons=v["bourgeons"] * (.6 if fin else 1) * (dx / 150 if tuiles > 1 and dx < 60 else 1), vent=v.get("vent", 0), formation=v["formation"], vitesse=v["vitesse"], suivi=v["suivi"], cx=cx, cy=cy, cz=cz, cap=cap, site=site, haut=haut, azimut=azimut)
+    return dict(tuiles=tuiles, seuil_vue=v["seuil"], fin=float(fin), epaisseur=(3.5 if fin else 6) * dx, relief=v["relief"], opacite=v["opacite"], flou=v["flou"], vapeur=v["vapeur"], bourgeons=v["bourgeons"] * (.6 if fin else 1) * (dx / 150 if tuiles > 1 and dx < 60 else 1), vent=v.get("vent", 0), formation=v["formation"], vitesse=v["vitesse"], suivi=v["suivi"], voile=v["voile"], heure=v["heure"], cx=cx, cy=cy, cz=cz, cap=cap, site=site, haut=haut, azimut=azimut)
 
 
 plancher = lambda c: float(c["SONDAGE"][0][0]) if c["SONDAGE"] else 0.      # altitude du bas du domaine

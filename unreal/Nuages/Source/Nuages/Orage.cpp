@@ -55,7 +55,7 @@ void ANuages::Frappe(const FVector& Oeil, FVector2D Foyer, int32 Genre)
 		const std::vector<FBout> Cache = NuagesFoudre::Claque(Point(Origine), Point(Vise), false, 5.f, Graine + 9u, 500); Bouts.insert(Bouts.end(), Cache.begin(), Cache.end());
 		double Pres = 1e9; for (const FBout& B : Bouts) Pres = FMath::Min(Pres, (FVector(B.B.X, B.B.Y, B.B.Z) - Oreille).Size());
 		FHasard H(Graine + 3u); std::vector<std::pair<float, float>> Coups; float Quand = 0.f; for (int I = R->P.Coups > 0 ? R->P.Coups : 2 + int(H.Un() * 4.f); I > 0; --I) { Coups.push_back({ Quand, Coups.empty() ? 1.f : H.Entre(.45f, .9f) }); Quand += H.Entre(.04f, .11f); }
-		if (Pres < 25000. && Sons) R->Son = NuagesSon::Tonnerre(Bouts, Point(Oreille), Regarde, Coups, Force * R->P.Force, *Sons, Graine, R->Debut);
+		if (Pres < NuagesSon::PORTEE && Sons) R->Son = NuagesSon::Tonnerre(Bouts, Point(Oreille), Regarde, Coups, Force * R->P.Force, *Sons, Graine, R->Debut);
 		return R;
 	});
 }

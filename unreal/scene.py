@@ -20,7 +20,7 @@ def actif(nom, classe, fabrique=None):
 
 # Le rendu est dans Nuages/Shaders/Rendu.ush ; ici on ne fait que lui donner ses textures et ses reglages. « Fond » : ce qu'il y a derriere, pour s'arreter au sol
 VUE = """
-FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = 0.; v.Etire = Etire; v.EtireZ = EtireZ; v.Fin = 0.; v.Soleil = Soleil;
+FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = 0.; v.Voile = 0.; v.Etire = Etire; v.EtireZ = EtireZ; v.Fin = 0.; v.Soleil = Soleil;
 """
 # Vue.usf a deja dessine les nuages : on pose son image dans la direction de chaque pixel. Ce qui est devant le nuage le cache
 RENDU = VUE + """
