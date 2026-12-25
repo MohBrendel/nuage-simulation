@@ -7,6 +7,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Nuages.generated.h"
 
+class APlayerController;
 class FTextureResource;
 class UAudioComponent;
 class UInstancedStaticMeshComponent;
@@ -61,6 +62,13 @@ struct FNuageScience
 	FTextureResource* Vers = nullptr;
 };
 
+/** Ce qu'on pose dans le bac a sable. Longueurs en metres, angle en degres. */
+struct FNuageObjet
+{
+	int32 Sorte = 0;                                    // 0 temperature (C), 1 humidite (%), 2 pression (hPa), 3 relief (m), 4 eau
+	float Force = 1.f, A = 2000.f, B = 2000.f, Haut = 1000.f, X = 0.f, Y = 0.f, Angle = 0.f;      // A, B : demi-axes ; Haut : epaisseur d'air concernee
+};
+
 /** Ce que la camera voit et ce qui l'eclaire, envoye a Vue.usf a chaque image. Longueurs en metres. */
 struct FNuageRegard
 {
@@ -69,6 +77,7 @@ struct FNuageRegard
 	FIntPoint Ecran = FIntPoint(0, 0);
 	float Relais = 0.f, Bourgeons = 1.f, Temps = 0.f, Jour = 0.f;      // Jour : sinus de la hauteur du soleil
 	FVector4f Aspect = FVector4f(1.f, .15f, 0.f, 0.f);      // relief, opacite, flou, vapeur
+	bool bMarques = false;                              // montrer au sol ce qu'on a pose
 	FTextureResource* Vers = nullptr;
 	FTextureResource* VersLoin = nullptr;
 	FNuageScience Science;
@@ -133,6 +142,15 @@ public:
 	void Genere();
 	void Annule();
 	void RemetAtelier() { const TMap<FString, float>* O = Origines.Find(Depart); Atelier = O ? *O : TMap<FString, float>(); }
+	/** Le bac a sable : on y pose de la chaleur, de l'humidite, des pressions, des montagnes et des lacs. Outil : celui du prochain clic, -1 aucun. */
+	bool bTerre = false, bBacChange = false;
+	TArray<FNuageObjet> Bac;
+	int32 Outil = -1, Choisi = -1;
+	float VentForce = 3.f, VentCap = 0.f;
+	bool Modele(const APlayerController* C);
+	void Supprime();
+	float Terrain(float X, float Y, float& Eau) const;
+
 	bool Travaille() const { return Travail.IsValid(); }
 	FNuageScience Science;
 	FVector2f Bornes = FVector2f(0.f, 0.f);
@@ -249,6 +267,12 @@ private:
 	void Arrete();
 	void LitScenes();
 	void Surveille();
+	void LitBac();
+	void EnvoieBac();
+	bool bTientObjet = false;
+	FVector2f Prise = FVector2f(0.f, 0.f);
+	double DernierBac = -1.;
+	FVector SoleilBac = FVector::ZeroVector;
 	FString Python, Programme;
 	FProcHandle Travail;
 	double DernierRegard = -1.;

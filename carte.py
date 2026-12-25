@@ -3,7 +3,7 @@ import os
 import numpy as np
 
 ICI = os.path.dirname(os.path.abspath(__file__))
-NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE GLISSE MOYENNE AJOUTE FOND".split()
+NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE GLISSE MOYENNE AJOUTE ZONES MODELE FOND".split()
 f32 = lambda a: np.ascontiguousarray(a, np.float32)
 
 
@@ -40,7 +40,7 @@ class Carte:
         self.surf = ctx.buffer(np.stack([f32(a) for a in surface])); self.vmax = ctx.buffer(np.zeros(1, np.uint32))
         for i, b in ((3, self.eau), (4, self.profils), (5, self.phi), (6, self.rhs), (7, self.niv), (8, self.surf), (9, self.compte), (10, self.vmax)): b.bind_to_storage_buffer(i)
         self.regles, self.chrono = {}, None
-        self.dx = constantes["dx"]; self.u = dict(n=n, nz=nz, **self.niveaux[0], frein=frein, **constantes); self.pression = 0.; self.restes = []; self.repere = 0., 0.
+        self.dx = constantes["dx"]; self.u = dict(n=n, nz=nz, **self.niveaux[0], frein=frein, **constantes); self.pression = 0.; self.restes = []; self.repere = 0., 0.; self.zones = None
         for p in self.p.values(): self.regle(p, self.u)
 
     def multigrille(self, profils, relief):
@@ -63,6 +63,15 @@ class Carte:
         """Change l'air de reference et le relief sans toucher a l'etat."""
         self.profils.write(self.colonnes(profils)); self.multigrille(profils, relief)
 
+    def pose(self, zones):
+        """Bac a sable. zones : (sorte, x, y, demi-axe, demi-axe, orientation en degres, force, epaisseur) ; sorte 0 temperature (K), 1 humidite (%), 2 pression (hPa)."""
+        self.zones = self.ctx.buffer(f32([[k, x, y, a, b, np.cos(np.radians(o)), np.sin(np.radians(o)), f, h, 0] for k, x, y, a, b, o, f, h in zones])) if zones else None
+
+    def modele(self, h, eau, soleil, profonde):
+        """Bac a sable : relief (m), eau libre (0 ou 1), soleil en plus ou en moins selon la pente (W/m2), temperature du sol en profondeur (K)."""
+        sol = np.clip(np.round(h / self.dx), 0, self.nz - 8); prof = np.frombuffer(self.profils.read(), np.float32).reshape(-1, self.nz + 2); self.multigrille((prof[0, 1:-1], prof[1, 1:]), sol)
+        b = self.ctx.buffer(np.stack([f32(eau), f32(soleil), f32(profonde)])); b.bind_to_storage_buffer(1); self.va("MODELE")
+
     def glisse(self, pas):
         self.A.bind_to_storage_buffer(2); self.va("GLISSE", self.etat, pas=tuple(map(int, pas))); self.etat, self.A = self.A, self.etat; self.pression = 0.; self.compte.write(np.full((self.n // 8)**2, 1e6, np.float32), 16 * self.n**2)      # la carte des pluies n'a pas glisse
 
@@ -79,7 +88,7 @@ class Carte:
 
     def va(self, nom, s=None, forme=None, **valeurs):
         p = self.p[nom]; self.regle(p, valeurs); s and s.bind_to_storage_buffer(0); x, y, z = forme or (self.n, self.n, self.nz)
-        groupes = (x + 7) // 8, (y + 7) // 8, 1 if nom in ("PLUIE", "ECHANGES", "FREINE", "RENOUVELLE") else (z + 3) // 4
+        groupes = (x + 7) // 8, (y + 7) // 8, 1 if nom in ("PLUIE", "ECHANGES", "FREINE", "RENOUVELLE", "MODELE") else (z + 3) // 4
         if self.chrono is None: p.run(*groupes)
         else:
             q = self.ctx.query(time=True)
@@ -114,6 +123,7 @@ class Carte:
         if terre or self.u["Tmer"]: self.condense(); va("ECHANGES", e)
         if bords: va("RENOUVELLE", e, quatre=bords - 1)              # avant le pas : sa projection remet aussi les bords d'accord
         if frotte: va("FREINE", e, repere=tuple(map(float, repere)))
+        if self.zones: self.zones.bind_to_storage_buffer(1); va("ZONES", e, combien=self.zones.size // 40)
         if corio: va("TOURNE", e, couleur=0, corio=corio * dt); va("TOURNE", e, couleur=1, corio=corio * dt)
         for depart, sortie, a0, part in ((e, self.A, 0., 1.), (self.A, self.B, .75, .25), (self.B, self.A, 1 / 3, 2 / 3)):
             self.condense(depart); e.bind_to_storage_buffer(1); sortie.bind_to_storage_buffer(2)

@@ -8,7 +8,7 @@ import apercu, exporte
 from catalogue import SIMULEES
 from PIL import Image
 W,H=640,360
-src=open(R+"unreal/Nuages/Shaders/Vue.usf").read().replace('#include "/Engine/Public/Platform.ush"',"").replace('#include "/Plugin/Nuages/Rendu.ush"',open(R+"unreal/Nuages/Shaders/Rendu.ush").read().replace("#pragma once",""))
+src=re.sub(r'#include "/(\w+)/.*?(\w+\.ush)"',lambda m:"" if m[1]=="Engine" else open(R+"unreal/Nuages/Shaders/"+m[2],encoding="utf-8").read().replace("#pragma once",""),open(R+"unreal/Nuages/Shaders/Vue.usf",encoding="utf-8").read())
 def prog(c,k):
     s=f"#define PASSE {k}\n"+src; T=(["Im","Gl","Br","Fi"],["Neuf","NeufLoin","Vieux"])[k]
     for i,n in enumerate(T): s=re.sub(rf"(Texture[23]D(?:<float4>)? {n});",rf"\1 : register(t{i});",s)
@@ -20,7 +20,7 @@ def prog(c,k):
 def pose(P,**v):
     p,n=P
     for k,x in v.items():
-        if k in n: p[n[k]]=x
+        if k in n and k!="Relief": p[n[k]]=x      # Relief, dans Vue.usf, est le sol du bac a sable
 class Reprise:
     def __init__(s,cle):
         s.r=apercu.Rendu(cle,exporte.vue(SIMULEES[cle][-1],1.)); c=s.c=s.r.c; s.A,s.B=prog(c,0),prog(c,1); s.f=0; s.v=None

@@ -4,7 +4,7 @@ FINESSE=1.5 python3 unreal/installe.py : mailles 1,5 fois plus fines dans toutes
 
 Vue commune : camera (x, y, altitude en m), regard (cap, site en degres), soleil (hauteur, azimut en degres), vitesse (secondes de meteo par seconde), relief (0 lisse, 1 choux-fleurs), opacite (1/m), flou du bord (m), vapeur (0 bourgeons nets, 1 meches effilochees), suivi (altitude de l'ascendance que le domaine suit), seuil (1/m) : opacite a partir de laquelle l'air compte comme du nuage. tuiles : combien de fois la couche se repete, jusqu'a l'horizon. ebauche : minutes calculees d'abord sur des mailles 1,5 fois plus larges."""
 import math
-COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=10, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0., suivi=4000, seuil=.02, ebauche=0)
+COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=10, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0., suivi=4000, seuil=.02, ebauche=0, terre=0)
 
 
 
@@ -34,6 +34,9 @@ SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
                 dict(RESOLUTION=144, ETIRE=6, ETIRE_Z=3, CREUX=1, FREIN=.01, CISAILLEMENT=10, CHALEUR_SOL=40, EVAPORATION_SOL=100, HUMIDITE_SOL=83),
                 dict(formation=12, ebauche=10.5, vitesse=1.5, suivi=1000, camera=(-1500, -500, 70), regard=(18, 12), soleil=(18, 150), bourgeons=.7)),
     "cyclone": ("Cyclone", "Vu de haut, des orages s'assemblent et s'enroulent sur une mer chaude", "cyclone", {}, dict(vapeur=0.3, formation=300, vitesse=120, camera=(-46000, 0, 30000), regard=(0, -24), soleil=(34, 130), bourgeons=2.2, relief=.8)),
+    "bac": ("Bac à sable", "Pose de la chaleur, de l'humidité, des dépressions, des montagnes et des lacs", None,      # terre : le sol a sa propre temperature, menee par le soleil. suivi 0 : le domaine ne bouge pas, le relief non plus
+            dict(LARGEUR=20480, RESOLUTION=160, HAUTEUR=10240, RAYON_CHAUD=1e7, CHALEUR_SOL=60, EVAPORATION_SOL=40, TEMPERATURE_SOL=24, HUMIDITE_SOL=62, HUMIDITE_ALTITUDE=50, STABILITE=4.3, VENT=3, VENT_TOURNE=0, FREIN=.01),
+            dict(formation=0, vapeur=.15, terre=1, suivi=0, vitesse=20, camera=(-9500, -7000, 2600), regard=(38, -6), soleil=(45, 130), bourgeons=.45)),
 }
 COUCHES = {
     "stratocumulus": ("Stratocumulus", "Le sommet rayonne, se refroidit et coule : la couche se brasse en galets", None, SC,

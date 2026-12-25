@@ -124,6 +124,15 @@ Aucun nuage n'est dessiné : tous sont calculés, formés d'avance par ta carte 
 **L'atelier**, dans le menu, crée tes propres scènes. Pars d'une scène, change son air (température, humidité, stabilité, vent, rotation…) et la finesse du calcul, donne un nom, puis « Générer ». Le jeu lance `unreal/atelier.py`, qui calcule le nuage sur ta carte pendant que la scène ouverte continue ; la nouvelle s'ouvre ensuite toute seule, avec ton point de vue et ton soleil du moment. Les réglages d'aspect (relief, bords, opacité) agissent tout de suite, sans rien recalculer.
 Chaque recette est gardée dans `unreal/mes_scenes` et survit aux mises à jour ; le même nom remplace la scène, effacer le fichier la retire à la prochaine installation. « Ébauche rapide » fait naître le nuage sur des mailles 1,5 fois plus larges avant de les resserrer : c'est ainsi que la tornade garde sa trompe avec des mailles fines.
 
+**Le bac à sable** s'ouvre en haut à droite du menu. Choisis un outil, clique sur le sol pour poser l'objet, garde appuyé pour le déplacer, règle-le à droite (force, longueur, largeur, orientation, épaisseur d'air), Suppr pour l'enlever. Clic droit : regarder. Tout agit pendant que l'air tourne :
+- chaleur, froid, air humide, air sec : l'air de la zone est mené vers cette température ou cette humidité en 5 minutes de scène ;
+- dépression, anticyclone : une poussée horizontale près du sol, qui s'éteint avec l'altitude ; l'air converge et monte, ou descend et s'écarte ;
+- montagne : l'air la contourne et la franchit, et ses versants au soleil chauffent plus que les autres ;
+- eau : elle évapore et reste plus fraîche que la terre, d'où des brises ;
+- vent : force et direction, pour tout le domaine.
+
+Le bac fait 20 km de côté, avec des mailles de 128 m : pour l'air, une montagne est un escalier de marches de 128 m. Il est gardé dans `Saved/nuages_bac.txt` du projet. Les textures du sol et de l'eau sont provisoires, et la vue scientifique coupe à travers le relief sans le montrer.
+
 **V** ouvre la vue scientifique : température, écart de température, vent, pression, humidité, montée de l'air, eau, sur une coupe horizontale et une coupe verticale. Flèches ou lignes de courant, isobares et bord du nuage se superposent. Elle se pose dans le ciel, ou à part sur la moitié droite de l'écran (`Nuages/Shaders/Science.usf`).
 
 Les éclairs suivent la charge calculée dans le nuage ; leur couleur va du blanc doré (courant faible) au bleu violet (courant fort), et le tonnerre arrive à 340 m/s.
@@ -144,7 +153,7 @@ Tonnerres et pluie sont de vrais enregistrements CC0 (`unreal/sons/SOURCES.md`).
 
 Le soleil du menu chauffe aussi le sol des scènes qui en vivent (cumulus, congestus, cumulonimbus, tornade) : la nuit, les cumulus ne sont plus nourris. Au-delà de 20 m/s au ras du sol, le vent calculé soulève la poussière, et les ascendances la portent plus haut.
 
-Pour l'instant : sol plat (champs, bois ou mer dessinés par `Nuages/Shaders/Sol.ush`), et la montagne du lenticulaire agit sur l'air mais ne se voit pas.
+Pour l'instant : sol plat (champs, bois ou mer dessinés par `Nuages/Shaders/Sol.ush`), et la montagne du lenticulaire agit sur l'air mais ne se voit pas (celles du bac à sable, si).
 
 ## Vérifier
 

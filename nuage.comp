@@ -271,6 +271,32 @@ void main() {
   compte[2*n*n + l] += gagne;
 }
 
+#elif NOYAU == ZONES                                        // bac a sable : ce qu'on a pose dans l'air. avant : 10 valeurs par zone, sorte (0 temperature, 1 humidite, 2 pression), x, y, demi-axes, cosinus et sinus de l'orientation, force, epaisseur (m), libre
+uniform int combien; TAILLE(8, 8, 4);
+// shortcut: mailles egales seulement, comme dans la scene du bac a sable ; passer par largeurs() si on veut des zones dans une scene etiree
+float zone(int a, vec2 p, out vec2 pente) {                 // 1 au centre, 0 dehors, et sa variation par metre
+  float L = float(n)*dx; vec2 d = p - vec2(avant[a+1], avant[a+2]); d -= L*floor(d/L + .5); float c = avant[a+5], s_ = avant[a+6]; vec2 q = vec2(d.x*c + d.y*s_, d.y*c - d.x*s_)/vec2(avant[a+3], avant[a+4]);
+  float e = exp(-1.5*dot(q, q)); q *= -3.*e/vec2(avant[a+3], avant[a+4]); pente = vec2(q.x*c - q.y*s_, q.x*s_ + q.y*c); return e;
+}
+void main() {
+  CELLULE; int H = sol(j, i), t = T(); if (k < H) return; vec2 p = (vec2(i, j) + .5 - .5*float(n))*dx, g, r_; float z = (float(k - H) + .5)*dx, vite = min(dt/300., 1.);
+  for (int m_ = 0; m_ < combien; m_++) {
+    int a = 10*m_; float force = avant[a+7], h = avant[a+8], x = z/h, haut = exp(-x*x);
+    if (avant[a] < .5) { float but = th0(k) + force*zone(a, p, g)*haut, d = but - s[3*t+o]; if (d*force > 0.) s[3*t+o] += vite*d; }                                                        // l'air de la zone est mene vers sa temperature, jamais retenu s'il la depasse deja
+    else if (avant[a] < 1.5) { float but = max(q0(k) + .01*force*zone(a, p, g)*haut*qsat((th0(k) + t00)*ex(k), pr(k)), 0.), d = but - s[4*t+o]; if (d*force > 0.) s[4*t+o] += vite*d; }
+    // La pression s'equilibre d'elle-meme en altitude ; pres du sol elle pousse l'air. Une poussee egale sur toute la hauteur ne ferait rien : c'est sa baisse avec l'altitude qui met l'air en route
+    else { float P = 100.*force*haut*dt/r(k); zone(a, p - vec2(.5*dx, 0.), g); zone(a, p - vec2(0., .5*dx), r_); if (k >= max(H, sol(j, tour(i-1)))) s[o] -= P*g.x; if (k >= max(H, sol(tour(j-1), i))) s[t+o] -= P*r_.y; }
+  }
+}
+
+#elif NOYAU == MODELE                                       // bac a sable : le sol qu'on a faconne. avant, par maille du sol : eau libre ou terre, soleil en plus ou en moins selon la pente (W/m2), temperature en profondeur (K)
+TAILLE(8, 8, 1);
+void main() {
+  COLONNE; int N = n*n; bool lac = avant[l] > .5; float fond = avant[2*N+l];
+  if (lac != (surf[2*N+l] >= 1.)) surf[3*N+l] = fond; else if (!lac) surf[3*N+l] += fond - surf[4*N+l]; else surf[3*N+l] = fond;
+  surf[2*N+l] = lac ? 1. : .3; surf[4*N+l] = fond; surf[5*N+l] = lac ? 1e9 : 1.3e5; surf[6*N+l] = avant[N+l];
+}
+
 #elif NOYAU == GLISSE                                       // le domaine avance de pas mailles sur la planete : l'air qui sort d'un cote rentre de l'autre
 uniform ivec2 pas; TAILLE(8, 8, 4);
 void main() {

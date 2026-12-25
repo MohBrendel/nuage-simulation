@@ -2,6 +2,7 @@
 #include "/Engine/Public/Platform.ush"
 #define Texture3DSampleLevel(T, S, u, l) T.SampleLevel(S, u, l)
 #include "/Plugin/Nuages/Rendu.ush"
+#include "/Plugin/Nuages/Sol.ush"
 
 float3 Oeil;
 float3 Avant;                                              // directions de la camera ; Champ : tangentes du demi-angle de vue, en largeur et en hauteur
@@ -21,6 +22,11 @@ Texture3D Gl;
 Texture3D Br;
 Texture3D Fi;                                              // la peau du nuage, si Fin vaut 1
 SamplerState Lisse;
+StructuredBuffer<float> Relief;                            // bac a sable : altitude du sol, (ReliefN + 1)^2 points sur le domaine
+int ReliefN;
+float ReliefMax;
+StructuredBuffer<float> Marques;                           // 8 valeurs par objet pose : x, y, demi-axes, cosinus, sinus, sorte, choisi
+int MarquesN;
 float3 Taille;
 float3 Mailles;
 float3 Derive;
@@ -40,12 +46,47 @@ float Etire;
 float EtireZ;
 float Fin;
 float Temps;
+// Bac a sable. x : altitude du sol (m), y : eau, au-dela de .5
+float2 Terrain(float2 p) {
+  float2 u = (p/Taille.xy + .5)*float(ReliefN); if (any(u < 0.) || any(u >= float(ReliefN))) return 0.; int2 c = int2(u); float2 w = frac(u); int m = ReliefN + 1, o = c.y*m + c.x, k = m*m;
+  return float2(lerp(lerp(Relief[o], Relief[o+1], w.x), lerp(Relief[o+m], Relief[o+m+1], w.x), w.y), lerp(lerp(Relief[k+o], Relief[k+o+1], w.x), lerp(Relief[k+o+m], Relief[k+o+m+1], w.x), w.y));
+}
+// Ou le regard touche le sol, relief compris
+float Butee(float3 d) {
+  float sol = d.z < 0. && Oeil.z > 0. ? -Oeil.z/d.z : 1e6; if (ReliefN < 1 || ReliefMax <= 0.) return sol;
+  float3 inv = NuageInverse(d), x0 = (float3(-.5*Taille.xy, -1.) - Oeil)*inv, x1 = (float3(.5*Taille.xy, ReliefMax) - Oeil)*inv, lo = min(x0, x1), hi = max(x0, x1); float a = max(max(lo.x, max(lo.y, lo.z)), 0.), b = min(min(hi.x, min(hi.y, hi.z)), sol), avant = a; if (a >= b) return sol;
+  for (int i = 1; i <= 72; i++) {
+    float t = lerp(a, b, float(i)/72.); float3 p = Oeil + d*t; if (p.z > Terrain(p.xy).x) { avant = t; continue; }
+    float haut = avant, bas = t; for (int k = 0; k < 8; k++) { float m = .5*(haut + bas); p = Oeil + d*m; if (p.z > Terrain(p.xy).x) haut = m; else bas = m; }
+    return bas;
+  }
+  return sol;
+}
+// Le sol faconne, l'eau et les marques de ce qu'on a pose. Le reste du sol est celui d'Unreal. rgb deja multiplie par a
+float4 Sol(FNuageVue v, float3 d, float t) {
+  float3 p = Oeil + d*t; if (ReliefN < 1 || t > 9e5 || any(abs(p.xy) > .5*Taille.xy)) return 0.; float2 h = Terrain(p.xy); float pixel = t*2.*Champ.x/float(Ecran.x)/max(abs(d.z), .25), pas = Taille.x/float(ReliefN), a = max(smoothstep(2., 40., h.x), smoothstep(.45, .55, h.y));
+  float3 C = 0., mi = (SolBruit(Br, Lisse, p.xy/520. + float2(Temps*.004*step(.5, h.y), 0.), .4) - .5)*smoothstep(80., 15., pixel), n = normalize(float3(Terrain(p.xy - float2(pas, 0.)).x - Terrain(p.xy + float2(pas, 0.)).x, Terrain(p.xy - float2(0., pas)).x - Terrain(p.xy + float2(0., pas)).x, 2.*pas));
+  if (a > 0.) {
+    float jour = 1.; if (Soleil.z > 0.) jour = NuageOmbre(Im, Lisse, Gl, Lisse, Br, Lisse, Fi, Lisse, v, p);
+    if (h.y > .5) {                                        // l'eau : sombre d'en haut, elle rend le ciel de biais et le soleil dans ses rides
+      float3 r = normalize(float3(.05*mi.xy, 1.)), s = reflect(d, r); float f = .02 + .98*pow(1. - saturate(-d.z), 5.); C = SolCouleur(Br, Lisse, p.xy, 1e3, 1., Temps).rgb*.318*(CoulSoleil*max(Soleil.z, 0.)*jour + 3.14*CoulCiel) + f*CoulCiel*1.5 + CoulSoleil*jour*f*10.*pow(saturate(dot(s, Soleil)), 70.);
+    } else {
+      n = normalize(n + float3(.9*mi.xy*smoothstep(0., 400., h.x), 0.)); float3 b = SolRelief(SolCouleur(Br, Lisse, p.xy, pixel, 0., Temps), p.z, n.z).rgb; C = b*.318*(CoulSoleil*max(dot(n, Soleil), 0.)*jour + 3.14*CoulCiel*(.55 + .45*n.z));
+    }
+  }
+  C *= a; float3 vif = .16*CoulSoleil.g + CoulCiel.g; const float3 teintes[8] = { float3(1., .36, .06), float3(.10, .42, 1.), float3(.05, .75, .62), float3(.85, .66, .22), float3(.62, .22, .95), float3(.92, .92, .92), float3(.55, .38, .24), float3(.06, .30, .85) };
+  for (int k = 0; k < MarquesN; k++) {                     // une ellipse par objet, son grand axe, et plus vif celui qu'on regle
+    int o = 8*k; float2 e = p.xy - float2(Marques[o], Marques[o+1]), cs = float2(Marques[o+4], Marques[o+5]), axes = float2(Marques[o+2], Marques[o+3]); e = float2(dot(e, cs), e.y*cs.x - e.x*cs.y)/axes; float r = length(e), choisi = Marques[o+7], bord = abs(r - 1.)*r/max(length(e/axes), 1e-6);
+    float trait = 1. - smoothstep(1. + choisi, 2.2 + 1.5*choisi, bord/pixel); trait = max(trait, (1. - smoothstep(1., 2.2, abs(e.y)*axes.y/pixel))*step(0., e.x)*step(e.x, 1.)*(.35 + .65*choisi)); trait = max(trait*(.55 + .45*choisi), (r < 1. ? .07 + .08*choisi : 0.)); C = lerp(C, vif*teintes[int(Marques[o+6])], trait); a = max(a, trait);
+  }
+  return a > 0. ? float4(NuageAir(v, C, a, dot(d, Soleil), t, max(Oeil.z, 0.), p.z), a) : 0.;
+}
 [numthreads(8, 8, 1)] void Dessine(uint3 id : SV_DispatchThreadID) {
   int2 p = int2(id.xy)*2 + Decal; if (any(p >= Ecran)) return;
   FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = Vapeur; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil;
   v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps; v.Fin = Fin;
-  // shortcut: seul un sol plat arrete les rayons ; donner ici la profondeur de la scene quand il y aura des montagnes
-  float3 d = Regard(float2(p), Avant, Droite, Haut, Champ); float loin; float4 c = NuageRend(Im, Lisse, Gl, Lisse, Br, Lisse, Fi, Lisse, v, Oeil, d, d.z < 0. && Oeil.z > 0. ? -Oeil.z/d.z : 1e6, loin); Sortie[id.xy] = c; SortieLoin[id.xy] = loin*.001;
+  // shortcut: le sol plat et le relief du bac a sable arretent les rayons, pas les autres objets ; donner ici la profondeur de la scene quand il y en aura
+  float3 d = Regard(float2(p), Avant, Droite, Haut, Champ); float t1 = Butee(d); float loin; float4 c = NuageRend(Im, Lisse, Gl, Lisse, Br, Lisse, Fi, Lisse, v, Oeil, d, t1, loin); float4 g = Sol(v, d, t1); loin = lerp(loin, lerp(loin, t1, g.a), 1. - c.a); c += g*(1. - c.a); Sortie[id.xy] = c; SortieLoin[id.xy] = loin*.001;
 }
 #else
 Texture2D<float4> Neuf;                                    // les pixels calcules cette fois, deux fois plus petite

@@ -18,19 +18,21 @@
 #define GLISSE 15
 #define MOYENNE 16
 #define AJOUTE 17
-#define FOND 18
-#define MONTRE 19
-#define BRUIT 20
-#define SONDE 21
-#define COUVRE 22
-#define SUIT 23
-#define DEPLACE 24
-#define MELANGE 25
-#define AXE 26
-#define FIN 27
-#define RECOLLE 28
-#define PEAU 29
-#define MESURE 30
+#define ZONES 18
+#define MODELE 19
+#define FOND 20
+#define MONTRE 21
+#define BRUIT 22
+#define SONDE 23
+#define COUVRE 24
+#define SUIT 25
+#define DEPLACE 26
+#define MELANGE 27
+#define AXE 28
+#define FIN 29
+#define RECOLLE 30
+#define PEAU 31
+#define MESURE 32
 RWStructuredBuffer<float> b_s;
 RWStructuredBuffer<float> b_avant;
 RWStructuredBuffer<float> b_sortie;
@@ -75,6 +77,7 @@ float p_rappel;
 float p_chauffe;
 float2 p_rayon;
 float p_h_max;
+int p_combien;
 int2 p_pas;
 // Simulation du nuage sur la carte graphique. Un noyau par etape, choisi par NOYAU ; memes formules que nuage.c, qui sert de reference.
 // Grille decalee : u, v, w sur les p_faces ; temperature et b_eau au centre. Cotes periodiques, sol et plafond fermes, relief en escalier.
@@ -351,6 +354,36 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   for (int k = 0; k < p_nz; k++) { int o = k*p_n*p_n + l; float cible[7] = {u0(k), v0(k), 0., th0(k), q0(k), 0., 0.};
     for (int f = 0; f < 7; f++) { float d = a*(cible[f] - b_s[f*t+o]); b_s[f*t+o] += d; if (f > 3) gagne += d*rd(k)*p_dx; } }
   b_compte[2*p_n*p_n + l] += gagne;
+}
+
+#elif NOYAU == ZONES                                        // bac a sable : ce qu'on a pose dans l'air. b_avant : 10 valeurs par zone, sorte (0 temperature, 1 humidite, 2 pression), x, y, demi-axes, cosinus et sinus de l'orientation, p_force, epaisseur (p_m), libre
+ 
+#define FILS [numthreads(8, 8, 4)]
+
+// shortcut: mailles egales seulement, comme dans la scene du bac a sable ; passer par largeurs() si on veut des zones dans une scene etiree
+float zone(int a, float2 p, out float2 pente) {                 // 1 au centre, 0 dehors, et sa variation par metre
+  float L = float(p_n)*p_dx; float2 d = p - float2(b_avant[a+1], b_avant[a+2]); d -= L*floor(d/L + .5); float c = b_avant[a+5], s_ = b_avant[a+6]; float2 q = float2(d.x*c + d.y*s_, d.y*c - d.x*s_)/float2(b_avant[a+3], b_avant[a+4]);
+  float e = exp(-1.5*dot(q, q)); q *= -3.*e/float2(b_avant[a+3], b_avant[a+4]); pente = float2(q.x*c - q.y*s_, q.x*s_ + q.y*c); return e;
+}
+FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
+  CELLULE; int H = sol(j, i), t = T(); if (k < H) return; float2 p = (float2(i, j) + .5 - .5*float(p_n))*p_dx, g, r_; float z = (float(k - H) + .5)*p_dx, vite = min(p_dt/300., 1.);
+  for (int m_ = 0; m_ < p_combien; m_++) {
+    int a = 10*m_; float p_force = b_avant[a+7], h = b_avant[a+8], x = z/h, haut = exp(-x*x);
+    if (b_avant[a] < .5) { float but = th0(k) + p_force*zone(a, p, g)*haut, d = but - b_s[3*t+o]; if (d*p_force > 0.) b_s[3*t+o] += vite*d; }                                                        // l'air de la zone est mene vers sa temperature, jamais retenu b_s'il la depasse deja
+    else if (b_avant[a] < 1.5) { float but = max(q0(k) + .01*p_force*zone(a, p, g)*haut*qsat((th0(k) + p_t00)*ex(k), pr(k)), 0.), d = but - b_s[4*t+o]; if (d*p_force > 0.) b_s[4*t+o] += vite*d; }
+    // La pression b_s'equilibre d'elle-meme en altitude ; pres du sol elle pousse l'air. Une poussee egale sur toute la hauteur ne ferait rien : c'est sa baisse avec l'altitude qui met l'air en route
+    else { float P = 100.*p_force*haut*p_dt/r(k); zone(a, p - float2(.5*p_dx, 0.), g); zone(a, p - float2(0., .5*p_dx), r_); if (k >= max(H, sol(j, tour(i-1)))) b_s[o] -= P*g.x; if (k >= max(H, sol(tour(j-1), i))) b_s[t+o] -= P*r_.y; }
+  }
+}
+
+#elif NOYAU == MODELE                                       // bac a sable : le sol qu'on a faconne. b_avant, par maille du sol : b_eau libre ou terre, soleil en plus ou en moins selon la pente (W/m2), temperature en profondeur (K)
+
+#define FILS [numthreads(8, 8, 1)]
+
+FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
+  COLONNE; int N = p_n*p_n; bool lac = b_avant[l] > .5; float fond = b_avant[2*N+l];
+  if (lac != (b_surf[2*N+l] >= 1.)) b_surf[3*N+l] = fond; else if (!lac) b_surf[3*N+l] += fond - b_surf[4*N+l]; else b_surf[3*N+l] = fond;
+  b_surf[2*N+l] = lac ? 1. : .3; b_surf[4*N+l] = fond; b_surf[5*N+l] = lac ? 1e9 : 1.3e5; b_surf[6*N+l] = b_avant[N+l];
 }
 
 #elif NOYAU == GLISSE                                       // le domaine avance de p_pas mailles sur la planete : l'air qui sort d'un cote rentre de l'autre

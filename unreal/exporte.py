@@ -89,9 +89,10 @@ def depart(cle, modele=carte.Carte, **modifs):
     _, _, base, reglages, v = SIMULEES[cle]; c = {**nuage.REGLAGES, **(getattr(nuage, base.upper()) if base else {}), "RELIEF": 0, **reglages, "CARTE": 2, **modifs}
     n = c["RESOLUTION"] = c["RESOLUTION"] if "RESOLUTION" in modifs else 16 * round(c["RESOLUTION"] * float(os.environ.get("FINESSE", 1)) / 16); d = c["LARGEUR"] / carte.largeurs(n, c["ETIRE"]).sum(); e = 16 * d * carte.couches(16, c["ETIRE_Z"]).mean(); c["HAUTEUR"] = e * max(1, round(c["HAUTEUR"] / e))       # la multigrille va plus vite si la hauteur se divise bien par deux
     if c["HEURE"] is not None: sys.exit(f"{cle} : le cycle du jour n'est pas encore dans Unreal.")
-    vu = {}
+    vu = {}; terre = SIMULEES[cle][4].get("terre")
     class Copie(modele):
         def __init__(self, *a, **k):
+            if terre: t00 = k["t00"]; un = np.ones((n, n), np.float32); a = (*a[:3], (a[3][0] * 0, a[3][1] * 0, .3 * un, t00 * un, t00 * un, 1.3e5 * un, 0 * un), *a[4:])      # le sol a sa propre temperature
             super().__init__(*a, **k); vu.update(g=self, F=tuple(map(float, sys._getframe(1).f_locals["F"]))); raise Pret
     garde = carte.Carte, carte.contexte; carte.Carte = Copie
     if modele is garde[0]: carte.contexte = SansCarte
@@ -109,13 +110,15 @@ def forme(cle, g, c, F, fin, chaque=lambda dt: None, debut=0.):
     v = SIMULEES[cle][4]; mer = c["MER"] is not None; bords = 0 if mer or not (c["VENT"] or c["CISAILLEMENT"]) else 2 if c["CISAILLEMENT"] else 1
     for b, dims in ((g.etat, (7, g.nz, g.n, g.n)), (g.surf, (7, g.n, g.n))) if debut == 0 else (): b.write(decale(np.frombuffer(b.read(), np.float32), dims, v).tobytes())
     X = (np.cumsum(g.largeurs) - .5 * g.largeurs - .5 * g.largeurs.sum()) * g.dx; lieu, quand, F, t = np.zeros(2), debut, np.array(F), debut; s = v.get("suivi", COMMUN["suivi"]); k = int(np.searchsorted(np.cumsum(g.epais) * g.dx, s))
+    terre = bool(v.get("terre")); soleil = max(np.sin(np.radians(v["soleil"][0])), 0)
+    if terre: [g.regle(p, dict(diffus=1000 * soleil**1.1)) for p in g.p.values()]      # comme Chauffe() dans Nuages.cpp
     while t < fin:
-        if bords and t - quand >= 40:                              # le domaine suit l'ascendance qui tourne le plus
+        if bords and s > 0 and t - quand >= 40:                              # le domaine suit l'ascendance qui tourne le plus
             a, b, e = g.tranche(k); w = (np.maximum(e, 0) * np.maximum(np.gradient(b, axis=1) / g.largeurs - np.gradient(a, axis=0) / g.largeurs[:, None], 0))**2 * np.outer(g.largeurs, g.largeurs) * np.exp(-((X - lieu[0])**2 + (X[:, None] - lieu[1])**2) / (3.1 * s * s)); d = t - quand
             ici = np.array([(w * X).sum(), (w * X[:, None]).sum()]) / w.sum() if t > .15 * s and w.sum() > 0 else np.zeros(2); dF = np.clip(d * (ici / (40 * s) + 2 * np.clip((ici - lieu) / d, -15, 15) / 400), -.03 * d, .03 * d); lieu, quand = ici, t; F += dF; g.decale(dF)
         dt = min(.8 * g.dx / max(g.vitesse(), 1e-6), 20., fin - t)
         if not np.isfinite(dt): sys.exit(f"{cle} : calcul instable.")
-        g.pas(dt, frotte=bool(mer or c["PERTURBATION"] or c["CISAILLEMENT"]), corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., repere=F, bords=bords); chaque(dt); t += dt; AVANCE(t / PRET)
+        g.pas(dt, terre=terre, frotte=bool(terre or mer or c["PERTURBATION"] or c["CISAILLEMENT"]), corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., repere=F, bords=bords); chaque(dt); t += dt; AVANCE(t / PRET)
     g.condense(); return F
 
 
@@ -155,7 +158,7 @@ def exporte_simulee(cle):
     u, n, nz = g.u, g.n, g.nz; mer = c["MER"] is not None; vent = np.abs(g.etat.a[:3 * g.N]).reshape(3, -1)
     r = dict({k: u[k] for k in ("dx", "t00", "force", "seuil", "echelle", "Tmer")}, corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., vmax=vent.sum(0).max(), Fx=F[0], Fy=F[1], base=plancher(c), rayon_haut=u["rayon"][0], rayon_bas=u["rayon"][1], rappel=u["rappel"], eclairs=0. if c["SONDAGE"] else 1., couvert=.25, etire=c["ETIRE"], etire_z=c["ETIRE_Z"], creux=c["CREUX"], frein=c["FREIN"], **vue(v, u["dx"], fine(c), c["LARGEUR"], plancher(c)))
     niv = np.array([[a[k] for k in ("m", "mz", "o_ici", "o_prof", "o_sol")] for a in g.niveaux], np.int32); bords = 0 if mer or not (c["VENT"] or c["CISAILLEMENT"]) else 2 if c["CISAILLEMENT"] else 1
-    ecrit(cle, [0, n, nz, mer, bool(mer or c["PERTURBATION"] or c["CISAILLEMENT"]), bords, g.phi.a.size, len(niv)], r, [niv, np.array([a["h_max"] for a in g.niveaux]), decale(g.etat.a, (7, nz, n, n), v), g.profils.a, g.niv.a, decale(g.surf.a, (7, n, n), v)])
+    ecrit(cle, [0, n, nz, 2 if v.get("terre") else mer, bool(v.get("terre") or mer or c["PERTURBATION"] or c["CISAILLEMENT"]), bords, g.phi.a.size, len(niv)], r, [niv, np.array([a["h_max"] for a in g.niveaux]), decale(g.etat.a, (7, nz, n, n), v), g.profils.a, g.niv.a, decale(g.surf.a, (7, n, n), v)])
 
 
 def prudent(cle):
@@ -192,7 +195,12 @@ def verifie():
         g, c, F = depart("stratocumulus", type("Vraie", (carte.Carte,), {}), RESOLUTION=48, LARGEUR=2400, CHALEUR_SOL=0, EVAPORATION_SOL=0, RAYONNEMENT=rayon); rho = np.frombuffer(g.profils.read(), np.float32).reshape(-1, g.nz + 2)[0, 1:-1]
         etat = lambda: np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n); eau = lambda: float((etat()[4:].sum(0, dtype=np.float64) * rho[:, None, None]).sum() * g.dx)
         a = eau(); forme("stratocumulus", g, c, F, 1200); p = g.comptes(); perte = abs(eau() - a - p[2] + p[0]) / a; brasse.append(float(etat()[2].std())); print(f"stratocumulus, rayonnement {rayon} W/m2 : eau perdue {perte:.0e}, brassage {brasse[-1]:.2f} m/s"); assert perte < 1e-4
-    assert brasse[1] > 1.4 * brasse[0], "le rayonnement devrait brasser la couche"; print("Tout est bon.")
+    assert brasse[1] > 1.4 * brasse[0], "le rayonnement devrait brasser la couche"
+    # Bac a sable : un relief et un lac poses en plein vol, une depression a cote. Rien ne souffle dans la roche, la depression aspire l'air au sol et le fait monter, l'eau reste plus fraiche que la terre
+    g, c, F = depart("bac", type("Vraie", (carte.Carte,), {}), RESOLUTION=64, VENT=3); n, x = g.n, (np.arange(g.n) + .5 - g.n / 2) * g.dx; X, Y = np.meshgrid(x, x); r = np.hypot(X + 5000, Y); lac = np.hypot(X - 5000, Y + 5000) < 2000; h = 2000 * np.exp(-((X - 5000)**2 + (Y - 4000)**2) / 2000**2)
+    F = forme("bac", g, c, F, 300); g.pose([(2, -5000, 0, 3000, 3000, 0, -3, 1500)]); g.modele(h, lac, 0 * X, g.u["t00"] - .0065 * h - 3. * lac); forme("bac", g, c, F, 1500, debut=300)
+    e = np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, n, n); T = np.frombuffer(g.surf.read(), np.float32).reshape(7, n, n)[3]; roche = np.arange(g.nz)[:, None, None] < np.round(h / g.dx); dans, w = abs(e[:3, roche]).max(), e[2, int(1500 / g.dx)][r < 1500].mean(); aspire = -((e[0, 0] * (X + 5000) + e[1, 0] * Y) / r)[(r > 1500) & (r < 2500)].mean(); frais = T[~lac & (h < 100)].mean() - T[lac].mean()
+    print(f"bac a sable : {dans:.0e} m/s dans la roche, la depression aspire a {aspire:.1f} m/s et souleve a {w:.1f} m/s, lac {frais:.1f} K plus frais"); assert roche.any() and dans < 1e-3 and aspire > .5 and w > .5 and frais > 2; print("Tout est bon.")
 
 
 if __name__ == "__main__":
