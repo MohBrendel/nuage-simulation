@@ -1,7 +1,25 @@
-"""Les scenes du menu d'Unreal, une par type de nuage. Simulees : le nuage nait des conditions, sous tes yeux. Dessinees par atlas.py : les couches, qui s'etendent jusqu'a l'horizon et evoluent.
+"""Les scenes du menu d'Unreal, une par type de nuage. Toutes sont simulees : le nuage nait des conditions de l'air, rien n'est dessine.
+Les couches (stratus, altocumulus, cirrus...) partent d'un sondage : l'air mesure ou publie a chaque altitude. Leur sommet se refroidit en rayonnant, un front souleve l'air, le vent l'etire.
+FINESSE=1.5 python3 unreal/installe.py : mailles 1,5 fois plus fines dans toutes les scenes, si ta carte suit ; 0.75 : plus fluide.
 
-Vue commune : camera (x, y, altitude en m), regard (cap, site en degres), soleil (hauteur, azimut en degres), vitesse (secondes de meteo par seconde), relief (0 lisse, 1 choux-fleurs), opacite (1/m), flou du bord (m), vapeur (0 bourgeons nets, 1 meches effilochees), suivi (altitude de l'ascendance que le domaine suit), trous (1 couche telle quelle, plus : des trouees)."""
-COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=10, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0., suivi=4000)
+Vue commune : camera (x, y, altitude en m), regard (cap, site en degres), soleil (hauteur, azimut en degres), vitesse (secondes de meteo par seconde), relief (0 lisse, 1 choux-fleurs), opacite (1/m), flou du bord (m), vapeur (0 bourgeons nets, 1 meches effilochees), suivi (altitude de l'ascendance que le domaine suit), seuil (1/m) : opacite a partir de laquelle l'air compte comme du nuage. tuiles : combien de fois la couche se repete, jusqu'a l'horizon."""
+import math
+COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=10, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0., suivi=4000, seuil=.02)
+
+
+
+def sondage(*points):
+    """(altitude m, temperature potentielle K, humidite %, vent m/s) -> eau en g/kg, ce que veut SONDAGE. Au-dela de 100 %, l'exces est l'eau du nuage."""
+    def eau(z, th, h):
+        p = 101325 * (1 - 2.25577e-5 * z)**5.2559; T = th * (p / 1e5)**.2857; f = min(max((T - 238.15) / 30, 0), 1); e, g = 610.94 * math.exp(17.625 * (T - 273.15) / (T - 30.11)), 611.21 * math.exp(22.587 * (T - 273.15) / (T + .7))
+        return 10 * h * (f * .622 * e / (p - .378 * e) + (1 - f) * .622 * g / (p - .378 * g))
+    return [(z, th, eau(z, th, h), u) for z, th, h, u in points]
+
+
+AIR = dict(RAYON_CHAUD=1e7, CHALEUR_SOL=0, EVAPORATION_SOL=0)
+SEC = (11000, 349, 10, 10), (12500, 363, 5, 12)                    # la stratosphere, au-dessus des cirrus
+VOILE = dict(tuiles=0, regard=(30, 26), soleil=(20, 215))
+SC = dict(AIR, LARGEUR=6400, RESOLUTION=192, HAUTEUR=1600, CHALEUR_SOL=15, EVAPORATION_SOL=60, SONDAGE=[(0, 288.6, 8.8, -2), (800, 288.6, 8.6, 2), (860, 297, 2.5, 3), (1500, 300.5, 2., 4), (2500, 305, 1.5, 5)], RAYONNEMENT=(70, 22), RAPPEL=3)      # d'apres DYCOMS-II, Stevens et al. 2005
 
 SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
     "cumulus": ("Cumulus", "Beau temps : des bulles d'air chaud s'élèvent et se condensent", None,
@@ -17,16 +35,37 @@ SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
                 dict(formation=10, vitesse=1.5, suivi=1000, camera=(-1500, -500, 70), regard=(18, 12), soleil=(18, 150), bourgeons=.7)),
     "cyclone": ("Cyclone", "Vu de haut, des orages s'assemblent et s'enroulent sur une mer chaude", "cyclone", {}, dict(vapeur=0.3, formation=300, vitesse=120, camera=(-46000, 0, 30000), regard=(0, -24), soleil=(34, 130), bourgeons=2.2, relief=.8)),
 }
-DESSINEES = {   # cle : (titre, phrase, nom pour atlas.py, vue). vent en m/s, minutes entre deux images
-    "stratocumulus": ("Stratocumulus", "Un plafond de galets, troué de bleu", "stratocumulus", dict(trous=3, vapeur=0.9, camera=(0, 0, 250), regard=(30, 13), soleil=(26, 215), relief=.55, opacite=.06, flou=30, vent=7)),
-    "mer": ("Mer de nuages", "Le même plafond, vu d'au-dessus au petit matin", "mer de nuages", dict(vapeur=0.25, camera=(0, 0, 2300), regard=(30, -7), soleil=(9, 215), relief=0.55, opacite=.06, flou=40, vent=5)),
-    "stratus": ("Stratus", "Un brouillard décollé du sol", "stratus", dict(vapeur=1, camera=(0, 0, 60), regard=(30, 8), soleil=(24, 215), relief=0.5, opacite=.02, flou=120, vent=5)),
-    "nimbostratus": ("Nimbostratus", "La pluie grise qui dure toute la journée", "nimbostratus", dict(vapeur=1, camera=(0, 0, 300), regard=(30, 10), soleil=(35, 215), relief=.35, opacite=.03, flou=200, vent=8)),
-    "altocumulus": ("Altocumulus", "Un ciel moutonné, vers 4 km", "altocumulus", dict(vapeur=0.9, camera=(0, 0, 200), regard=(30, 26), soleil=(20, 215), relief=1, opacite=0.04, flou=20, vent=10)),
-    "lenticulaire": ("Altocumulus lenticulaire", "Des soucoupes lisses, posées sur l'onde d'une montagne", "altocumulus lenticularis", dict(vapeur=1, tuiles=1, camera=(-5200, -2500, 900), regard=(24, 30), soleil=(9, 130), relief=0.12, opacite=.04, flou=60, vent=0)),
-    "altostratus": ("Altostratus", "Un voile gris : le soleil au travers d'un verre dépoli", "altostratus", dict(vapeur=1, camera=(0, 0, 200), regard=(200, 20), soleil=(24, 215), relief=.12, opacite=.008, flou=400, vent=10)),
-    "cirrus": ("Cirrus", "Des cristaux de glace peignés par le vent", "cirrus", dict(camera=(0, 0, 200), regard=(30, 30), soleil=(24, 215), relief=.06, opacite=.0022, flou=300, vent=18)),
-    "cirrocumulus": ("Cirrocumulus", "Un ciel pommelé, en grains minuscules", "cirrocumulus", dict(vapeur=0.8, camera=(0, 0, 200), regard=(30, 34), soleil=(24, 215), relief=0.45, opacite=.004, flou=40, vent=15)),
-    "cirrostratus": ("Cirrostratus", "Un voile si fin qu'il ne se voit qu'à son halo", "cirrostratus", dict(camera=(0, 0, 200), regard=(207, 22), soleil=(28, 215), relief=0., opacite=.00035, flou=300, vent=15)),
-    "mamma": ("Mamma", "Des poches qui pendent sous l'enclume", "cumulonimbus capillatus incus mamma", dict(vapeur=0.35, camera=(9000, -3500, 2500), regard=(155, 44), soleil=(9, 20), relief=.5, opacite=.1, flou=30, vent=0, tuiles=1)),
+COUCHES = {
+    "stratocumulus": ("Stratocumulus", "Le sommet rayonne, se refroidit et coule : la couche se brasse en galets", None, SC,
+                      dict(VOILE, vapeur=.35, camera=(0, 0, 250), regard=(30, 13), soleil=(26, 215), relief=.7, opacite=.08, flou=20, bourgeons=.35, formation=55, vent=5)),
+    "mer": ("Mer de nuages", "La même couche, vue d'au-dessus au petit matin", None, SC,
+            dict(VOILE, vapeur=.25, camera=(0, 0, 1350), regard=(30, -7), soleil=(9, 215), relief=.7, opacite=.08, flou=20, bourgeons=.35, formation=25, vent=4)),
+    "stratus": ("Stratus", "Un brouillard décollé du sol, retenu par l'air chaud du dessus", None,
+                dict(AIR, LARGEUR=3840, RESOLUTION=160, HAUTEUR=768, CHALEUR_SOL=5, EVAPORATION_SOL=15, SONDAGE=[(0, 280.5, 6.0, -1), (330, 280.5, 5.95, 2), (380, 286, 4, 3), (1000, 290, 3, 5)], RAYONNEMENT=(60, 20), RAPPEL=1),
+                dict(VOILE, vapeur=1, camera=(0, 0, 40), regard=(30, 8), soleil=(24, 215), relief=.5, opacite=.03, flou=40, bourgeons=.3, formation=30, vent=3)),
+    "nimbostratus": ("Nimbostratus", "Un front soulève l'air sur 5 km : la pluie grise de toute une journée", None,
+                     dict(AIR, LARGEUR=12800, RESOLUTION=128, HAUTEUR=6400, EVAPORATION_SOL=30, SONDAGE=sondage((0, 285, 80, -6), (600, 286.4, 96, -4), (3000, 297.5, 106, 2), (5000, 306.5, 106, 8), (5400, 310, 50, 9), (8000, 328, 20, 12)), RAYONNEMENT=(60, 20), SOULEVEMENT=.08, RAPPEL=1),
+                     dict(VOILE, vapeur=1, camera=(0, 0, 300), regard=(30, 10), soleil=(35, 215), relief=.35, opacite=.03, flou=200, formation=30, vent=6)),
+    "altocumulus": ("Altocumulus", "Un ciel moutonné vers 4 km, entamé d'en haut par l'air sec", None,
+                    dict(AIR, LARGEUR=6400, RESOLUTION=192, HAUTEUR=1600, SONDAGE=sondage((3000, 307, 45, -2), (3500, 310, 70, 0), (3600, 310.6, 100, 0), (3950, 310.6, 125, 1), (4000, 313, 40, 2), (4600, 317, 25, 3)), RAYONNEMENT=(60, 20), RAPPEL=.4),
+                    dict(VOILE, vapeur=.5, camera=(0, 0, 200), relief=.7, opacite=.05, flou=20, bourgeons=.35, formation=35, vent=8)),
+    "lenticulaire": ("Altocumulus lenticulaire", "Le vent ondule derrière une montagne ; le nuage reste, l'air le traverse", None,      # RELIEF : la montagne agit sur l'air mais Unreal ne la montre pas encore
+                     dict(AIR, LARGEUR=24000, RESOLUTION=160, HAUTEUR=12000, RELIEF=1300, VENT=1, SONDAGE=sondage((0, 288, 55, 9), (2500, 296, 45, 14), (3800, 302.5, 80, 18), (4300, 305, 93, 19), (5200, 308.5, 93, 21), (5700, 311, 45, 22), (9000, 326, 25, 28), (12000, 350, 10, 30))),
+                     dict(vapeur=1, camera=(-5200, -2500, 900), regard=(24, 30), soleil=(9, 130), relief=.12, opacite=.04, flou=60, seuil=.012, formation=50)),
+    "altostratus": ("Altostratus", "Un voile gris : le soleil au travers d'un verre dépoli", None,
+                    dict(AIR, LARGEUR=12800, RESOLUTION=128, HAUTEUR=4800, SONDAGE=sondage((2500, 304, 55, -4), (3900, 311, 85, 1), (4300, 313, 101, 2), (5200, 317, 102, 6), (5800, 321, 60, 8), (7300, 331, 20, 10)), RAYONNEMENT=(40, 20), SOULEVEMENT=.03, RAPPEL=.7),
+                    dict(VOILE, vapeur=1, camera=(0, 0, 200), regard=(200, 20), soleil=(24, 215), relief=.12, opacite=.004, flou=300, seuil=.004, formation=30, vent=8)),
+    "cirrus": ("Cirrus", "De petites cellules sèment des cristaux de glace que le vent étire en tombant", None,
+               dict(AIR, LARGEUR=9600, RESOLUTION=160, HAUTEUR=4800, SONDAGE=sondage((6000, 317, 25, -22), (7400, 323, 60, -10), (8300, 328.2, 80, 0), (8400, 328.6, 80, 1), (9300, 327.8, 108, 8), (9450, 332, 35, 10), *SEC), RAYONNEMENT=(25, 40), RAPPEL=.7),
+               dict(VOILE, camera=(0, 0, 200), regard=(30, 30), soleil=(24, 215), relief=0, opacite=.0022, flou=200, seuil=.0003, formation=45, vent=15)),
+    "cirrocumulus": ("Cirrocumulus", "Un ciel pommelé : une couche mince, vers 7 km, brassée grain par grain", None,
+                     dict(AIR, LARGEUR=3840, RESOLUTION=192, HAUTEUR=960, SONDAGE=sondage((6900, 321, 40, -2), (7300, 323, 85, 0), (7350, 323.4, 90, 0), (7500, 323, 112, 1), (7530, 325, 35, 1), (7900, 328, 15, 2)), RAYONNEMENT=(40, 15), RAPPEL=.2),
+                     dict(VOILE, vapeur=.5, camera=(0, 0, 200), regard=(30, 34), soleil=(24, 215), relief=.45, opacite=.01, flou=20, bourgeons=.2, seuil=.006, formation=22, vent=12)),
+    "cirrostratus": ("Cirrostratus", "Un voile si fin qu'il ne se voit qu'à son halo", None,
+                     dict(AIR, LARGEUR=12800, RESOLUTION=128, HAUTEUR=3200, SONDAGE=sondage((7800, 325, 60, -4), (8600, 329, 102, 0), (9400, 333, 106, 3), (9600, 336, 40, 4), *SEC), SOULEVEMENT=.01, RAPPEL=1),
+                     dict(VOILE, camera=(0, 0, 200), regard=(207, 22), soleil=(28, 215), relief=0., opacite=.00035, flou=300, seuil=.0002, formation=30, vent=12)),
+    "mamma": ("Mamma", "La neige d'une enclume s'évapore dans l'air sec : l'air refroidi pend en poches", None,      # Kanak et Straka 2008
+              dict(AIR, LARGEUR=6400, RESOLUTION=128, HAUTEUR=4800, SONDAGE=sondage((4000, 315.5, 12, -3), (6500, 325.4, 15, 0), (6600, 326, 20, 0), (6700, 327, 100, 0), (6800, 327.5, 280, 0), (8200, 334, 320, 3), (8300, 338, 30, 4), (9500, 350, 10, 6)), RAPPEL=.5),
+              dict(VOILE, vapeur=.35, camera=(0, 0, 2500), regard=(30, 40), soleil=(12, 215), relief=.3, opacite=.06, flou=40, seuil=.004, formation=14)),
 }
+SIMULEES.update(COUCHES)

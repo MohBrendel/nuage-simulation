@@ -4,7 +4,7 @@ import glob, hashlib, os, shutil, sys, wave, zlib
 import numpy as np
 ICI = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(ICI))
 import carte, nuage
-from catalogue import COMMUN, DESSINEES, SIMULEES
+from catalogue import COMMUN, COUCHES, SIMULEES
 
 
 class Pret(Exception): pass
@@ -60,7 +60,7 @@ def sons():
 
 
 # Reglages d'une scene, dans l'ordre ou Nuages.cpp les lit
-FLOTTANTS = "dx t00 force seuil echelle Tmer corio vmax Fx Fy base tuiles epaisseur relief opacite flou seuil_vue bourgeons vent intervalle formation vitesse cx cy cz cap site haut azimut eclairs couvert vapeur etire etire_z creux frein suivi fin".split()
+FLOTTANTS = "dx t00 force seuil echelle Tmer corio vmax Fx Fy base tuiles epaisseur relief opacite flou seuil_vue bourgeons vent formation vitesse cx cy cz cap site haut azimut eclairs couvert vapeur etire etire_z creux frein suivi fin rayon_haut rayon_bas rappel".split()
 DONNEES = os.path.join(ICI, "Nuages/Donnees")
 
 
@@ -72,18 +72,21 @@ def ecrit(nom, entiers, reglages, tableaux):
     print(f"{nom:14} {entiers[1]}x{entiers[1]}x{entiers[2]} mailles de {reglages['dx']:.0f} m, {len(c) / 1e6:.1f} Mo", flush=True)
 
 
-def vue(v, dx, fin=False):
+def vue(v, dx, fin=False, large=0., bas=0.):
+    """large, bas : largeur du domaine et altitude de son plancher ; une couche se repete assez pour que son bord passe sous l'horizon."""
     v = {**COMMUN, **v}; (cx, cy, cz), (cap, site), (haut, azimut) = v["camera"], v["regard"], v["soleil"]
-    return dict(tuiles=v["tuiles"], fin=float(fin), epaisseur=(3.5 if fin else 6) * dx, relief=v["relief"], opacite=v["opacite"], flou=v["flou"], vapeur=v["vapeur"], bourgeons=v["bourgeons"] * (.6 if fin else 1) * (dx / 150 if v["tuiles"] > 1 and dx < 60 else 1), vent=v.get("vent", 0), formation=v["formation"], vitesse=v["vitesse"], suivi=v["suivi"], cx=cx, cy=cy, cz=cz, cap=cap, site=site, haut=haut, azimut=azimut)
+    tuiles = v["tuiles"] or 2 * int(np.ceil(max(30000, 13 * bas) / max(large, 1))) + 1
+    return dict(tuiles=tuiles, seuil_vue=v["seuil"], fin=float(fin), epaisseur=(3.5 if fin else 6) * dx, relief=v["relief"], opacite=v["opacite"], flou=v["flou"], vapeur=v["vapeur"], bourgeons=v["bourgeons"] * (.6 if fin else 1) * (dx / 150 if tuiles > 1 and dx < 60 else 1), vent=v.get("vent", 0), formation=v["formation"], vitesse=v["vitesse"], suivi=v["suivi"], cx=cx, cy=cy, cz=cz, cap=cap, site=site, haut=haut, azimut=azimut)
 
 
+plancher = lambda c: float(c["SONDAGE"][0][0]) if c["SONDAGE"] else 0.      # altitude du bas du domaine
 fine = lambda c: c["MER"] is None      # la peau du nuage, deux fois plus fine que la grille
 
 
 def depart(cle, modele=carte.Carte, **modifs):
     """L'etat de depart d'une scene simulee : nuage.py est arrete juste avant le premier pas de temps. Rend la Carte, les reglages et le vent du repere."""
-    _, _, base, reglages, v = SIMULEES[cle]; c = {**nuage.REGLAGES, **(getattr(nuage, base.upper()) if base else {}), **reglages, "RELIEF": 0, "CARTE": 2, **modifs}
-    n = c["RESOLUTION"]; d = c["LARGEUR"] / carte.largeurs(n, c["ETIRE"]).sum(); e = 16 * d * carte.couches(16, c["ETIRE_Z"]).mean(); c["HAUTEUR"] = e * max(1, round(c["HAUTEUR"] / e))       # la multigrille va plus vite si la hauteur se divise bien par deux
+    _, _, base, reglages, v = SIMULEES[cle]; c = {**nuage.REGLAGES, **(getattr(nuage, base.upper()) if base else {}), "RELIEF": 0, **reglages, "CARTE": 2, **modifs}
+    n = c["RESOLUTION"] = c["RESOLUTION"] if "RESOLUTION" in modifs else 16 * round(c["RESOLUTION"] * float(os.environ.get("FINESSE", 1)) / 16); d = c["LARGEUR"] / carte.largeurs(n, c["ETIRE"]).sum(); e = 16 * d * carte.couches(16, c["ETIRE_Z"]).mean(); c["HAUTEUR"] = e * max(1, round(c["HAUTEUR"] / e))       # la multigrille va plus vite si la hauteur se divise bien par deux
     if c["HEURE"] is not None: sys.exit(f"{cle} : le cycle du jour n'est pas encore dans Unreal.")
     vu = {}
     class Copie(modele):
@@ -125,35 +128,20 @@ def exporte_simulee(cle):
         for k, a in lu.items(): setattr(g, k, Tampon(a))
         g.niv, g.phi, v = Tampon(niv0), Tampon(reserve=4 * taille), {**v, "formation": 0, "decale": 0}
     u, n, nz = g.u, g.n, g.nz; mer = c["MER"] is not None; vent = np.abs(g.etat.a[:3 * g.N]).reshape(3, -1)
-    r = dict({k: u[k] for k in ("dx", "t00", "force", "seuil", "echelle", "Tmer")}, corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., vmax=vent.sum(0).max(), Fx=F[0], Fy=F[1], base=0., seuil_vue=.02, intervalle=0., eclairs=1., couvert=.25, etire=c["ETIRE"], etire_z=c["ETIRE_Z"], creux=c["CREUX"], frein=c["FREIN"], **vue(v, u["dx"], fine(c)))
+    r = dict({k: u[k] for k in ("dx", "t00", "force", "seuil", "echelle", "Tmer")}, corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., vmax=vent.sum(0).max(), Fx=F[0], Fy=F[1], base=plancher(c), rayon_haut=u["rayon"][0], rayon_bas=u["rayon"][1], rappel=u["rappel"], eclairs=0. if c["SONDAGE"] else 1., couvert=.25, etire=c["ETIRE"], etire_z=c["ETIRE_Z"], creux=c["CREUX"], frein=c["FREIN"], **vue(v, u["dx"], fine(c), c["LARGEUR"], plancher(c)))
     niv = np.array([[a[k] for k in ("m", "mz", "o_ici", "o_prof", "o_sol")] for a in g.niveaux], np.int32); bords = 0 if mer or not (c["VENT"] or c["CISAILLEMENT"]) else 2 if c["CISAILLEMENT"] else 1
-    ecrit(cle, [0, n, nz, mer, bool(mer or c["PERTURBATION"] or c["CISAILLEMENT"]), bords, g.phi.a.size, len(niv), 0], r, [niv, np.array([a["h_max"] for a in g.niveaux]), decale(g.etat.a, (7, nz, n, n), v), g.profils.a, g.niv.a, decale(g.surf.a, (7, n, n), v), np.zeros(1)])
-
-
-def dessine(cle, nb=4, minutes=6):
-    """Les champs d'une scene de l'atlas a nb instants, en kg/kg, coupes a l'epaisseur utile."""
-    import atlas
-    _, _, nom, v = DESSINEES[cle]; m = atlas.analyse(nom); (n, nz, dx), s = atlas.scene(m); g = atlas.Grille(n, nz, dx, 3); rho = 1.225 * np.exp(-g.z / 8500); T = np.where(g.z < 11000, 288.15 - .0065 * g.z, 216.65); im = []
-    for k in range(nb): g.t = float(minutes * k); atlas.peint(g, m, np.zeros((n, n))); im.append(np.stack([g.ql, g.qr, g.qg]) * 1e-3 / rho[:, None, None])
-    im = np.stack(im); plein = np.flatnonzero(im.max((0, 1, 3, 4)) > 1e-7); a, b = max(plein[0] - 4, 0), min(plein[-1] + 5, nz); b -= (b - a) % 2; im, rho, T = im[:, :, a:b].astype(np.float32), rho[a:b], T[a:b]
-    f = np.clip((T - 238.15) / 30, 0, 1)[:, None, None]; x = im[:, 0] * rho[:, None, None]; e = 11.67 * (x * f)**.6667 + 1.5 * x * (1 - f) / .0321 + 5 * 1.5 * im[:, 2] * rho[:, None, None] / .28
-    return im, rho, T, dict(dx=dx, base=a * dx, intervalle=60. * minutes, seuil_vue=.4 * v.get("trous", 1) * float(np.percentile(e[e > 1e-7], 75)), eclairs=0., t00=273.15, etire=0., etire_z=0., couvert=float((im[0, 0].max(0) > 1e-7).mean()) * min(v["opacite"] / .01, 1), **vue({"tuiles": 2 * int(np.ceil(max(60000, 26 * a * dx) / (n * dx))) + 1, "vitesse": 6, **v}, dx))
-
-
-def exporte_dessinee(cle):
-    im, rho, T, r = dessine(cle); nb, _, nz, n, _ = im.shape; prof = np.zeros((15, nz + 2)); prof[0], prof[3] = np.pad(rho, 1, mode="edge"), 1.
-    ecrit(cle, [1, n, nz, 0, 0, 0, 1, 1, nb], {**dict.fromkeys(FLOTTANTS, 0.), **r}, [np.array([[n, nz, 0, 0, 0]], np.int32), np.zeros(1), T - r["t00"], prof, np.zeros(n * n), np.zeros(1), im])
+    ecrit(cle, [0, n, nz, mer, bool(mer or c["PERTURBATION"] or c["CISAILLEMENT"]), bords, g.phi.a.size, len(niv)], r, [niv, np.array([a["h_max"] for a in g.niveaux]), decale(g.etat.a, (7, nz, n, n), v), g.profils.a, g.niv.a, decale(g.surf.a, (7, n, n), v)])
 
 
 def exporte_tout():
     """Toutes les scenes, le bruit et la liste du menu. Ne refait que ce qui a change."""
-    sources = [os.path.join(d, f) for d in (ICI, os.path.dirname(ICI)) for f in ("exporte.py", "catalogue.py", "nuage.py", "nuage.c", "carte.py", "atlas.py", "son.py") if os.path.isfile(os.path.join(d, f))]; marque = os.path.join(DONNEES, "version.txt")
-    version = hashlib.sha1(b"".join(open(f, "rb").read() for f in sources)).hexdigest(); cles = [*SIMULEES, *DESSINEES]
+    sources = [os.path.join(d, f) for d in (ICI, os.path.dirname(ICI)) for f in ("exporte.py", "catalogue.py", "nuage.py", "nuage.c", "carte.py", "nuage.comp", "son.py") if os.path.isfile(os.path.join(d, f))]; marque = os.path.join(DONNEES, "version.txt")
+    version = hashlib.sha1(b"".join(open(f, "rb").read() for f in sources)).hexdigest(); cles = [*SIMULEES]; version += os.environ.get("FINESSE", "")
     if os.path.isfile(marque) and open(marque).read() == version and all(os.path.isfile(os.path.join(DONNEES, k + ".bin")) for k in cles): return print("Scenes deja pretes.")
     from visite import bruit3d
     b = bruit3d().astype(np.float32) / 255; b[..., 3] = domes(); os.makedirs(DONNEES, exist_ok=True); [os.remove(f) for f in glob.glob(DONNEES + "/*.bin")]; np.pad(b, ((0, 1),) * 3 + ((0, 0),), mode="wrap").astype(np.float32).tofile(os.path.join(DONNEES, "bruit.raw"))
-    sons(); [exporte_simulee(k) for k in SIMULEES]; [exporte_dessinee(k) for k in DESSINEES]
-    with open(os.path.join(DONNEES, "scenes.txt"), "w", encoding="utf-8-sig") as f: f.writelines(f"{k}|{g}|{d[k][0]}|{d[k][1]}\n" for g, d in (("Simulés en direct", SIMULEES), ("Couches et voiles", DESSINEES)) for k in d)
+    sons(); [exporte_simulee(k) for k in SIMULEES]
+    with open(os.path.join(DONNEES, "scenes.txt"), "w", encoding="utf-8-sig") as f: f.writelines(f"{k}|{g}|{SIMULEES[k][0]}|{SIMULEES[k][1]}\n" for g, d in (("Cumulus et orages", [k for k in SIMULEES if k not in COUCHES]), ("Couches et voiles", COUCHES)) for k in d)
     open(marque, "w").write(version)
 
 
@@ -165,10 +153,17 @@ def verifie():
         eau = lambda: float((np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n)[4:].sum(0, dtype=np.float64) * (rho * g.epais)[:, None, None] * aire).sum() * g.dx)
         a = eau(); forme("tornade", g, c, F, 300); p = g.comptes(); perte = abs(eau() - a - p[2] - 300 * float((np.frombuffer(g.surf.read(), np.float32).reshape(7, g.n, g.n)[1] * aire).sum()) + p[0]) / a
         ql = np.frombuffer(g.eau.read(4 * g.N), np.float32).reshape(g.nz, g.n, g.n); bas.append(z[(ql > 2e-5).any((1, 2))].min()); print(f"creux {creux} : eau perdue {perte:.0e}, nuage le plus bas a {bas[-1]:.0f} m"); assert perte < 1e-4
-    assert bas[1] < bas[0], "la baisse de pression devrait faire descendre le nuage"; print("Tout est bon.")
+    assert bas[1] < bas[0], "la baisse de pression devrait faire descendre le nuage"
+    # Un stratocumulus sans chaleur du sol : l'eau se conserve malgre l'air qui se renouvelle, et le froid de son sommet le brasse
+    brasse = []
+    for rayon in ((0, 0), (60, 20)):
+        g, c, F = depart("stratocumulus", type("Vraie", (carte.Carte,), {}), RESOLUTION=48, LARGEUR=2400, CHALEUR_SOL=0, EVAPORATION_SOL=0, RAYONNEMENT=rayon); rho = np.frombuffer(g.profils.read(), np.float32).reshape(-1, g.nz + 2)[0, 1:-1]
+        etat = lambda: np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n); eau = lambda: float((etat()[4:].sum(0, dtype=np.float64) * rho[:, None, None]).sum() * g.dx)
+        a = eau(); forme("stratocumulus", g, c, F, 1200); p = g.comptes(); perte = abs(eau() - a - p[2] + p[0]) / a; brasse.append(float(etat()[2].std())); print(f"stratocumulus, rayonnement {rayon} W/m2 : eau perdue {perte:.0e}, brassage {brasse[-1]:.2f} m/s"); assert perte < 1e-4
+    assert brasse[1] > 1.4 * brasse[0], "le rayonnement devrait brasser la couche"; print("Tout est bon.")
 
 
 if __name__ == "__main__":
     if "--test" in sys.argv: verifie()
-    elif len(sys.argv) > 1: [(exporte_simulee if k in SIMULEES else exporte_dessinee)(k) for k in sys.argv[1:]]
+    elif len(sys.argv) > 1: [exporte_simulee(k) for k in sys.argv[1:]]
     else: exporte_tout()

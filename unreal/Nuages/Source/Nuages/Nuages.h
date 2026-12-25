@@ -50,6 +50,16 @@ struct FNuageEclair
 	TArray<FVector2f> Coups;      // instant (s), puissance
 };
 
+/** La vue scientifique : ce qu'elle montre, et ou. Memes nombres que dans Science.usf. */
+struct FNuageScience
+{
+	int32 Grandeur = 1, Vecteurs = 1, Couches = 2, Coupes = 1;      // Couches : 1 isobares, 2 contour du nuage. Coupes : 1 horizontale, 2 verticale, 4 en vue separee
+	float Altitude = 1000.f, Position = 0.f, Zoom = 1.f;
+	FVector2f Champ = FVector2f(1.f, 1.f);
+	FIntPoint Ecran = FIntPoint(0, 0);
+	FTextureResource* Vers = nullptr;
+};
+
 /** Ce que la camera voit et ce qui l'eclaire, envoye a Vue.usf a chaque image. Longueurs en metres. */
 struct FNuageRegard
 {
@@ -59,6 +69,7 @@ struct FNuageRegard
 	float Relais = 0.f, Bourgeons = 1.f, Temps = 0.f;
 	FTextureResource* Vers = nullptr;
 	FTextureResource* VersLoin = nullptr;
+	FNuageScience Science;
 };
 
 /** Un tonnerre qui n'est pas encore arrive jusqu'au joueur. */
@@ -96,6 +107,14 @@ public:
 
 	/** Ouvre ou ferme le menu. */
 	void OuvreMenu();
+
+	/** Montre ou cache la vue scientifique (touche V). Science : ses reglages. */
+	void OuvreScience();
+	bool VoitScience() const { return PanneauScience.IsValid(); }
+	FString MesureIci() const;
+	FNuageScience Science;
+	FVector2f Bornes = FVector2f(0.f, 0.f);
+	float Plancher = 0.f, Plafond = 1000.f, Demi = 1000.f;      // du domaine calcule, en metres
 
 	/** Scene de depart : une cle de unreal/catalogue.py, comme orage, cirrus ou cyclone. */
 	UPROPERTY(EditAnywhere, Category = "Nuages")
@@ -200,6 +219,9 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> VueSol;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UTextureRenderTarget2D> ToileScience;
+
+	UPROPERTY(Transient)
 	TArray<TObjectPtr<UAudioComponent>> Voix;
 
 	void Arrete();
@@ -215,7 +237,9 @@ private:
 	float Reserve = 0.f;
 	FNuageEclair Eclair;
 	TArray<FNuageTonnerre> EnRoute;
-	TSharedPtr<SWidget> Menu;
+	TSharedPtr<SWidget> Menu, PanneauScience;
+	FVector3f Releve = FVector3f::ZeroVector;
+	float VentIci = 0.f;
 	FNuageRegard Regard;
 	bool bAccueil = false;    // le menu a deja ete montre
 	bool bPlace = false;      // le joueur doit etre pose devant la scene
@@ -223,3 +247,7 @@ private:
 
 /** Le panneau du menu, dans Menu.cpp. */
 TSharedRef<SWidget> NuagesMenu(ANuages* Nuages);
+
+/** L'image des coupes et sa legende, dans Menu.cpp ; et la couleur d'une valeur, de 0 a 1. */
+TSharedRef<SWidget> NuagesScience(ANuages* Nuages, UTextureRenderTarget2D* Toile);
+FLinearColor NuagesTeinte(float X);

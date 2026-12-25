@@ -5,7 +5,7 @@ import os, re, sys, time
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/"; sys.path[:0] = [R + "unreal", R]
 import numpy as np
 import apercu, exporte
-from catalogue import SIMULEES,DESSINEES
+from catalogue import SIMULEES
 from PIL import Image
 W,H=640,360
 src=open(R+"unreal/Nuages/Shaders/Vue.usf").read().replace('#include "/Engine/Public/Platform.ush"',"").replace('#include "/Plugin/Nuages/Rendu.ush"',open(R+"unreal/Nuages/Shaders/Rendu.ush").read().replace("#pragma once",""))
@@ -23,7 +23,7 @@ def pose(P,**v):
         if k in n: p[n[k]]=x
 class Reprise:
     def __init__(s,cle):
-        s.r=apercu.Rendu(cle,exporte.vue((SIMULEES.get(cle) or DESSINEES[cle])[-1],1.)); c=s.c=s.r.c; s.A,s.B=prog(c,0),prog(c,1); s.f=0; s.v=None
+        s.r=apercu.Rendu(cle,exporte.vue(SIMULEES[cle][-1],1.)); c=s.c=s.r.c; s.A,s.B=prog(c,0),prog(c,1); s.f=0; s.v=None
         te=lambda w,h: c.texture((w,h),4,dtype="f2"); s.neuf,s.nl=te(W//2,H//2),te(W//2,H//2); s.col=[te(W,H),te(W,H)]; s.loin=te(W,H)
         for t in s.col: t.repeat_x=t.repeat_y=False
     def image(s,oeil,cap,site,champ=70,**k):

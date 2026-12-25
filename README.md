@@ -116,8 +116,12 @@ ZQSD et souris pour voler, Maj pour aller 6 fois plus vite, E ou Espace pour mon
 hauteur et direction du soleil (sous l'horizon : étoiles, Voie lactée, lune), vitesse du temps, son, netteté (la baisser si l'image rame).
 
 Il y a une scène par type de nuage, décrite dans `unreal/catalogue.py` :
-- calculées en direct par la simulation : cumulus, congestus, cumulonimbus, supercellule, tornade, cyclone ;
-- dessinées d'avance par `atlas.py`, puis portées par le vent : stratocumulus, mer de nuages, stratus, nimbostratus, altocumulus, lenticulaire, altostratus, cirrus, cirrocumulus, cirrostratus, mamma.
+- cumulus, congestus, cumulonimbus, supercellule, tornade, cyclone naissent de bulles d'air chaud, du cisaillement du vent ou d'une mer chaude ;
+- stratocumulus, mer de nuages, stratus, nimbostratus, altocumulus, lenticulaire, altostratus, cirrus, cirrocumulus, cirrostratus et mamma partent d'un sondage (`SONDAGE` : température, eau et vent à chaque altitude). S'y ajoutent le froid que le sommet du nuage perd en rayonnant (`RAYONNEMENT`, d'après Stevens et al. 2005), le lent soulèvement d'un front (`SOULEVEMENT`), une montagne pour le lenticulaire, et l'air des environs qui renouvelle la couche (`RAPPEL`).
+
+Aucun nuage n'est dessiné : tous sont calculés, formés d'avance par ta carte graphique, puis continuent d'évoluer pendant la visite. `FINESSE=1.5 python3 unreal/installe.py` resserre toutes les mailles 1,5 fois ; `FINESSE=0.75` allège si l'image rame.
+
+**V** ouvre la vue scientifique : température, écart de température, vent, pression, humidité, montée de l'air, eau, sur une coupe horizontale et une coupe verticale. Flèches ou lignes de courant, isobares et bord du nuage se superposent. Elle se pose dans le ciel, ou à part sur la moitié droite de l'écran (`Nuages/Shaders/Science.usf`).
 
 Les éclairs suivent la charge calculée dans le nuage ; leur couleur va du blanc doré (courant faible) au bleu violet (courant fort), et le tonnerre arrive à 340 m/s.
 Le projet passe en niveau graphique SM5 sous Linux, car SM6 exige une carte plus récente que les RX 5000 (sans SM6, pas de Nanite).
@@ -135,7 +139,7 @@ Lumière : rayons entre les nuages, bases plus rouges que les sommets au couchan
 `python3 unreal/apercu.py orage 30 144` (scène, minutes, mailles) montre une scène sans Unreal, avec exactement ces shaders, et mesure le grain.
 Tonnerres et pluie sont de vrais enregistrements CC0 (`unreal/sons/SOURCES.md`). Pour en mettre d'autres, pose un `.wav` du même nom dans `unreal/sons/` (`tonnerre0` à `2` proches, `3` à `5` moyens, `6` à `8` lointains, `vent`, `pluie`, `grele`, `tempete`) et relance `installe.py`.
 
-Pour l'instant : sol plat (champs, bois ou mer dessinés par `Nuages/Shaders/Sol.ush`), et le soleil du menu éclaire sans chauffer le sol.
+Pour l'instant : sol plat (champs, bois ou mer dessinés par `Nuages/Shaders/Sol.ush`), la montagne du lenticulaire agit sur l'air mais ne se voit pas, et le soleil du menu éclaire sans chauffer le sol.
 
 ## Vérifier
 

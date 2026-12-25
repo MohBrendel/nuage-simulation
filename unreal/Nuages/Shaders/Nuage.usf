@@ -26,11 +26,11 @@
 #define SUIT 23
 #define DEPLACE 24
 #define MELANGE 25
-#define POSE 26
-#define AXE 27
-#define FIN 28
-#define RECOLLE 29
-#define PEAU 30
+#define AXE 26
+#define FIN 27
+#define RECOLLE 28
+#define PEAU 29
+#define MESURE 30
 RWStructuredBuffer<float> b_s;
 RWStructuredBuffer<float> b_avant;
 RWStructuredBuffer<float> b_sortie;
@@ -71,11 +71,13 @@ float2 p_repere;
 float2 p_saute;
 float p_creux;
 float p_frein;
+float p_rappel;
+float2 p_rayon;
 float p_h_max;
 int2 p_pas;
 // Simulation du nuage sur la carte graphique. Un noyau par etape, choisi par NOYAU ; memes formules que nuage.c, qui sert de reference.
 // Grille decalee : u, v, w sur les p_faces ; temperature et b_eau au centre. Cotes periodiques, sol et plafond fermes, relief en escalier.
-   
+    
 static const float G = 9.81; static const float CP = 1005.; static const float LV = 2.5e6; static const float LF = 3.34e5;      // une declaration par constante : Unreal efface les autres
 
 float r(int k) { return b_prof[k+1]; }
@@ -243,6 +245,14 @@ float chute(int f, int l, int H, float c, float e) {
 }
 void colonne(int i, int j) {
   int l = j*p_n + i, t = T(), tete = 0; float Q = 0.;
+  // Le sommet d'une couche nuageuse rayonne vers l'espace et se refroidit, sa base est rechauffee par le sol (Stevens et al. 2005) : c'est ce qui brasse les stratocumulus. p_rayon : ces deux flux, W/m2
+  if (p_rayon.x + p_rayon.y > 0.) {
+    float tout = 0., sous = 0.; for (int k = 0; k < p_nz; k++) tout += 85.*b_eau[k*p_n*p_n + l]*rd(k)*p_dx;
+    float bas = p_rayon.x*exp(-tout) + p_rayon.y;
+    for (int k = 0; k < p_nz; k++) { int o = k*p_n*p_n + l; sous += 85.*b_eau[o]*rd(k)*p_dx; float haut = p_rayon.x*exp(sous - tout) + p_rayon.y*exp(-sous); b_s[3*t+o] -= p_dt*(haut - bas)/(CP*ex(k)*rd(k)*p_dx); bas = haut; }
+  }
+  // L'air des environs renouvelle lentement la couche : sans lui elle b_s'epuiserait. p_rappel : 1/b_s
+  if (p_rappel > 0.) { float a = min(p_dt*p_rappel, 1.), gagne = 0.; for (int k = 0; k < p_nz; k++) { int o = k*p_n*p_n + l; float d = a*(q0(k) - b_s[4*t+o]); b_s[3*t+o] += a*(th0(k) - b_s[3*t+o]); b_s[4*t+o] += d; gagne += d*rd(k)*p_dx; } b_compte[2*p_n*p_n + l] += gagne; }
   for (int k = 0; k < p_nz; k++) {
     int o = k*p_n*p_n + l; float qr = b_s[5*t+o], qg = b_s[6*t+o], R = max(qr, 0.), g0 = max(qg, 0.), g = g0, x = b_eau[o];
     if (x <= 0. && R < 1e-9 && g < 1e-9) { b_s[4*t+o] += qr + qg; b_s[5*t+o] = 0.; b_s[6*t+o] = 0.; b_s[3*t+o] -= p_dt*froid(k); continue; }

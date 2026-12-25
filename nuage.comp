@@ -17,7 +17,7 @@ layout(std430, binding=7) buffer B7 { float niv[]; };       // par niveau : r et
 layout(std430, binding=8) buffer B8 { float surf[]; };      // au sol : chaleur, vapeur, mouille, Ts, profond, capacite, soleil
 layout(std430, binding=9) buffer B9 { float compte[]; };    // par colonne : pluie tombee, charge, eau neuve, vapeur recue ; puis, par carre de 8 x 8 colonnes, la hauteur de la plus haute pluie ou glace
 layout(std430, binding=10) buffer B10 { uint vmax; };
-uniform int n, nz, faces, couleur, m, mz, o_ici, o_bas, o_prof, o_sol, M, MZ, quatre; uniform float dx, dt, a0, t00, eponge, h_, echelle, force, seuil, diffus, Tmer, corio; uniform vec2 repere, saute; uniform float creux, frein;
+uniform int n, nz, faces, couleur, m, mz, o_ici, o_bas, o_prof, o_sol, M, MZ, quatre; uniform float dx, dt, a0, t00, eponge, h_, echelle, force, seuil, diffus, Tmer, corio; uniform vec2 repere, saute; uniform float creux, frein, rappel; uniform vec2 rayon;
 const float G = 9.81; const float CP = 1005.; const float LV = 2.5e6; const float LF = 3.34e5;      // une declaration par constante : Unreal efface les autres
 
 float r(int k) { return prof[k+1]; }
@@ -174,6 +174,14 @@ float chute(int f, int l, int H, float c, float e) {
 }
 void colonne(int i, int j) {
   int l = j*n + i, t = T(), tete = 0; float Q = 0.;
+  // Le sommet d'une couche nuageuse rayonne vers l'espace et se refroidit, sa base est rechauffee par le sol (Stevens et al. 2005) : c'est ce qui brasse les stratocumulus. rayon : ces deux flux, W/m2
+  if (rayon.x + rayon.y > 0.) {
+    float tout = 0., sous = 0.; for (int k = 0; k < nz; k++) tout += 85.*eau[k*n*n + l]*rd(k)*dx;
+    float bas = rayon.x*exp(-tout) + rayon.y;
+    for (int k = 0; k < nz; k++) { int o = k*n*n + l; sous += 85.*eau[o]*rd(k)*dx; float haut = rayon.x*exp(sous - tout) + rayon.y*exp(-sous); s[3*t+o] -= dt*(haut - bas)/(CP*ex(k)*rd(k)*dx); bas = haut; }
+  }
+  // L'air des environs renouvelle lentement la couche : sans lui elle s'epuiserait. rappel : 1/s
+  if (rappel > 0.) { float a = min(dt*rappel, 1.), gagne = 0.; for (int k = 0; k < nz; k++) { int o = k*n*n + l; float d = a*(q0(k) - s[4*t+o]); s[3*t+o] += a*(th0(k) - s[3*t+o]); s[4*t+o] += d; gagne += d*rd(k)*dx; } compte[2*n*n + l] += gagne; }
   for (int k = 0; k < nz; k++) {
     int o = k*n*n + l; float qr = s[5*t+o], qg = s[6*t+o], R = max(qr, 0.), g0 = max(qg, 0.), g = g0, x = eau[o];
     if (x <= 0. && R < 1e-9 && g < 1e-9) { s[4*t+o] += qr + qg; s[5*t+o] = 0.; s[6*t+o] = 0.; s[3*t+o] -= dt*froid(k); continue; }

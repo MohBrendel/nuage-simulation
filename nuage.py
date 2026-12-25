@@ -51,6 +51,10 @@ REGLAGES = dict(
     CREUX             = 0,     #       1 : la baisse de pression du vent compte dans la condensation (entonnoir des tornades). Carte graphique seulement
     FREIN             = .02,   #       coefficient de frottement au sol. Carte graphique seulement
     HAUTEUR           = 6000,  # m
+    SONDAGE           = None,  #       air de depart, pour Unreal seulement : liste de (altitude m, temperature potentielle K, eau totale g/kg, vent m/s). Le premier point est le plancher du domaine
+    RAYONNEMENT       = (0, 0),# W/m2  perdus par le sommet des nuages, gagnes par leur base. Carte graphique seulement
+    SOULEVEMENT       = 0,     # m/s   lente montee de toute la couche (front, depression) : elle refroidit l'air. Avec SONDAGE seulement
+    RAPPEL            = 0,     # h     duree en laquelle l'air des environs renouvelle la couche. 0 : jamais. Carte graphique seulement
     CARTE             = 1,     # 1 : calcul sur la carte graphique si elle le permet, sinon processeur. 0 : toujours le processeur
     GRAINE            = 1,     # change la forme du nuage, pas la meteo
 )
@@ -185,16 +189,20 @@ def simule(bavard=True, **modifs):
     q_max = liq * qsat(T, p) + (1 - liq) * np.minimum(.622 * eg / (p - .378 * eg), qsat(T, p))
     q0 = np.minimum((1 - f) * q_sol + f * np.minimum(q_sol, c.HUMIDITE_ALTITUDE / 100 * qsat(T, p)),
                     np.where(T < 268, .8, .95) * q_max)
+    if c.SONDAGE:                                                                           # la temperature transportee est celle d'avant condensation : c'est elle que donnent les etudes
+        a = np.array(c.SONDAGE, float); t00 = a[0, 1]; th0, q0, u_ = (np.interp(z + a[0, 0], a[:, 0], a[:, m]) for m in (1, 2, 3)); q0 *= 1e-3
+        ex = (1 - 2.25577e-5 * a[0, 0])**(5.2559 * RD / CP) - np.cumsum(G * dz / (CP * th0)) + .5 * G * dz / (CP * th0); p, T = P0 * ex**(CP / RD), th0 * ex
     rho = p / (RD * T)
     rhof = np.concatenate([[rho[0]], .5 * (rho[1:] + rho[:-1]), [rho[-1]]])
     exf, pf, rf, rff, tv0 = map(f32, (ex, p, rho, rhof, th0 * (1 + .61 * q0)))
 
     u, v, w, th, q, qr, qg, ql, dth = (np.zeros((nz + 2*H, n + 2*H, n + 2*H), np.float32) for _ in range(9))
     alea = np.random.default_rng(c.GRAINE)
-    u0, v0, F = vent_de_base(c, z); lieu = None; u[dedans], v[dedans] = u0[:, None, None], v0[:, None, None]
+    u0, v0, F = vent_de_base(c, z); lieu = None; u0 = f32(u_) if c.SONDAGE else u0; u[dedans], v[dedans] = u0[:, None, None], v0[:, None, None]
     th[dedans] = (th0 - t00)[:, None, None]
     q[dedans] = q0[:, None, None]
-    if c.CHALEUR_SOL:
+    if c.SONDAGE: th[dedans] += .1 * alea.uniform(-1, 1, (nz, n, n))
+    elif c.CHALEUR_SOL:
         th[dedans] += .1 * alea.uniform(-1, 1, (nz, n, n)) * (z < 800)[:, None, None]
 
     X, Y = np.meshgrid(x, x)
@@ -239,6 +247,7 @@ def simule(bavard=True, **modifs):
     # possible. Refroidissement reparti sur toute la masse d'air, quelques degres par jour.
     bilan = 1.7 / 86400 if jour else tache.mean() * (c.CHALEUR_SOL + c.EVAPORATION_SOL) / ((rho * dz).sum() * CP)          # K/s
     if c.MER is not None: bilan = 1.7 / 86400 * c.ECHELLE * np.clip((c.TROPOPAUSE - z) / 2000, 0, 1)          # l'air des tropiques rayonne vers l'espace
+    if c.SONDAGE: bilan = c.SOULEVEMENT * G / CP
     froid = f32(bilan / ex)
 
     # Pression : Fourier a l'horizontale, systeme tridiagonal a la verticale
@@ -279,10 +288,10 @@ def simule(bavard=True, **modifs):
     if ctx and (c.CARTE == 2 or not any(m in ctx.info["GL_RENDERER"] for m in ("llvmpipe", "softpipe"))):         # une carte simulee par le processeur serait plus lente que nuage.c
         nul = np.zeros((n, n), np.float32)
         gpu = carte.Carte(ctx, etat, (rf, rff, tv0, exf, pf, froid, eponge, u0, v0, th0 - t00, q0), (chaleur, vapeur, mouille, Ts, profond, capacite, nul) if jour else (chaleur, vapeur, plaine, nul, nul, nul + 1, nul), sol, nz, n, H,
-                          mer=c.MER is not None, etire=c.ETIRE, etire_z=c.ETIRE_Z, pression=c.CREUX, frein=c.FREIN, dx=d, t00=t00, force=c.PLUIE, seuil=c.SEUIL_PLUIE * 1e-3, echelle=c.ECHELLE, Tmer=0. if c.MER is None else c.MER + 273.15, diffus=0.)
+                          mer=c.MER is not None, etire=c.ETIRE, etire_z=c.ETIRE_Z, pression=c.CREUX, frein=c.FREIN, rayon=tuple(map(float, c.RAYONNEMENT)), rappel=1 / (3600 * c.RAPPEL) if c.RAPPEL else 0., dx=d, t00=t00, force=c.PLUIE, seuil=c.SEUIL_PLUIE * 1e-3, echelle=c.ECHELLE, Tmer=0. if c.MER is None else c.MER + 273.15, diffus=0.)
         if bavard: print("Calcul sur la carte graphique :", ctx.info["GL_RENDERER"], flush=True)
     else: gpu = None
-    if c.ETIRE: sys.exit("ETIRE ne sert que pour Unreal : unreal/exporte.py.")
+    if c.ETIRE or c.SONDAGE: sys.exit("ETIRE et SONDAGE ne servent que pour Unreal : unreal/exporte.py.")
     eau0, apport, tombe, neuf = eau(), 0., 0., 0.; lib.renouvelle.restype = ctypes.c_double
     charge, charge_avant = ctypes.c_double(0), 0.
     # Champs gardes pour la visite : nuage, pluie et glace (moitie de resolution), vent (quart)

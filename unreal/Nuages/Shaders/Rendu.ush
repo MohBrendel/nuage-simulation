@@ -21,10 +21,6 @@ float NuageLarge(FNuageVue v, float3 p) {
 float4 NuageImage(N_TEX, FNuageVue v, float3 p) { 
   float4 q = Texture3DSampleLevel(Im, ImS, NuageUV(v, p - v.Derive, 1.), 0); if (v.Tuiles < 2.) { float2 e = .5 - abs(p.xy)/v.Taille.xy; q.ga *= v.Epaisseur > 2500. ? smoothstep(1., .7, length(p.xy)/(.5*v.Taille.x)) : smoothstep(0., .05, min(e.x, e.y)); }      // un orage ne doit pas etre coupe net au bord
   if (v.Fin > 0. && q.a > .001 && q.a < .999) { float a = q.a; q.a = max(Texture3DSampleLevel(Fi, FiS, NuageUV(v, p - v.Derive, .5), 0).r, .0021); if (v.Tuiles < 2.) { float2 e = .5 - abs(p.xy)/v.Taille.xy; q.a *= v.Epaisseur > 2500. ? smoothstep(1., .7, length(p.xy)/(.5*v.Taille.x)) : smoothstep(0., .05, min(e.x, e.y)); } }      // la peau, la ou elle existe
-  if (v.Opacite < .0025 && v.Relief > 0.) {              // cirrus : le vent etire chaque touffe en une longue meche
-    float s = q.a*.45; for (int k = 1; k < 5; k++) { float x = 650.*k*k; s += Texture3DSampleLevel(Im, ImS, NuageUV(v, p - v.Derive + float3(x, .16*x + 260.*sin(p.x/5200. + p.y/2300.), .035*x), 1.), 0).a*(.3 - .035*k); }
-    q.a = .5 + .9*(s - .3);
-  }
   return q;
 }
 float NuageBruit(Texture3D Br, SamplerState BrS, float3 o) { return Texture3DSampleLevel(Br, BrS, (frac(o)*96. + .5)/97., 0).a - .6; }
@@ -139,7 +135,7 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
       float lit = v.Soleil.z > 0. ? exp(1. - exp2(NuageImage(N_ARG, v, o).r)) : 0., a = 1. - exp(-5e-5*exp(-p.z/2600.)*l*(1.1 - .55*lit)); C += T*a*(v.CoulSoleil*lit*poudre*3.6 + v.CoulCiel*(.5 + .6*lit)); T *= 1. - a;
     }
   }
-  for (int i = 0; i < 320 && t < fond && T > .03; i++) {
+  int i = 0; float dernier = 0.; for (; i < 320 && t < fond && T > .03; i++) {
     float3 p = oeil + d*t; if (v.EtireZ > 0.) { v.Epaisseur = min(plein_*NuageLarge(v, p), 900.); ech = v.Epaisseur/900.; } float4 q = NuageImage(N_ARG, v, p); float pixel = t*.0011, petit = 4. + pixel, pas, e = 0.; float2 averse = NuageAverse(N_ARG, v, p, q.g); bool nuage = false, loin_ = false; float sillon = 1.; float domes = 0., S = -1000.*max(ech, 1.);
     if (q.a > .002) {
       S = (q.a - .5)*v.Epaisseur; float haut = (650. + 500.*v.Vapeur)*v.Bourgeons*v.Relief*NuageDoux(v);
@@ -168,7 +164,7 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
       float lit = exp(1. - exp2(q.r)*1.), air = 2.6e-5*exp(-p.z/2600.), bord = v.Tuiles > 1. ? smoothstep(1., .55, length(p.xy)/(.5*v.Taille.x*v.Tuiles)) : smoothstep(0., .12, .5 - max(abs(p.x)/v.Taille.x, abs(p.y)/v.Taille.y));
       float a = 1. - exp(-air*pas*bord*(1.1 - .55*lit)); C += T*a*(lerp(v.CoulSoleil, v.CoulHaut, saturate(p.z/11000.))*lit*poudre + v.CoulCiel*(.55 + .6*lit)); T *= 1. - a;
     }
-    float pluie = averse.x + averse.y; e += pluie;
+    float pluie = averse.x + averse.y; e += pluie; dernier = e;
     if (e > 1e-6 && T*e*pas > .002) {
       float Tr = exp(-e*pas), tau = exp2(NuageImage(N_ARG, v, p + v.Soleil*260.*ech).r)*.35 - .35, ciel = q.b, creux = 1.;
       if (nuage) {                                          // ombre des domes voisins, puis celle de la grille
@@ -184,6 +180,8 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
     }
     t += pas;
   }
+  if (i == 320 && t < fond) T *= exp(-dernier*min(fond - t, 3000.));      // a court de pas dans le nuage : la suite lui ressemble
+  T = max(T - .03, 0.)/.97; C *= (1. - T)/max(1. - T*.97 - .03, 1e-4);      // au-dela de 97 % le nuage est opaque : le disque du soleil percerait encore a travers les 3 % restants
   float o = 1. - T; loin = plein > .002 ? loin/plein : min(.9*t1, 1e5); if (o < .002) return 0.;      // la brume ne compte pas dans la distance
   return float4(NuageAir(v, C, o, mu, loin, max(oeil.z, 0.), max(oeil.z + d.z*loin, 0.)), o);
 }

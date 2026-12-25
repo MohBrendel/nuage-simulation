@@ -4,14 +4,12 @@
   python3 unreal/apercu.py orage [minutes] [mailles]   calcule, garde l'etat dans apercu/orage.npz, ecrit apercu/orage.png
   python3 unreal/apercu.py orage --rendu               refait seulement l'image ; mesure aussi le grain
   python3 unreal/apercu.py --test                      verifie la peau fine du nuage
-  python3 unreal/apercu.py cirrus altostratus          les scenes dessinees n'attendent pas
 Besoin de glslang-tools, spirv-cross et moderngl."""
 import os, re, subprocess, sys, tempfile, time
-from types import SimpleNamespace
 import numpy as np
 ICI = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [ICI, os.path.dirname(ICI)]
 import carte, exporte, traduit
-from catalogue import DESSINEES, SIMULEES
+from catalogue import SIMULEES
 relais = lambda etire_z: 8. if etire_z else 25.                  # s, comme dans Nuages.cpp
 DOSSIER = os.path.join(ICI, "apercu")
 
@@ -65,16 +63,9 @@ class Images:
 def calcule(cle, minutes=None, n=None):
     """Mene une scene jusqu'a l'instant voulu et garde ses images 3D."""
     os.makedirs(DOSSIER, exist_ok=True); t = 0.
-    if cle in DESSINEES:
-        c = carte.contexte(); im, rho, T, r = exporte.dessine(cle, 1); nz, m = im.shape[2:4]; N = nz * m * m; e = np.zeros((7, nz, m, m), np.float32); e[3] = (T - r["t00"])[:, None, None]; e[5], e[6] = im[0, 1], im[0, 2]; prof = np.zeros((15, nz + 2), np.float32); prof[0], prof[3] = np.pad(rho, 1, mode="edge"), 1
-        g = SimpleNamespace(ctx=c, n=m, nz=nz, N=N, dx=r["dx"], u=dict(t00=r["t00"], o_sol=0), etat=c.buffer(e), etire=0., etire_z=0.); garde = [c.buffer(a) for a in (np.concatenate([im[0, 0].ravel(), np.zeros(N, np.float32)]), prof, np.zeros(5 * N // 4, np.float32), np.zeros(m * m, np.float32))]
-        r["etire"] = 0.
-        for i, b in zip((3, 4, 6, 7), garde): b.bind_to_storage_buffer(i)
-        images = Images(g)
-    else:
-        v = SIMULEES[cle][4]; g, c, F = exporte.depart(cle, type("Vraie", (carte.Carte,), {}), **({"RESOLUTION": n} if n else {})); images = Images(g); r = dict(base=0., etire=c["ETIRE"], etire_z=c["ETIRE_Z"], seuil_vue=.02, **exporte.vue(v, g.dx, exporte.fine(c))); images.vue = (r["seuil_vue"], r["opacite"] / .15) if r["fin"] else None; fin = 60 * (minutes or v["formation"] + 8); t0 = time.time()
-        exporte.forme(cle, g, c, F, fin, images.suit); t = fin
-        print(f"{cle} : {t / 60:.0f} min calculees en {time.time() - t0:.0f} s", flush=True)
+    v = SIMULEES[cle][4]; g, c, F = exporte.depart(cle, type("Vraie", (carte.Carte,), {}), **({"RESOLUTION": n} if n else {})); images = Images(g); r = dict(base=exporte.plancher(c), etire=c["ETIRE"], etire_z=c["ETIRE_Z"], **exporte.vue(v, g.dx, exporte.fine(c), c["LARGEUR"], exporte.plancher(c))); images.vue = (r["seuil_vue"], r["opacite"] / .15) if r["fin"] else None; fin = 60 * (minutes or v["formation"] + 8); t0 = time.time()
+    exporte.forme(cle, g, c, F, fin, images.suit); t = fin
+    print(f"{cle} : {t / 60:.0f} min calculees en {time.time() - t0:.0f} s", flush=True)
     im, gl, fi = images.montre(r); np.savez(f"{DOSSIER}/{cle}.npz", im=im, gl=gl, fi=fi[..., :1], t=images.t, dx=g.dx, **{"r_" + k: x for k, x in r.items() if k != "dx"})
 
 
@@ -112,7 +103,7 @@ class Rendu:
 
 def rend(cle):
     from PIL import Image
-    v = (SIMULEES.get(cle) or DESSINEES[cle])[-1]
+    v = SIMULEES[cle][-1]
     r = Rendu(cle, exporte.vue(v, 1.)); q = r.q; oeil, cap, site = (q["cx"], q["cy"], q["cz"]), q["cap"], q["site"]; Image.fromarray(r.image(oeil, cap, site, 70, 960, 540)).save(f"{DOSSIER}/{cle}.png")
     # Grain : la camera bouge d'un cheveu, l'image doit bouger d'un cheveu
     a, b = (r.image((oeil[0] + e, *oeil[1:]), cap, site, 70, brut=True) for e in (0, 2)); m = (a[..., 3] > .95) & (b[..., 3] > .95); e = abs(a - b)[..., 1][m] / max(a[..., 1][m].mean(), 1e-9) if m.any() else np.zeros(1); print(f"{cle} : grain {100 * e.mean():.1f} %", flush=True); return e.mean()
@@ -120,7 +111,7 @@ def rend(cle):
 
 def verifie():
     """La peau contient-elle la meme eau que la grille, et montre-t-elle les petits nuages que la grille calcule ?"""
-    v = SIMULEES["cumulus"][4]; g, c, F = exporte.depart("cumulus", type("Vraie", (carte.Carte,), {}), RESOLUTION=48); im = Images(g); r = dict(seuil_vue=.02, **exporte.vue(v, g.dx, True)); im.vue = (.02, r["opacite"] / .15); exporte.forme("cumulus", g, c, F, 1500, im.suit)
+    v = SIMULEES["cumulus"][4]; g, c, F = exporte.depart("cumulus", type("Vraie", (carte.Carte,), {}), RESOLUTION=48); im = Images(g); r = dict(**exporte.vue(v, g.dx, True)); im.vue = (.02, r["opacite"] / .15); exporte.forme("cumulus", g, c, F, 1500, im.suit)
     a, _, fi = im.montre(r); f = np.frombuffer(im.fin[0].read(), np.float32); n, nz, N = g.n, g.nz, g.N; zone = f[26 * N:].reshape(nz, n, n) == 2; q0 = np.frombuffer(g.profils.read(), np.float32).reshape(-1, nz + 2)[10, 1:-1]
     q = f[8 * N:16 * N].reshape(nz, 2, n, 2, n, 2).mean((1, 3, 5)) + q0[:, None, None]; e = np.frombuffer(g.etat.read(), np.float32).reshape(7, nz, n, n)[4]; perte = abs(q[zone].sum() / e[zone].sum() - 1); vus = (a[:, :-1, :-1, 3] > .5).sum(), (fi[:, :-1, :-1, 0] > .5).sum() / 8
     print(f"peau : {100 * zone.mean():.0f} % des mailles, eau a {perte:.0e} pres ; mailles de nuage montrees : {vus[1]:.0f}, au lieu de {vus[0]} sans elle"); assert zone.any() and perte < 2e-3 and vus[1] > vus[0]
@@ -132,7 +123,7 @@ def verifie():
 
 if __name__ == "__main__":
     if "--test" in sys.argv: sys.exit(verifie())
-    n = [int(a) for a in sys.argv[1:] if a.isdigit()]; cles = [a for a in sys.argv[1:] if a in SIMULEES or a in DESSINEES] or ["orage"]
+    n = [int(a) for a in sys.argv[1:] if a.isdigit()]; cles = [a for a in sys.argv[1:] if a in SIMULEES] or ["orage"]
     for cle in cles:
         if "--rendu" not in sys.argv: calcule(cle, *n)
         rend(cle)
