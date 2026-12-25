@@ -47,6 +47,9 @@ REGLAGES = dict(
     RESOLUTION        = 96,    # cellules par cote. multiple de 16 : 64 = brouillon, 96 = normal, 192 = fin
     LARGEUR           = 6400,  # m
     ETIRE             = 0,     #       mailles plus larges vers les bords, pour Unreal seulement : 0 toutes egales, 4 quatre fois plus larges au bord
+    ETIRE_Z           = 0,     #       couches plus epaisses vers le haut, pour Unreal seulement : 0 toutes egales, 3 dix fois plus epaisses au plafond
+    CREUX             = 0,     #       1 : la baisse de pression du vent compte dans la condensation (entonnoir des tornades). Carte graphique seulement
+    FREIN             = .02,   #       coefficient de frottement au sol. Carte graphique seulement
     HAUTEUR           = 6000,  # m
     CARTE             = 1,     # 1 : calcul sur la carte graphique si elle le permet, sinon processeur. 0 : toujours le processeur
     GRAINE            = 1,     # change la forme du nuage, pas la meteo
@@ -165,16 +168,16 @@ def simule(bavard=True, **modifs):
     lib = charge_c()
     n = c.RESOLUTION; mailles = carte.largeurs(n, c.ETIRE); d = c.LARGEUR / mailles.sum(); x = (np.cumsum(mailles) - .5 * mailles) * d - c.LARGEUR / 2      # d : au centre, et a la verticale
     if n % 16: sys.exit("RESOLUTION doit etre un multiple de 16.")
-    nz = 4 * round(c.HAUTEUR / d / 4)
+    nz = 4 * round(c.HAUTEUR / d / (np.sinh(c.ETIRE_Z) / c.ETIRE_Z if c.ETIRE_Z else 1) / 4); dz = carte.couches(nz, c.ETIRE_Z) * d
     f32 = lambda a: np.ascontiguousarray(a, np.float32)
     dedans = (slice(H, -H),) * 3
-    z = (np.arange(nz) + .5) * d
+    z = np.cumsum(dz) - .5 * dz
 
     # Atmosphere de depart : couche melangee de 1 km, puis air stable et plus sec
     t00 = c.TEMPERATURE_SOL + 273.15
     th0 = t00 + c.STABILITE * 1e-3 * np.maximum(z - c.COUCHE_BRASSEE, 0) + .015 * np.maximum(z - c.TROPOPAUSE, 0)
     th0 += c.INVERSION * np.clip((z - 1000) / 500, 0, 1)
-    ex = 1 - np.cumsum(G * d / (CP * th0)) + .5 * G * d / (CP * th0)
+    ex = 1 - np.cumsum(G * dz / (CP * th0)) + .5 * G * dz / (CP * th0)
     p, T = P0 * ex**(CP / RD), th0 * ex
     q_sol = c.HUMIDITE_SOL / 100 * qsat(t00, P0)
     f = np.clip((z - c.COUCHE_BRASSEE) / 500, 0, 1)
@@ -201,7 +204,7 @@ def simule(bavard=True, **modifs):
         rayon = c.TOURBILLON * 1e3 / c.ECHELLE
         haut = np.cos(np.pi / 2 * np.clip(z / 13000, 0, 1)) if c.MER is not None else np.interp(z, [0, 3000, 10000], [.4, 1, 0])      # sous un orage, la rotation est plus forte a 3 km qu'au sol
         for a, champ, signe in ((Y, u, -1), (X, v, 1)):
-            e = np.hypot(X - (d / 2 if champ is u else 0), Y - (d / 2 if champ is v else 0)) / rayon
+            e = np.hypot(X - (mailles * d / 2 if champ is u else 0), Y - (mailles[:, None] * d / 2 if champ is v else 0)) / rayon
             champ[dedans] += (signe * c.PERTURBATION * a / rayon * np.exp(.5 * (1 - e**2)) * haut[:, None, None]).astype(np.float32)
         th[dedans] += .3 * alea.uniform(-1, 1, (nz, n, n)).astype(np.float32) * (z < 1500)[:, None, None]
     coriolis = 2 * 7.292e-5 * np.sin(np.radians(c.LATITUDE)) * c.ECHELLE if c.MER is not None else 0.
@@ -234,7 +237,7 @@ def simule(bavard=True, **modifs):
 
     # L'air perd par rayonnement ce que le sol lui apporte (chaleur + evaporation) : sans cela, pas d'equilibre
     # possible. Refroidissement reparti sur toute la masse d'air, quelques degres par jour.
-    bilan = 1.7 / 86400 if jour else tache.mean() * (c.CHALEUR_SOL + c.EVAPORATION_SOL) / (rho.sum() * d * CP)          # K/s
+    bilan = 1.7 / 86400 if jour else tache.mean() * (c.CHALEUR_SOL + c.EVAPORATION_SOL) / ((rho * dz).sum() * CP)          # K/s
     if c.MER is not None: bilan = 1.7 / 86400 * c.ECHELLE * np.clip((c.TROPOPAUSE - z) / 2000, 0, 1)          # l'air des tropiques rayonne vers l'espace
     froid = f32(bilan / ex)
 
@@ -268,15 +271,15 @@ def simule(bavard=True, **modifs):
         for m, a in enumerate(etat): lib.bords(*dims, *ptr(a), m == 2)
 
     condense = lambda e: lib.condense(*dims, *ptr(e[3], e[4], ql, dth, pf, exf), cf(t00))
-    eponge = f32(np.clip((np.arange(nz) * d / c.HAUTEUR - .8) / .2, 0, 1) / 60)      # amortit les ondes sous le plafond
+    eponge = f32(np.clip(((np.cumsum(dz) - dz) / c.HAUTEUR - .8) / .2, 0, 1) / 60)      # amortit les ondes sous le plafond
 
-    projette(etat)
+    if not c.ETIRE: projette(etat)      # sinon la carte s'en charge au premier pas, avec ses mailles inegales
     eau = lambda: float((rho[:, None, None] * sum(a[dedans].astype(np.float64) for a in etat[4:])).sum() * d**3)
     ctx = carte.contexte() if c.CARTE else None
     if ctx and (c.CARTE == 2 or not any(m in ctx.info["GL_RENDERER"] for m in ("llvmpipe", "softpipe"))):         # une carte simulee par le processeur serait plus lente que nuage.c
         nul = np.zeros((n, n), np.float32)
         gpu = carte.Carte(ctx, etat, (rf, rff, tv0, exf, pf, froid, eponge, u0, v0, th0 - t00, q0), (chaleur, vapeur, mouille, Ts, profond, capacite, nul) if jour else (chaleur, vapeur, plaine, nul, nul, nul + 1, nul), sol, nz, n, H,
-                          mer=c.MER is not None, etire=c.ETIRE, dx=d, t00=t00, force=c.PLUIE, seuil=c.SEUIL_PLUIE * 1e-3, echelle=c.ECHELLE, Tmer=0. if c.MER is None else c.MER + 273.15, diffus=0.)
+                          mer=c.MER is not None, etire=c.ETIRE, etire_z=c.ETIRE_Z, pression=c.CREUX, frein=c.FREIN, dx=d, t00=t00, force=c.PLUIE, seuil=c.SEUIL_PLUIE * 1e-3, echelle=c.ECHELLE, Tmer=0. if c.MER is None else c.MER + 273.15, diffus=0.)
         if bavard: print("Calcul sur la carte graphique :", ctx.info["GL_RENDERER"], flush=True)
     else: gpu = None
     if c.ETIRE: sys.exit("ETIRE ne sert que pour Unreal : unreal/exporte.py.")

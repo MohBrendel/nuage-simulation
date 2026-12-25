@@ -37,7 +37,7 @@ Ils ne sont pas dessinés d'avance : change les conditions et ils n'apparaissent
   Il est **réduit dix fois** (`ECHELLE`) : distances et durées divisées par 10, rotation de la Terre et échanges avec la mer multipliés d'autant, comme
   dans la méthode DARE (Kuang 2005). Un vrai cyclone demanderait un domaine de 800 km.
 - **Tornade** : on regarde de près sous un orage qui tourne. L'air instable et cette rotation large (12 m/s à 1,5 km) sont donnés, le resserrement ne l'est pas.
-  L'entonnoir est plus fin que la grille : sa place et sa largeur sont tirées du tourbillon simulé, là où la pression baisse assez pour que l'air se condense.
+  Hors d'Unreal, l'entonnoir est plus fin que la grille : sa place et sa largeur sont tirées du tourbillon simulé, là où la pression baisse assez pour que l'air se condense.
 - **Supercellule** : l'orage entier, avec le vent qui change en montant. Il tourne, mais une tornade y reste rare, comme en vrai.
 
 ## Un monde entier
@@ -124,6 +124,8 @@ Le projet passe en niveau graphique SM5 sous Linux, car SM6 exige une carte plus
 
 Le rendu est le nôtre (`Nuages/Shaders/Rendu.ush`), d'après *Nubis Cubed* (Schneider, SIGGRAPH 2023) : grands pas dans le vide, petits pas près de la surface, lumière calculée d'avance dans la grille.
 À chaque image, un pixel de nuage sur quatre est recalculé et les autres suivent la caméra (`Vue.usf`). Les orages ont des mailles fines au centre et quatre fois plus larges aux bords (`ETIRE` dans `catalogue.py`) ; le domaine les suit.
+
+Dans Unreal, la trompe de la tornade n'est pas dessinée : c'est le nuage calculé. Les mailles font 30 m au cœur, en largeur comme en hauteur (`ETIRE`, `ETIRE_Z`), et la condensation tient compte de la baisse de pression du tourbillon (`CREUX`). Elle naît, se tord et disparaît selon le vent et l'humidité, donc sa forme n'est jamais garantie. `python3 unreal/exporte.py --test` vérifie que l'eau se conserve et que la baisse de pression fait descendre le nuage.
 Lumière : rayons entre les nuages, bases plus rouges que les sommets au couchant, liserés à contre-jour, arc-en-ciel à 42° dans la pluie, halo à 22° dans la glace, éclairs vus à travers le nuage.
 `python3 unreal/apercu.py orage 30 144` (scène, minutes, mailles) montre une scène sans Unreal, avec exactement ces shaders, et mesure le grain.
 Tonnerres et pluie sont de vrais enregistrements CC0 (`unreal/sons/SOURCES.md`). Pour en mettre d'autres, pose un `.wav` du même nom dans `unreal/sons/` (`tonnerre0` à `2` proches, `3` à `5` moyens, `6` à `8` lointains, `vent`, `pluie`, `grele`, `tempete`) et relance `installe.py`.

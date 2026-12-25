@@ -25,8 +25,6 @@ float3 Mailles;
 float3 Derive;
 float3 Forme;
 float3 Aspect;
-float3 TrombeBas;
-float3 TrombeHaut;
 float3 Soleil;
 float3 CoulSoleil;
 float3 CoulHaut;
@@ -38,11 +36,12 @@ float Relais;
 float Bourgeons;
 float Vapeur;
 float Etire;
+float EtireZ;
 float Temps;
 [numthreads(8, 8, 1)] void Dessine(uint3 id : SV_DispatchThreadID) {
   int2 p = int2(id.xy)*2 + Decal; if (any(p >= Ecran)) return;
-  FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = Vapeur; v.Etire = Etire; v.Soleil = Soleil;
-  v.Trombe = float4(TrombeBas.xy, TrombeHaut.xy); v.Tourbillon = float2(TrombeHaut.z > 0. ? TrombeBas.z : 0., TrombeHaut.z); v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps;
+  FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = Vapeur; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil;
+  v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Relais = Relais; v.Bourgeons = Bourgeons; v.Temps = Temps;
   // shortcut: seul un sol plat arrete les rayons ; donner ici la profondeur de la scene quand il y aura des montagnes
   float3 d = Regard(float2(p), Avant, Droite, Haut, Champ); float loin; float4 c = NuageRend(Im, Lisse, Gl, Lisse, Br, Lisse, v, Oeil, d, d.z < 0. && Oeil.z > 0. ? -Oeil.z/d.z : 1e6, loin); Sortie[id.xy] = c; SortieLoin[id.xy] = loin*.001;
 }

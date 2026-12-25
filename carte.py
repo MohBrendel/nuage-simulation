@@ -22,10 +22,15 @@ def largeurs(n, etire):
     return np.diff(np.sinh(etire * (np.arange(n + 1) / n - .5))) * n / etire
 
 
+def couches(nz, etire):
+    """Epaisseur de chaque couche, en couches du sol. etire = 0 : toutes egales ; 3 : dix fois plus epaisses au plafond."""
+    return np.diff(np.sinh(etire * np.arange(nz + 1) / nz)) * nz / etire if etire else np.ones(nz)
+
+
 class Carte:
-    def __init__(self, ctx, etat, profils, surface, relief, nz, n, H, mer=False, etire=0., **constantes):
+    def __init__(self, ctx, etat, profils, surface, relief, nz, n, H, mer=False, etire=0., etire_z=0., pression=False, frein=.02, **constantes):
         """etat : 7 champs avec leurs bords. profils : r rf tv0 ex p froid eponge u0 v0 th0 q0. surface : chaleur vapeur mouille Ts profond capacite soleil."""
-        self.ctx, self.n, self.nz, self.H, self.N, self.largeurs = ctx, n, nz, H, n * n * nz, largeurs(n, etire); self.etire = etire; code = open(os.path.join(ICI, "nuage.comp"), encoding="utf-8").read()
+        self.ctx, self.n, self.nz, self.H, self.N, self.largeurs = ctx, n, nz, H, n * n * nz, largeurs(n, etire); self.etire, self.etire_z, self.vraie = etire, etire_z, pression; self.epais = couches(nz, etire_z); code = open(os.path.join(ICI, "nuage.comp"), encoding="utf-8").read()
         noms = "".join(f"#define {k} {i}\n" for i, k in enumerate(NOYAUX)) + ("#define MER\n" if mer else "")
         self.p = {k: ctx.compute_shader(f"#version 430\n{noms}#define NOYAU {k}\n{code}") for k in NOYAUX}
         place = self.multigrille(profils, relief)
@@ -35,14 +40,16 @@ class Carte:
         self.surf = ctx.buffer(np.stack([f32(a) for a in surface])); self.vmax = ctx.buffer(np.zeros(1, np.uint32))
         for i, b in ((3, self.eau), (4, self.profils), (5, self.phi), (6, self.rhs), (7, self.niv), (8, self.surf), (9, self.compte), (10, self.vmax)): b.bind_to_storage_buffer(i)
         self.regles, self.chrono = {}, None
-        self.dx = constantes["dx"]; self.u = dict(n=n, nz=nz, **self.niveaux[0], **constantes); self.pression = 0.; self.restes = []
+        self.dx = constantes["dx"]; self.u = dict(n=n, nz=nz, **self.niveaux[0], frein=frein, **constantes); self.pression = 0.; self.restes = []
         for p in self.p.values(): self.regle(p, self.u)
 
     def multigrille(self, profils, relief):
         """Niveaux de la multigrille : on divise par deux tant que c'est possible. Rend la taille totale."""
-        self.niveaux, m, mz, place, r, rf, h, niv, o = [], self.n, self.nz, 0, f32(profils[0]), f32(profils[1]), f32(relief), [], 0; l = self.largeurs
+        self.niveaux, m, mz, place, h, niv, o = [], self.n, self.nz, 0, f32(relief), [], 0; l, e = self.largeurs, self.epais
+        ef = np.concatenate([e[:1], .5 * (e[1:] + e[:-1]), e[-1:]]); r, rf = f32(profils[0][:mz] * e), f32(profils[1][:mz + 1] / ef)      # l'epaisseur des couches entre dans les coefficients : l'equation garde sa forme
         while True:
             self.niveaux.append(dict(m=m, mz=mz, o_ici=place, o_prof=o, o_sol=o + 2 * mz + 1, h_max=float(h.max()))); niv += [r[:mz], rf[:mz + 1], h.ravel(), f32(1 / l), f32(2 / (l + np.roll(l, 1)))]; o += 2 * mz + 1 + m * m + 2 * m; place += m * m * mz
+            if m == self.n: niv += [f32(e), f32(ef)]; o += 2 * mz + 1
             if m % 2 or mz % 2 or min(m, mz) <= 4: break
             l = l.reshape(-1, 2).mean(1); m, mz, r, rf, h = m // 2, mz // 2, r[:mz].reshape(-1, 2).mean(1), rf[:mz + 1:2], h.reshape(m // 2, 2, m // 2, 2).mean((1, 3)) / 2
         niv = np.concatenate(niv)
@@ -99,7 +106,7 @@ class Carte:
     def vitesse(self):
         self.vmax.write(b"\0\0\0\0"); self.va("VITESSE", self.etat); return float(np.frombuffer(self.vmax.read(), np.float32)[0])
 
-    def condense(self): self.va("CONDENSE", self.etat)
+    def condense(self, s=None): self.va("CONDENSE", s or self.etat, creux=1 / self.pression if self.vraie and self.pression else 0.)
 
     def pas(self, dt, terre=False, frotte=False, corio=0., repere=(0, 0), bords=0):
         """Un pas de temps. terre : le sol a sa propre temperature ; bords : 1 l'air se renouvelle a gauche et a droite, 2 des quatre cotes."""
@@ -109,9 +116,9 @@ class Carte:
         if frotte: va("FREINE", e, repere=tuple(map(float, repere)))
         if corio: va("TOURNE", e, couleur=0, corio=corio * dt); va("TOURNE", e, couleur=1, corio=corio * dt)
         for depart, sortie, a0, part in ((e, self.A, 0., 1.), (self.A, self.B, .75, .25), (self.B, self.A, 1 / 3, 2 / 3)):
-            va("CONDENSE", depart); e.bind_to_storage_buffer(1); sortie.bind_to_storage_buffer(2)
+            self.condense(depart); e.bind_to_storage_buffer(1); sortie.bind_to_storage_buffer(2)
             va("ETAPE", depart, a0=a0, eponge=dt if a0 == 1 / 3 else 0.); self.projette(sortie, part * dt, 2 if corio and a0 == 1 / 3 else 1)
-        self.etat, self.A = self.A, self.etat; va("CONDENSE", self.etat); va("PLUIE", self.etat)
+        self.etat, self.A = self.A, self.etat; self.condense(); va("PLUIE", self.etat)
 
     def decale(self, dF): self.va("DECALE", self.etat, saute=tuple(map(float, dF)))
 

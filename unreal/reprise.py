@@ -28,7 +28,7 @@ class Reprise:
         for t in s.col: t.repeat_x=t.repeat_y=False
     def image(s,oeil,cap,site,champ=70,**k):
         q=s.r.v; a=np.radians([cap,site]); av=np.array([np.cos(a[0])*np.cos(a[1]),np.sin(a[0])*np.cos(a[1]),np.sin(a[1])]); dr=np.array([-np.sin(a[0]),np.cos(a[0]),0]); ha=np.cross(av,dr); tx=np.tan(np.radians(champ/2)); cam=dict(Oeil=tuple(oeil),Avant=tuple(av),Droite=tuple(dr),Haut=tuple(ha),Champ=(tx,tx*H/W)); de=((0,0),(1,1),(1,0),(0,1))[s.f%4]
-        w=1-abs(2*(s.r.t/apercu.RELAIS%1)-1); v={**q,**k}; v=dict(v,Forme=(v["Base"],v["Tuiles"],v["Epaisseur"]),Aspect=(v["Relief"],v["Opacite"],v["Flou"]),TrombeBas=(*v["Trombe"][:2],v["Tourbillon"][0]),TrombeHaut=(*v["Trombe"][2:],v["Tourbillon"][1]),Relais=1-w,Ecran=(W,H),Decal=de,**cam)
+        w=1-abs(2*(s.r.t/s.r.relais%1)-1); v={**q,**k}; v=dict(v,Forme=(v["Base"],v["Tuiles"],v["Epaisseur"]),Aspect=(v["Relief"],v["Opacite"],v["Flou"]),Relais=1-w,Ecran=(W,H),Decal=de,**cam)
         pose(s.A,**v); [t.use(i) for i,t in enumerate(s.r.tex)]; s.neuf.bind_to_image(0,read=False,write=True); s.nl.bind_to_image(1,read=False,write=True); s.A[0].run((W//2+7)//8,(H//2+7)//8); s.c.memory_barrier(); s.c.finish()
         pose(s.B,**v,Reprend=int(s.v is not None)); s.v and pose(s.B,**{("Vieil" if n!="Champ" else "Vieux")+n:x for n,x in s.v.items()}); s.neuf.use(0); s.nl.use(1); s.col[0].use(2); s.col[1].bind_to_image(0,read=False,write=True); s.loin.bind_to_image(1,read=False,write=True); s.B[0].run((W+7)//8,(H+7)//8); s.c.memory_barrier(); s.c.finish()
         s.col.reverse(); s.v=cam; s.f+=1; return np.frombuffer(s.col[0].read(),np.float16).reshape(H,W,4).astype(float)

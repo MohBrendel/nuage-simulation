@@ -1,4 +1,7 @@
 // Ce que la simulation donne a voir et a entendre, propre a Unreal.
+float p_etire_z;                                           // couches plus epaisses vers le haut, comme couches() de carte.py ; hauteurs en mailles du sol
+float hauteur(float k) { float x = (k + .5)/float(p_nz); return p_etire_z > 0. ? sinh(p_etire_z*x)*float(p_nz)/p_etire_z : k + .5; }
+float couche(float z) { float x = z*p_etire_z/float(p_nz); return p_etire_z > 0. ? log(x + sqrt(x*x + 1.))/p_etire_z*float(p_nz) - .5 : z - .5; }
 #if NOYAU == SONDE                                          // autour de la camera : vent (m/s), pluie et grele au sol dessous (mm/h). Pour le son
 int3 p_sonde;
 [numthreads(1, 1, 1)] void Calcule(uint3 fil : SV_DispatchThreadID) {
@@ -8,11 +11,11 @@ int3 p_sonde;
   for (int a = 0; a < 9; a++) { int j = tour(c.y + a/3 - 1), i = tour(c.x + a%3 - 1), o = I(sol(j, i), j, i); float2 q = r(sol(j, i))*max(float2(b_s[5*t+o], b_s[6*t+o]), 1e-12); e += q*float2(14.16*pow(q.x, .1364), 10.*pow(q.y, .125)); }
   b_vmax[2] = asuint(e.x*400.); b_vmax[3] = asuint(e.y*400.);
 }
-#elif NOYAU == AXE                                          // rotation de l'air pres du sol et a 1500 m, colonne par colonne : ou est la tornade ? Et l'ascendance qui tourne a 4 km, que le domaine suit. Range dans des comptes qui ne servent pas ici
+#elif NOYAU == AXE                                          // l'ascendance qui tourne, a la hauteur p_suivi : le domaine la suit. Range dans un compte qui ne sert pas ici
+float p_suivi;
 [numthreads(8, 8, 1)] void Calcule(uint3 fil : SV_DispatchThreadID) {
-  int j = int(fil.y), i = int(fil.x), n = p_n; if (i >= n || j >= n) return;
-  int h = clamp(int(4000./p_dx), 0, p_nz-1); b_compte[j*n + i] = max(champ(2,h,j,i), 0.)*max((champ(1,h,j,i+1) - champ(1,h,j,i-1))*serre(i) - (champ(0,h,j+1,i) - champ(0,h,j-1,i))*serre(j), 0.);
-  for (int e = 0; e < 2; e++) { int k = clamp(int((e > 0 ? 1500. : 75.)/p_dx), 0, p_nz-1); b_compte[(2+e)*n*n + j*n + i] = ((champ(1,k,j,i+1) - champ(1,k,j,i-1))*serre(i) - (champ(0,k,j+1,i) - champ(0,k,j-1,i))*serre(j))/(2.*p_dx); }
+  int j = int(fil.y), i = int(fil.x), n = p_n; if (i >= n || j >= n) return; int h = clamp(int(couche(p_suivi/p_dx) + .5), 0, p_nz-1);
+  b_compte[j*n + i] = max(champ(2,h,j,i), 0.)*max((champ(1,h,j,i+1) - champ(1,h,j,i-1))*serre(i) - (champ(0,h,j+1,i) - champ(0,h,j-1,i))*serre(j), 0.);
 }
 #else
 // Opacite du nuage (1/m) et part de glace. 150 gouttes par cm3, cristaux de 35 microns ; en altitude la grele, melee de neige, fait corps avec le nuage
@@ -37,7 +40,7 @@ float3 chemin(int a, int3 c) { int m = p_n/2, o = a + 6*((clamp(c.z, 0, p_nz/2-1
   int m = p_n/2; int3 c = int3(fil); if (any(c.xy >= m) || c.z >= p_nz/2) return;
   int k = 2*c.z, j = 2*c.y, i = 2*c.x; float3 u = 0.;
   for (int a = 0; a < 8; a++) { int z = k + (a>>2), y = j + (a>>1&1), x = i + (a&1); u += .125*float3(.5*(champ(0,z,y,x) + champ(0,z,y,x+1)), .5*(champ(1,z,y,x) + champ(1,z,y+1,x)), .5*(champ(2,z,y,x) + champ(2,z+1,y,x))); }
-  float3 pas = u*p_dt, f = float3(c) - pas*float3(serre(i), serre(j), 1.)/(2.*p_dx), b = floor(f), w = f - b;
+  float3 pas = u*p_dt, f = float3(c) - pas*float3(serre(i), serre(j), 1./epais(k))/(2.*p_dx), b = floor(f), w = f - b;
   for (int s = 0; s < 2; s++) {
     float3 q = 0.; for (int n = 0; n < 8; n++) { int3 g = int3(n&1, n>>1&1, n>>2); float3 v = lerp(1. - w, w, float3(g)); q += v.x*v.y*v.z*chemin(3*s, int3(b) + g); }
     if (((p_couleur>>s) & 1) != 0) q = 0.; else q += pas;
@@ -76,9 +79,9 @@ float couvre(float3 f) {                                    // couverture en un 
   int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
   int o = I(c.z, c.y, c.x), t = T(); float2 q = opaque(o, c.z); float gel = saturate((283. - (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(c.z))/10.), S = 0.;
   for (int e = 1; e < 3; e++) for (int a = 0; a < 27; a++) { int3 d = int3(a%3, a/3%3, a/9) - 1; S += b_rhs[I(clamp(c.z + e*d.z, 0, p_nz-1), tour(c.y + e*d.y), tour(c.x + e*d.x))]/float(2 << (3 + abs(d.x) + abs(d.y) + abs(d.z))); }
-  float tau = 0., dessus = 0., long_ = .8*p_dx, x = 0.; for (int n = 0; n < 12; n++) { float3 loin = p_soleil*(x + .5*long_)/p_dx; tau += .06*p_vue.y*long_*couvre(float3(maille(place(float2(c.xy)) + loin.xy), float(c.z) + loin.z)); x += long_; long_ *= 1.32; }
+  float tau = 0., dessus = 0., long_ = .8*p_dx, x = 0., ici = hauteur(float(c.z)), saut = p_etire_z > 0. ? 60./p_dx : 1.; for (int n = 0; n < 12; n++) { float3 loin = p_soleil*(x + .5*long_)/p_dx; tau += .06*p_vue.y*long_*couvre(float3(maille(place(float2(c.xy)) + loin.xy), couche(ici + loin.z))); x += long_; long_ *= p_etire_z > 0. ? 1.45 : 1.32; }
   // Pluie, grele et neige au-dessus retiennent bien plus de lumiere que le nuage seul : la base d'un orage est sombre
-  for (int h = 0; h < 6; h++) { int z = min(c.z + int(float(h*h)*.6), p_nz-1), m = I(z, c.y, c.x); dessus += (h > 0 ? couvre(float3(c) + float3(0., 0., float(h*h)*.6)) : 0.)*min(p_vue.y*p_dx/110., 1.) + 170.*r(z)*max(b_s[5*t+m] + b_s[6*t+m], 0.); }
+  for (int h = 0; h < 6; h++) { float vers = couche(ici + float(h*h)*.6*saut); int z = min(int(vers + .001), p_nz-1), m = I(z, c.y, c.x); dessus += (h > 0 ? couvre(float3(float2(c.xy), vers)) : 0.)*min(p_vue.y*p_dx*saut/110., 1.) + 170.*r(z)*max(b_s[5*t+m] + b_s[6*t+m], 0.); }
   tau *= 1. + .25*min(dessus, 8.);
   image[fil] = float4(log2(1. + tau), (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(c.z)*b_s[5*t+o], 1e-9), 1.1364), .81)), exp(-.42*dessus), S);
 #endif

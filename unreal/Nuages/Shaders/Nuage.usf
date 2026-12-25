@@ -66,11 +66,13 @@ float p_Tmer;
 float p_corio;
 float2 p_repere;
 float2 p_saute;
+float p_creux;
+float p_frein;
 float p_h_max;
 int2 p_pas;
 // Simulation du nuage sur la carte graphique. Un noyau par etape, choisi par NOYAU ; memes formules que nuage.c, qui sert de reference.
 // Grille decalee : u, v, w sur les p_faces ; temperature et b_eau au centre. Cotes periodiques, sol et plafond fermes, relief en escalier.
-  
+   
 static const float G = 9.81; static const float CP = 1005.; static const float LV = 2.5e6; static const float LF = 3.34e5;      // une declaration par constante : Unreal efface les autres
 
 float r(int k) { return b_prof[k+1]; }
@@ -83,6 +85,10 @@ int sol(int j, int i) { return int(b_niv[p_o_sol + j*p_n + i]); }
 // Mailles plus larges vers les bords : p_dx sur la largeur de la maille i, et sur l'ecart entre les centres i-1 et i. Pareil en x et en y ; 1 partout si la grille est reguliere
 float serre(int i) { return b_niv[p_o_sol + p_n*p_n + i]; }
 float serref(int i) { return b_niv[p_o_sol + p_n*p_n + p_n + tour(i)]; }
+float epais(int k) { return b_niv[p_o_sol + p_n*p_n + 2*p_n + k]; }
+float epaisf(int k) { return b_niv[p_o_sol + p_n*p_n + 2*p_n + p_nz + k]; }
+float rd(int k) { return r(k)*epais(k); }                   // masse d'une couche, en p_dx
+float rfd(int k) { return rf(k)*epaisf(k); }
 float champ(int f, int k, int j, int i) {                   // f : 0 a 6, au-dela des bords compris
   if (f == 2) { if (k == p_nz) return 0.; if (k < 0) return -b_s[2*T() + I(-k, tour(j), tour(i))]; if (k > p_nz) return -b_s[2*T() + I(2*p_nz - k, tour(j), tour(i))]; }
   return b_s[f*T() + I(clamp(k, 0, p_nz-1), tour(j), tour(i))];
@@ -98,7 +104,10 @@ float qsat_glace(float T_, float p) { float e = 611.21*exp(22.587*(T_-273.15)/(T
 #define FILS [numthreads(8, 8, 4)]
 
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
-  CELLULE; float a = b_s[4*T()+o], E = ex(k), T0 = (b_s[3*T()+o] + p_t00)*E, P = pr(k), x = 0., L = LV;
+  CELLULE; float a = b_s[4*T()+o], E = ex(k), P = pr(k), x = 0., L = LV;
+  // Au coeur d'une tornade la pression chute : l'air b_s'y detend, refroidit et se condense, et le nuage descend en entonnoir. p_creux : 1/duree du sous-p_pas de b_phi, 0 si on neglige l'effet
+  if (p_creux > 0.) { float dp = r(k)*(b_phi[o] - b_phi[k*p_n*p_n])*p_creux; dp = clamp(dp, -.3*P, .3*P); E *= pow(1. + dp/P, .2857); P += dp; }
+  float T0 = (b_s[3*T()+o] + p_t00)*E;
   for (int a_ = 0; a_ < 6; a_++) {
     float T_ = T0 + L*x/CP, f = liquide(T_), d = T_ - 30.11, e = T_ + .7, w = qsat(T_, P)*f, g = qsat_glace(T_, P)*(1.-f), exces = a - w - g - x;
     if (a_ == 0 && exces <= 0.) break;
@@ -131,14 +140,14 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
     float a0x = u, a1x = ue, a0y = v, a1y = vn, a0z = w, a1z = wh;                                                             // puis sur celles du volume de chaque composante du vent
     if (f == 0) { a0x = .5*(u + b_s[X[1]]); a1x = .5*(u + ue); a0y = .5*(v + b_s[t+X[1]]); a1y = .5*(vn + b_s[t+J3*p_n+p+I1]); a0z = .5*(w + b_s[2*t+X[1]]*rf(k)); a1z = k+1 < p_nz ? .5*(wh + b_s[2*t+X[1]+N]*rf(k+1)) : 0.; }
     if (f == 1) { a0x = .5*(u + b_s[Y[1]]); a1x = .5*(ue + b_s[p+J1*p_n+I3]); a0y = .5*(v + b_s[t+Y[1]]); a1y = .5*(v + vn); a0z = .5*(w + b_s[2*t+Y[1]]*rf(k)); a1z = k+1 < p_nz ? .5*(wh + b_s[2*t+Y[1]+N]*rf(k+1)) : 0.; }
-    if (f == 2) { float A = .5*r(k)/rf(k), B = .5*r(k-1)/rf(k); a0x = A*u + B*b_s[o-N]; a1x = A*ue + B*b_s[X[2]-N]; a0y = A*v + B*b_s[t+o-N]; a1y = A*vn + B*b_s[t+Y[2]-N]; a0z = .5*(w + b_s[2*t+o-N]*rf(k-1)); a1z = .5*(w + wh); }
+    if (f == 2) { float A = .5*rd(k)/rfd(k), B = .5*rd(k-1)/rfd(k); a0x = A*u + B*b_s[o-N]; a1x = A*ue + B*b_s[X[2]-N]; a0y = A*v + B*b_s[t+o-N]; a1y = A*vn + B*b_s[t+Y[2]-N]; a0z = .5*(w + b_s[2*t+o-N]*rf(k-1)); a1z = .5*(w + wh); }
     int b = f*t; float c0 = b_s[b+o], x1 = b_s[b+X[1]], x3 = b_s[b+X[2]], y1 = b_s[b+Y[1]], y3 = b_s[b+Y[2]], z1 = champ(f,k-1,j,i), z3 = champ(f,k+1,j,i);
     float d = (flux(f, a1x, x1, c0, x3, b_s[b+X[3]]) - flux(f, a0x, b_s[b+X[0]], x1, c0, x3))*(f == 0 ? gxf : gx) + (flux(f, a1y, y1, c0, y3, b_s[b+Y[3]]) - flux(f, a0y, b_s[b+Y[0]], y1, c0, y3))*(f == 1 ? gyf : gy)
-            + (flux(f, a1z, z1, c0, z3, champ(f,k+2,j,i)) - flux(f, a0z, champ(f,k-2,j,i), z1, c0, z3))/(f == 2 ? rf(k) : r(k));
+            + (flux(f, a1z, z1, c0, z3, champ(f,k+2,j,i)) - flux(f, a0z, champ(f,k-2,j,i), z1, c0, z3))/(f == 2 ? rfd(k) : rd(k));
     float a = c0, x = a + p_a0*(b_avant[f*t + o] - a) - h/p_dx*d;
     if (f == 2) x = (x + .5*G*h*(flotte(k, o) + flotte(k-1, o - p_n*p_n)))*(1. - p_eponge*amorti(k));
     if (f == 0 && k < max(H, sol(j, tour(i-1))) || f == 1 && k < max(H, sol(tour(j-1), i)) || f == 2 && k <= H) x = 0.;      // la roche arrete le vent
-    if (k == H) { if (f == 3) x += h/(r(k)*p_dx)*b_surf[j*p_n+i]/(CP*ex(k)); if (f == 4) x += h/(r(k)*p_dx)*b_surf[p_n*p_n + j*p_n+i]; }
+    if (k == H) { if (f == 3) x += h/(rd(k)*p_dx)*b_surf[j*p_n+i]/(CP*ex(k)); if (f == 4) x += h/(rd(k)*p_dx)*b_surf[p_n*p_n + j*p_n+i]; }
     b_sortie[f*t + o] = x;
   }
 }
@@ -147,7 +156,7 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
 
 #define FILS [numthreads(8, 8, 4)]
 
-FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) { CELLULE; b_rhs[o] = k < sol(j,i) ? 0. : p_dx*(r(k)*((champ(0,k,j,i+1) - champ(0,k,j,i))*serre(i) + (champ(1,k,j+1,i) - champ(1,k,j,i))*serre(j)) + rf(k+1)*champ(2,k+1,j,i) - rf(k)*champ(2,k,j,i)); }
+FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) { CELLULE; b_rhs[o] = k < sol(j,i) ? 0. : p_dx*(rd(k)*((champ(0,k,j,i+1) - champ(0,k,j,i))*serre(i) + (champ(1,k,j+1,i) - champ(1,k,j,i))*serre(j)) + rf(k+1)*champ(2,k+1,j,i) - rf(k)*champ(2,k,j,i)); }
 
 #elif NOYAU == LISSE || NOYAU == DESCEND || NOYAU == MONTE || NOYAU == CORRIGE || NOYAU == ZERO || NOYAU == FOND
 // Multigrille : meme equation sur des grilles de plus en plus grossieres. p_m, p_mz : taille du niveau ; p_gros_m, p_gros_mz : du niveau plus grossier.
@@ -211,7 +220,7 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   if (i >= p_n || j >= p_n || k >= p_nz) return; int o = I(k,j,i), t = T(); float f = b_phi[o], H = haut(j,i);
   if (float(k) >= max(H, haut(j,tm(i-1)))) b_s[o] -= (f - b_phi[I(k,j,tm(i-1))])/p_dx*ecart(i);
   if (float(k) >= max(H, haut(tm(j-1),i))) b_s[t+o] -= (f - b_phi[I(k,tm(j-1),i)])/p_dx*ecart(j);
-  if (k > 0 && float(k) > H) b_s[2*t+o] -= (f - b_phi[o-p_n*p_n])/p_dx;
+  if (k > 0 && float(k) > H) b_s[2*t+o] -= (f - b_phi[o-p_n*p_n])/(p_dx*epaisf(k));
 #endif
 #endif
 }
@@ -226,7 +235,7 @@ float chute(int f, int l, int H, float c, float e) {
     int o = k*p_n*p_n + l; float haut = 0., q;
     if (k == H) { q = r(k)*b_s[f*T()+o]; bas = q > 0. ? q*min(c*pow(q, e)*sqrt(r(0)/r(k)), 12.) : 0.; pluie += bas*p_dt/float(sous); }
     if (k < p_nz-1) { q = r(k+1)*b_s[f*T()+o+p_n*p_n]; if (q > 1e-9) haut = q*min(c*pow(q, e)*sqrt(r(0)/r(k+1)), 12.); }
-    b_s[f*T()+o] += h*(haut - bas)/r(k); bas = haut; } }
+    b_s[f*T()+o] += h*(haut - bas)/rd(k); bas = haut; } }
   return pluie;
 }
 void colonne(int i, int j) {
@@ -240,7 +249,7 @@ void colonne(int i, int j) {
       float P = p_force*(1e-3*max(q - p_seuil, 0.) + 2.2*q*pow(R, .875))*p_dt;
       float A = p_force*(2.2*q*G8 + .3*c*G8 + 1e-3*exp(.025*min(Tc, 0.))*max(c - 8e-5/r(k), 0.) + p_echelle*2.5e-4*c)*p_dt;
       float w = P + A > x ? x/(P + A) : 1.; R += w*P; g += w*A; dq -= w*(P + A);
-      if (q > 1e-5) Q += r(k)*r(k)*g0*c*p_dx*p_dt;
+      if (q > 1e-5) Q += r(k)*rd(k)*g0*c*p_dx*p_dt;
     } else {
       float w = qsat(T_, pr(k)), v = b_s[4*t+o];
       for (int a = 0; a < 2; a++) {
@@ -269,7 +278,7 @@ groupshared uint gros;
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   if (rang == 0u) gros = 0u; GroupMemoryBarrierWithGroupSync();
   int3 c = int3(fil); int i = c.x, j = c.y, k = c.z;
-  if (i < p_n && j < p_n && k < p_nz) { float v = max(abs(champ(0,k,j,i)), abs(champ(0,k,j,i+1)))*serre(i) + max(abs(champ(1,k,j,i)), abs(champ(1,k,j+1,i)))*serre(j) + max(abs(champ(2,k,j,i)), abs(champ(2,k+1,j,i)));
+  if (i < p_n && j < p_n && k < p_nz) { float v = max(abs(champ(0,k,j,i)), abs(champ(0,k,j,i+1)))*serre(i) + max(abs(champ(1,k,j,i)), abs(champ(1,k,j+1,i)))*serre(j) + max(abs(champ(2,k,j,i)), abs(champ(2,k+1,j,i)))/epais(k);
     InterlockedMax(gros, v < 1e4 ? asuint(v) : 0x7f800000u); }                      // un calcul qui diverge rend l'infini
   GroupMemoryBarrierWithGroupSync(); if (rang == 0u) InterlockedMax(b_vmax[0], gros);
 }
@@ -284,10 +293,10 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   float V = sqrt(a*a + b*b + 4.), C = 1.3e-3*V*r(0)*p_echelle, qs = .98*qsat(p_Tmer, pr(0) + r(0)*G*.5*p_dx);
   b_surf[l] = C*CP*(p_Tmer - (b_s[3*t+o] + b_eau[t+o] + p_t00)*ex(0) - G/CP*.5*p_dx); b_surf[N+l] = C*(qs - b_s[4*t+o] + b_eau[o]);
 #else
-  float x = 0.; for (int q = k; q < p_nz; q++) x += b_eau[q*N + l]*r(q);
+  float x = 0.; for (int q = k; q < p_nz; q++) x += b_eau[q*N + l]*rd(q);
   float tau = 150.*x*p_dx, passe = 1./(1. + .11*tau), couvert = 1. - exp(-.5*tau), Ta = (b_s[3*t+o] + b_eau[t+o] + p_t00)*ex(k) + G/CP*.5*p_dx, qa = b_s[4*t+o] - b_eau[o], T_ = b_surf[3*N+l];
   float V = sqrt(a*a + b*b + (T_ > Ta ? 2.2 : .6)), C = T_ > Ta ? .006 : .003, H = 1.2*CP*C*V*(T_-Ta), E = 1.2*C*V*(qsat(T_, pr(k)) - qa);
-  if (E > 0.) E *= b_surf[2*N+l]; else E = max(E, -.02*qa*r(k)*p_dx/p_dt);
+  if (E > 0.) E *= b_surf[2*N+l]; else E = max(E, -.02*qa*rd(k)*p_dx/p_dt);
   float net = (b_surf[6*N+l] + p_diffus)*.8*passe - 80. + 65.*couvert - 4.5*(T_-Ta);
   b_surf[3*N+l] = T_ + p_dt/b_surf[5*N+l]*(net - H - LV*E - 6.*(T_ - b_surf[4*N+l])); b_surf[l] = H + 4.5*(T_-Ta); b_surf[N+l] = E;
 #endif
@@ -303,7 +312,7 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
 #if MER
   float V = sqrt(u*u + v*v), f = 1./(1. + p_dt*p_echelle*1e-3*min(.8 + .065*V, 1.9)*V/p_dx);
 #else
-  float V = sqrt(u*u + v*v) + .3, f = 1./(1. + p_dt*(b_surf[2*p_n*p_n+l] == 1. ? .0015 : .02)*V/p_dx);
+  float V = sqrt(u*u + v*v) + .3, f = 1./(1. + p_dt*(b_surf[2*p_n*p_n+l] == 1. ? .0015 : p_frein)*V/p_dx);
 #endif
   b_s[o] = u*f - p_repere.x; b_s[t+o] = v*f - p_repere.y;
 }
@@ -326,7 +335,7 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   COLONNE; int t = T(), bande = p_n/12, e = min(i, p_n-1-i); if (p_quatre > 0) e = min(e, min(j, p_n-1-j)); if (e >= bande) return;
   float x = (float(e) + .5)/float(bande), a = min(p_dt/90.*(1. - x*x), 1.), gagne = 0.;
   for (int k = 0; k < p_nz; k++) { int o = k*p_n*p_n + l; float cible[7] = {u0(k), v0(k), 0., th0(k), q0(k), 0., 0.};
-    for (int f = 0; f < 7; f++) { float d = a*(cible[f] - b_s[f*t+o]); b_s[f*t+o] += d; if (f > 3) gagne += d*r(k)*p_dx; } }
+    for (int f = 0; f < 7; f++) { float d = a*(cible[f] - b_s[f*t+o]); b_s[f*t+o] += d; if (f > 3) gagne += d*rd(k)*p_dx; } }
   b_compte[2*p_n*p_n + l] += gagne;
 }
 

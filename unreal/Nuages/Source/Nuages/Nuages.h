@@ -53,7 +53,7 @@ struct FNuageEclair
 /** Ce que la camera voit et ce qui l'eclaire, envoye a Vue.usf a chaque image. Longueurs en metres. */
 struct FNuageRegard
 {
-	FVector3f Oeil = FVector3f::ZeroVector, Avant = FVector3f::ZeroVector, Droite = FVector3f::ZeroVector, Haut = FVector3f::ZeroVector, Derive = FVector3f::ZeroVector, Soleil = FVector3f::ZeroVector, CoulSoleil = FVector3f::ZeroVector, CoulHaut = FVector3f::ZeroVector, CoulCiel = FVector3f::ZeroVector, EclairLieu = FVector3f::ZeroVector, EclairBout = FVector3f::ZeroVector, EclairCouleur = FVector3f::ZeroVector, TrombeBas = FVector3f::ZeroVector, TrombeHaut = FVector3f::ZeroVector;
+	FVector3f Oeil = FVector3f::ZeroVector, Avant = FVector3f::ZeroVector, Droite = FVector3f::ZeroVector, Haut = FVector3f::ZeroVector, Derive = FVector3f::ZeroVector, Soleil = FVector3f::ZeroVector, CoulSoleil = FVector3f::ZeroVector, CoulHaut = FVector3f::ZeroVector, CoulCiel = FVector3f::ZeroVector, EclairLieu = FVector3f::ZeroVector, EclairBout = FVector3f::ZeroVector, EclairCouleur = FVector3f::ZeroVector;
 	FVector2f Champ = FVector2f(1.f, 1.f);
 	FIntPoint Ecran = FIntPoint(0, 0);
 	float Relais = 0.f, Bourgeons = 1.f, Temps = 0.f;
@@ -215,7 +215,6 @@ private:
 	float Reserve = 0.f;
 	FNuageEclair Eclair;
 	TArray<FNuageTonnerre> EnRoute;
-	FVector TrombeBas = FVector::ZeroVector, TrombeHaut = FVector::ZeroVector;
 	TSharedPtr<SWidget> Menu;
 	FNuageRegard Regard;
 	bool bAccueil = false;    // le menu a deja ete montre

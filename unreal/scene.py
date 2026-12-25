@@ -21,7 +21,7 @@ def actif(nom, classe, fabrique=None):
 
 # Le rendu est dans Nuages/Shaders/Rendu.ush ; ici on ne fait que lui donner ses textures et ses reglages. « Fond » : ce qu'il y a derriere, pour s'arreter au sol
 VUE = """
-FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = 0.; v.Etire = Etire; v.Soleil = Soleil;
+FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = 0.; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil;
 """
 # Vue.usf a deja dessine les nuages : on pose son image dans la direction de chaque pixel, puis les gouttes. Ce qui est devant le nuage le cache
 RENDU = VUE + """
@@ -67,7 +67,7 @@ def cree_materiau():
     regle(m, use_translucency_vertex_fog=False)                    # l'air entre nous et le nuage est compte dans Rendu.ush
     noeud = lambda classe, y, x=-800: dessin.create_material_expression(m, classe, x, y)
     e = {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Fond": noeud(unreal.MaterialExpressionSceneDepth, 160), "Prof": noeud(unreal.MaterialExpressionPixelDepth, 240),
-         "Im": image(noeud, images["Image"], 320), "Gl": image(noeud, images["Glisse"], 480), "Br": image(noeud, images["Bruit"], 640), "Nue": image(noeud, images["Nue"], 720), "NueLoin": image(noeud, images["NueLoin"], 800), "Etire": nombre(noeud, "Etire", 910, 0.), "Temps": nombre(noeud, "Temps", 920, 0.)}
+         "Im": image(noeud, images["Image"], 320), "Gl": image(noeud, images["Glisse"], 480), "Br": image(noeud, images["Bruit"], 640), "Nue": image(noeud, images["Nue"], 720), "NueLoin": image(noeud, images["NueLoin"], 800), "Etire": nombre(noeud, "Etire", 910, 0.), "EtireZ": nombre(noeud, "EtireZ", 915, 0.), "Temps": nombre(noeud, "Temps", 920, 0.)}
     for i, (nom, v) in enumerate({**FORME, "Avant": (1, 0, 0), "Droite": (0, 1, 0), "Haut": (0, 0, 1), "Champ": (1, 1, 0), "CoulSoleil": (13., 12.2, 11.), "CoulCiel": (.2, .27, .4)}.items()): e[nom] = couleur(noeud, nom, 960 + 200 * i, v)
     c = calcule(noeud, RENDU, unreal.CustomMaterialOutputType.CMOT_FLOAT4, 300, e, ["/Plugin/Nuages/Rendu.ush"])
     for canaux, propriete, y in (("rgb", unreal.MaterialProperty.MP_EMISSIVE_COLOR, 250), ("a", unreal.MaterialProperty.MP_OPACITY, 400)):
@@ -78,7 +78,7 @@ def cree_materiau():
     actifs.delete_asset(DOSSIER + "/M_Ombre") if actifs.does_asset_exist(DOSSIER + "/M_Ombre") else None      # l'ancienne servait aux nuages d'Unreal
     o = actif("M_OmbreNuages", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(o); o.set_editor_property("material_domain", unreal.MaterialDomain.MD_LIGHT_FUNCTION)      # ce que les nuages laissent passer du soleil
     noeud = lambda classe, y, x=-800: dessin.create_material_expression(o, classe, x, y)
-    c = calcule(noeud, OMBRE, unreal.CustomMaterialOutputType.CMOT_FLOAT1, 300, {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Im": image(noeud, images["Image"], 200), "Etire": nombre(noeud, "Etire", 300, 0.), **{nom: couleur(noeud, nom, 400 + 200 * i, v) for i, (nom, v) in enumerate(FORME.items())}}, ["/Plugin/Nuages/Rendu.ush"])
+    c = calcule(noeud, OMBRE, unreal.CustomMaterialOutputType.CMOT_FLOAT1, 300, {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Im": image(noeud, images["Image"], 200), "Etire": nombre(noeud, "Etire", 300, 0.), "EtireZ": nombre(noeud, "EtireZ", 350, 0.), **{nom: couleur(noeud, nom, 400 + 200 * i, v) for i, (nom, v) in enumerate(FORME.items())}}, ["/Plugin/Nuages/Rendu.ush"])
     if not dessin.connect_material_property(c, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR): raise RuntimeError("ombre non branchee")
     dessin.recompile_material(o); actifs.save_loaded_asset(o)
 

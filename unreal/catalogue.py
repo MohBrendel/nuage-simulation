@@ -1,7 +1,7 @@
 """Les scenes du menu d'Unreal, une par type de nuage. Simulees : le nuage nait des conditions, sous tes yeux. Dessinees par atlas.py : les couches, qui s'etendent jusqu'a l'horizon et evoluent.
 
-Vue commune : camera (x, y, altitude en m), regard (cap, site en degres), soleil (hauteur, azimut en degres), vitesse (secondes de meteo par seconde), relief (0 lisse, 1 choux-fleurs), opacite (1/m), flou du bord (m), vapeur (0 bourgeons nets, 1 meches effilochees), trous (1 couche telle quelle, plus : des trouees)."""
-COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=10, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0.)
+Vue commune : camera (x, y, altitude en m), regard (cap, site en degres), soleil (hauteur, azimut en degres), vitesse (secondes de meteo par seconde), relief (0 lisse, 1 choux-fleurs), opacite (1/m), flou du bord (m), vapeur (0 bourgeons nets, 1 meches effilochees), suivi (altitude de l'ascendance que le domaine suit), trous (1 couche telle quelle, plus : des trouees)."""
+COMMUN = dict(regard=(0, 5), soleil=(32, 120), vitesse=10, formation=0, tuiles=1, relief=1., opacite=.15, flou=0., bourgeons=1., decale=0., vapeur=0., suivi=4000)
 
 SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
     "cumulus": ("Cumulus", "Beau temps : des bulles d'air chaud s'élèvent et se condensent", None,
@@ -11,8 +11,10 @@ SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
                dict(LARGEUR=30000, RESOLUTION=128, ETIRE=4, HAUTEUR=9600, STABILITE=4.3, INVERSION=1, BULLE=1.6, RAYON_CHAUD=6000, CHALEUR_SOL=200, EVAPORATION_SOL=130, CISAILLEMENT=8), dict(vapeur=0.3, formation=11, camera=(-11000, -2000, 300), regard=(8, 14), soleil=(24, 130))),
     "orage": ("Cumulonimbus", "Une tour, une enclume, la foudre et la grêle", "orage",
               dict(LARGEUR=54000, RESOLUTION=176, ETIRE=4, HAUTEUR=13700, BULLE=2, RAYON_CHAUD=9000, CHALEUR_SOL=200, EVAPORATION_SOL=120, CISAILLEMENT=7), dict(formation=20, camera=(-3000, -27000, 500), regard=(86, 12), soleil=(26, 215))),
-    "supercellule": ("Supercellule", "L'orage entier tourne sur lui-même", "supercellule", dict(LARGEUR=54000, RESOLUTION=160, ETIRE=4), dict(formation=25, camera=(-6000, -31000, 500), regard=(80, 13), soleil=(16, 205))),
-    "tornade": ("Tornade", "L'air se resserre sous l'orage et l'entonnoir descend", "tornade", dict(RESOLUTION=144), dict(formation=9, vitesse=6, camera=(-3400, -1200, 250), regard=(19, 12), soleil=(18, 150), bourgeons=.7)),
+    "supercellule": ("Supercellule", "L'orage entier tourne sur lui-même", "supercellule", dict(LARGEUR=54000, RESOLUTION=160, ETIRE=4, CREUX=1), dict(formation=25, camera=(-6000, -31000, 500), regard=(80, 13), soleil=(16, 205))),
+    "tornade": ("Tornade", "Le tourbillon se resserre, la pression chute et le nuage descend", "tornade",      # mailles de 30 m au coeur ; a 20 m (RESOLUTION=144) le tourbillon est plus turbulent et la trompe plus tardive. Air humide : base basse. Frottement de Roberts et Xue 2017
+                dict(RESOLUTION=96, ETIRE=6, ETIRE_Z=3, CREUX=1, FREIN=.01, CISAILLEMENT=10, CHALEUR_SOL=40, EVAPORATION_SOL=100, HUMIDITE_SOL=83),
+                dict(formation=10, vitesse=1.5, suivi=1000, camera=(-1500, -500, 70), regard=(18, 12), soleil=(18, 150), bourgeons=.7)),
     "cyclone": ("Cyclone", "Vu de haut, des orages s'assemblent et s'enroulent sur une mer chaude", "cyclone", {}, dict(vapeur=0.3, formation=300, vitesse=120, camera=(-46000, 0, 30000), regard=(0, -24), soleil=(34, 130), bourgeons=2.2, relief=.8)),
 }
 DESSINEES = {   # cle : (titre, phrase, nom pour atlas.py, vue). vent en m/s, minutes entre deux images
@@ -28,4 +30,3 @@ DESSINEES = {   # cle : (titre, phrase, nom pour atlas.py, vue). vent en m/s, mi
     "cirrostratus": ("Cirrostratus", "Un voile si fin qu'il ne se voit qu'à son halo", "cirrostratus", dict(camera=(0, 0, 200), regard=(207, 22), soleil=(28, 215), relief=0., opacite=.00035, flou=300, vent=15)),
     "mamma": ("Mamma", "Des poches qui pendent sous l'enclume", "cumulonimbus capillatus incus mamma", dict(vapeur=0.35, camera=(9000, -3500, 2500), regard=(155, 44), soleil=(9, 20), relief=.5, opacite=.1, flou=30, vent=0, tuiles=1)),
 }
-TOURNENT = ("tornade", "supercellule")      # l'entonnoir y est dessine si la simulation resserre assez l'air
