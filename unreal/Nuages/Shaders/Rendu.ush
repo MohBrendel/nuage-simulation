@@ -144,9 +144,11 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
     }
     // La ou le nuage s'evapore, sa lisiere s'effiloche ; ailleurs elle reste nette
     float brume = S > -330.*ech && v.Vapeur < .85 ? smoothstep(.42, .75, Texture3DSampleLevel(Br, BrS, (frac(p/5200. + .5)*96. + .5)/97., 0).r*.7 + .3*Texture3DSampleLevel(Br, BrS, (frac(p/900. + .2)*96. + .5)/97., 0).g) : 0.; brume = saturate(brume + .35*smoothstep(7000., 10000., p.z) + .3*smoothstep(1800., 900., p.z) + .6*v.Vapeur);
+    // Tout pres de l'oeil, plus de bord flou : des qu'on entre dans la lisiere, l'air est aussi opaque que dans un vrai nuage, une quarantaine de metres de visibilite. Un voile de glace, lui, reste un voile
+    float pres = dense < .1 ? 0. : 1. - smoothstep(30., 160., t);
     if (S <= 0.) {
       pas = clamp(-S*(.5 - .2*v.Vapeur), petit + .0016*t*v.Vapeur, (q.a > .002 ? 150. : 150. + 150.*v.Fin)*ech + .012*t); avant = S; tavant = t; dehors = true; float l = (80. + 240.*brume)*ech;
-      if (S > -l && !loin_) { float x = 1. + S/l; e = x*x*(.003 + .014*brume)*dense; pas = min(pas, max(45.*ech, petit)); nuage = e*pas > 1e-4; }
+      if (S > -l && !loin_) { float x = 1. + S/l; e = lerp(x*x*(.003 + .014*brume)*dense, .1*smoothstep(.45, .7, x), pres); pas = min(pas, max(45.*ech, petit)); nuage = e*pas > 1e-4; }
     }
     else {
       if (dehors && avant < 0. && S > 8.*ech) {                 // on vient de passer sous la surface : on revient dessus, par trois corrections
@@ -155,7 +157,7 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
         t = b; p = oeil + d*t; S = fb; q = NuageImage(N_ARG, v, p);
       }
       dehors = false; nuage = true; sillon = NuageSillon; pas = petit*(1. + S*.02); float glace = smoothstep(6500., 9000., p.z);
-      float l = (38. + 130.*brume + 50.*glace + 330.*v.Vapeur)*ech + v.Flou + petit; e = v.Opacite*(.08 + smoothstep(0., l, S)*(v.Relief > .9 ? 1. - .55*glace : 1.)); 
+      float l = (38. + 130.*brume + 50.*glace + 330.*v.Vapeur)*ech + v.Flou + petit; e = v.Opacite*(.08 + smoothstep(0., l, S)*(v.Relief > .9 ? 1. - .55*glace : 1.)); e = lerp(e, max(v.Opacite, .1), pres);
       if (dense < .01) e *= .12 + 1.5*smoothstep(.3, .75, Texture3DSampleLevel(Br, BrS, (frac((p - v.Derive)*float3(1./14000., 1./1700., 1./2600.))*96. + .5)/97., 0).r*.65 + .35*Texture3DSampleLevel(Br, BrS, (frac((p - v.Derive)*float3(1./3300., 1./310., 1./700.))*96. + .5)/97., 0).g)*(v.Relief > 0. ? 1. : .45);      // glace fine : des fibres peignees par le vent
       pas = max(pas, min(.35/e, .12*v.Epaisseur + .012*t)); if (v.Tuiles > 1.) e *= smoothstep(1., .55, length(p.xy)/(.5*v.Taille.x*v.Tuiles));      // une couche se dissout au loin
     }
@@ -174,7 +176,9 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
         creux = v.Relief > 0. ? lerp(.85, smoothstep(-330., 240., domes/(v.Relief*v.Bourgeons*NuageDoux(v))), v.Relief*v.Relief*(1. - v.Vapeur))*lerp(1., sillon, v.Relief*(1. - v.Vapeur)*sqrt(NuageDoux(v))) : .85; ciel *= .5 + .5*creux; ciel = pow(ciel, 1.1)*(.45 + .55*(v.Vapeur > .6 ? ciel : NuageImage(N_ARG, v, p + d*280.*ech).b));      // l'eau et la glace du coeur retiennent la lumiere
       }
       ciel = lerp(ciel, max(ciel, .55), pluie/e); float so = NuageDiffuse(goutte, tau, rebonds)*(1. - .7*pluie/e);
-      float3 teinte = lerp(1., lerp(float3(.42, .47, .54), float3(.95, .97, 1.), averse.y/max(pluie, 1e-6)), pluie/e); teinte = lerp(teinte, float3(.34, .275, .20), poussiere/e);      // la pluie est grise, la grele blanche
+      float3 teinte = lerp(1., lerp(float3(.42, .47, .54), float3(.95, .97, 1.), averse.y/max(pluie, 1e-6)), pluie/e);
+      if (nuage && t < 90.) teinte *= 1. + .9*(1. - t/90.)*(Texture3DSampleLevel(Br, BrS, (frac((p - v.Derive)/370.)*96. + .5)/97., 0).r - .5);      // des voiles plus ou moins denses defilent autour de soi, sinon on ne sent plus qu'on avance
+      teinte = lerp(teinte, float3(.34, .275, .20), poussiere/e);      // la pluie est grise, la grele blanche
       // En haut le soleil a traverse moins d'air : au couchant les sommets sont dores et les bases rouges. Le sol eclaire renvoie un peu de lumiere chaude sous les nuages
       float3 soleil = lerp(v.CoulSoleil, v.CoulHaut, saturate(p.z/11000.)), sol = v.CoulSoleil*max(v.Soleil.z, 0.)*float3(.016, .0175, .011)*exp(-p.z/5000.);
       C += T*(1. - Tr)*(teinte*(soleil*halo*so*(.4 + .68*creux) + sol*(1. - ciel) + soleil*arc*exp(-tau)*(averse.x/e) + lerp(v.CoulCiel, dot(v.CoulCiel, .4), .75*pluie/e)*ciel) + (v.EclairCouleur.g > .01 ? NuageEclair(N_ARG, v, p, domes) : 0.)); loin += T*(1. - Tr)*t; plein += T*(1. - Tr); T *= Tr;
