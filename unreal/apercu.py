@@ -31,7 +31,7 @@ class Images:
         self.g, self.c = g, g.ctx; s = traduit.traduit().replace('#include "/Engine/Public/Platform.ush"', "").replace('#include "/Plugin/Nuages/Montre.ush"', open(ICI + "/Nuages/Shaders/Montre.ush", encoding="utf-8").read())
         for i, n in enumerate(traduit.TAMPONS): s = s.replace(f"> b_{n};", f"> b_{n} : register(u{i});")
         s = s.replace("RWTexture3D<float4> image;", "RWTexture3D<float4> image : register(u14);")
-        self.p = {n: self.c.compute_shader(re.sub(r"layout\(binding = 14, rgba32f\)", "layout(binding = 0, rgba16f)", glsl(f"#define NOYAU {n}\n#define MER 0\n" + s, "Calcule"))) for n in ("COUVRE", "MONTRE", "SUIT", "DEPLACE", "FIN", "RECOLLE", "PEAU")}
+        self.p = {n: self.c.compute_shader(re.sub(r"layout\(binding = 14, rgba32f\)", "layout(binding = 0, rgba16f)", glsl(f"#define NOYAU {n}\n#define MER 0\n" + s, "Calcule"))) for n in ("COUVRE", "MONTRE", "SUIT", "DEPLACE", "FIN", "RECOLLE", "PEAU", "SONDE")}
         self.chemin, self.autre = (self.c.buffer(np.zeros(6 * g.N // 8, np.float32)) for _ in range(2)); self.t = 0.; self.fin = self.c.buffer(reserve=108 * g.N), self.c.buffer(reserve=108 * g.N); self.neuve = 1; self.vue = None      # vue : seuil et opacite, si la scene a une peau fine
 
     def va(self, nom, forme, image=None, **v):
@@ -96,7 +96,7 @@ class Rendu:
         for i, k in enumerate(re.findall(r"uniform sampler3D (\w+);", g)): g = g.replace(f"uniform sampler3D {k};", f"layout(binding = {'IGBF'.index(k.split('Combined')[1][0])}) uniform sampler3D {k};")
         self.p = c.compute_shader(g); self.noms = {k.split(".")[-1]: k for k in self.p}; self.tex = [c.texture3d(a.shape[2::-1], a.shape[3], a.tobytes(), dtype="f2") for a in (im, gl, b, fi)]
         for t in self.tex: t.repeat_x = t.repeat_y = t.repeat_z = False
-        n = im.shape[1] - 1; self.v = dict(Taille=(carte.largeurs(n, q["etire"]).sum() * dx,) * 2 + (carte.couches(im.shape[0], q["etire_z"]).sum() * dx,), Mailles=(n, n, im.shape[0]), Derive=(0, 0, 0), Soleil=tuple(vers_soleil(q["haut"], q["azimut"])), Base=q["base"], Tuiles=q["tuiles"], Epaisseur=q["epaisseur"], Fin=float(fine), Relief=q["relief"], Opacite=q["opacite"], Flou=q["flou"], Vapeur=q["vapeur"], Etire=q["etire"], EtireZ=q["etire_z"], CoulSoleil=(12.6, 11.9, 10.4), CoulHaut=(13.4, 13.3, 13.2), CoulCiel=(.20, .27, .40), EclairLieu=(0, 0, 0), EclairBout=(1, 0, 0), EclairCouleur=(0, 0, 0), Bourgeons=q["bourgeons"], Temps=10.)
+        n = im.shape[1] - 1; self.v = dict(Taille=(carte.largeurs(n, q["etire"]).sum() * dx,) * 2 + (carte.couches(im.shape[0], q["etire_z"]).sum() * dx,), Mailles=(n, n, im.shape[0]), Derive=(0, 0, 0), Soleil=tuple(vers_soleil(q["haut"], q["azimut"])), Base=q["base"], Tuiles=q["tuiles"], Epaisseur=q["epaisseur"], Fin=float(fine), Relief=q["relief"], Opacite=q["opacite"], Flou=q["flou"], Vapeur=q["vapeur"], Etire=q["etire"], EtireZ=q["etire_z"], CoulSoleil=(9., 8.4, 7.2), CoulHaut=(9.6, 9.4, 9.2), CoulCiel=(.23, .28, .37), EclairLieu=(0, 0, 0), EclairBout=(1, 0, 0), EclairCouleur=(0, 0, 0), Bourgeons=q["bourgeons"], Temps=10.)
 
     def image(self, oeil, cap, site, champ=60, L=640, H=400, brut=False, **k):
         c, s = np.cos(np.radians([cap, site])), np.sin(np.radians([cap, site])); a = np.array([c[0] * c[1], s[0] * c[1], s[1]]); d = np.array([-s[0], c[0], 0]); w = 1 - abs(2 * (self.t / self.relais % 1) - 1)
@@ -106,7 +106,7 @@ class Rendu:
         o = self.c.texture((L, H), 4, dtype="f4"); o.bind_to_image(0, read=False, write=True); [t.use(i) for i, t in enumerate(self.tex)]; self.p.run((L + 7) // 8, (H + 7) // 8); self.c.finish(); q = np.frombuffer(o.read(), np.float32).reshape(H, L, 4)
         if brut: return q
         y = np.linspace(1, -1, H)[:, None] * H / L * np.tan(np.radians(champ / 2)); z = np.sin(np.arctan(y) + np.radians(site)); f = np.where(z > 0, 1 - np.clip(z, 0, 1), 0)[..., None]**3
-        fond = np.where(z[..., None] > 0, np.array([.05, .13, .42]) + f * np.array([.30, .34, .25]), np.array([.05, .07, .035])) * np.ones((H, L, 1)); x = (q[..., :3] + fond * (1 - q[..., 3:])) * .95
+        fond = np.where(z[..., None] > 0, np.array([.05, .13, .42]) + f * np.array([.30, .34, .25]), np.array([.05, .07, .035])) * np.ones((H, L, 1)); x = q[..., :3] + fond * (1 - q[..., 3:]); l = np.sort((x @ [.21, .72, .07]).ravel()); x *= min(.18 * 2**1.6 / np.exp(np.log(l[int(.6 * l.size):int(.97 * l.size)]).mean()), 1.32 / (.25 * np.dot(v["CoulHaut"], [.21, .72, .07]) + .13))      # l'exposition de scene.py : reglee sur les hautes lumieres
         x = x * (2.51 * x + .03) / (x * (2.43 * x + .59) + .14); return (np.clip(x, 0, 1)**(1 / 2.2) * 255).astype(np.uint8)
 
 
@@ -123,7 +123,11 @@ def verifie():
     v = SIMULEES["cumulus"][4]; g, c, F = exporte.depart("cumulus", type("Vraie", (carte.Carte,), {}), RESOLUTION=48); im = Images(g); r = dict(seuil_vue=.02, **exporte.vue(v, g.dx, True)); im.vue = (.02, r["opacite"] / .15); exporte.forme("cumulus", g, c, F, 1500, im.suit)
     a, _, fi = im.montre(r); f = np.frombuffer(im.fin[0].read(), np.float32); n, nz, N = g.n, g.nz, g.N; zone = f[26 * N:].reshape(nz, n, n) == 2; q0 = np.frombuffer(g.profils.read(), np.float32).reshape(-1, nz + 2)[10, 1:-1]
     q = f[8 * N:16 * N].reshape(nz, 2, n, 2, n, 2).mean((1, 3, 5)) + q0[:, None, None]; e = np.frombuffer(g.etat.read(), np.float32).reshape(7, nz, n, n)[4]; perte = abs(q[zone].sum() / e[zone].sum() - 1); vus = (a[:, :-1, :-1, 3] > .5).sum(), (fi[:, :-1, :-1, 0] > .5).sum() / 8
-    print(f"peau : {100 * zone.mean():.0f} % des mailles, eau a {perte:.0e} pres ; mailles de nuage montrees : {vus[1]:.0f}, au lieu de {vus[0]} sans elle"); assert zone.any() and perte < 2e-3 and vus[1] > vus[0]; print("Tout est bon.")
+    print(f"peau : {100 * zone.mean():.0f} % des mailles, eau a {perte:.0e} pres ; mailles de nuage montrees : {vus[1]:.0f}, au lieu de {vus[0]} sans elle"); assert zone.any() and perte < 2e-3 and vus[1] > vus[0]
+    # Le vent pour le son : une seule maille a 60 m/s, entendue sur place, puis deux fois moins fort a 1500 m
+    e = np.zeros((7, nz, n, n), np.float32); e[0, 9, 20, 20:22] = 60; g.etat.write(e); g.etat.bind_to_storage_buffer(0); d = round(1500 / g.dx); entend = []
+    for i in (20, 20 + d): b = g.ctx.buffer(np.zeros(5, np.float32)); b.bind_to_storage_buffer(10); im.va("SONDE", (n, n, nz), sonde=(i, 20, 9)); entend.append(np.frombuffer(b.read(), np.float32)[[1, 4]])
+    print("vent ici et entendu (m/s) :", *np.round(entend, 1)); assert np.allclose(entend, [[60, 60], [0, 60 / (1 + d * g.dx / 1500)]], atol=.1); print("Tout est bon.")
 
 
 if __name__ == "__main__":

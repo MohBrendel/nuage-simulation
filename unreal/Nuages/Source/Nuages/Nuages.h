@@ -208,7 +208,7 @@ private:
 	void Foudre(bool bVite);
 	void Frappe(const FVector& Oeil, FVector2D Foyer);
 	void Branche(FVector P, const FVector& Vise, float Force, int32 Niveau, const FVector& Oeil, TArray<FTransform>& Segments) const;
-	void Ecoute(const FVector& Oeil, const FVector3f& Sonde, float Duree);
+	void Ecoute(const FVector& Oeil, const FVector4f& Sonde, float Duree);
 
 	TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> Simu;
 	double Horloge = 0., ChargeVue = 0.;
