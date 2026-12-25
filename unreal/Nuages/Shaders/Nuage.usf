@@ -19,22 +19,23 @@
 #define MOYENNE 16
 #define AJOUTE 17
 #define ZONES 18
-#define MODELE 19
-#define SAISON 20
-#define FOND 21
-#define MONTRE 22
-#define BRUIT 23
-#define SONDE 24
-#define COUVRE 25
-#define SUIT 26
-#define DEPLACE 27
-#define MELANGE 28
-#define AXE 29
-#define FIN 30
-#define RECOLLE 31
-#define PEAU 32
-#define MESURE 33
-#define RAFFINE 34
+#define BRASSE 19
+#define MODELE 20
+#define SAISON 21
+#define FOND 22
+#define MONTRE 23
+#define BRUIT 24
+#define SONDE 25
+#define COUVRE 26
+#define SUIT 27
+#define DEPLACE 28
+#define MELANGE 29
+#define AXE 30
+#define FIN 31
+#define RECOLLE 32
+#define PEAU 33
+#define MESURE 34
+#define RAFFINE 35
 RWStructuredBuffer<float> b_s;
 RWStructuredBuffer<float> b_avant;
 RWStructuredBuffer<float> b_sortie;
@@ -313,8 +314,9 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   COLONNE; int t = T(), N = p_n*p_n, k = sol(j, i), o = k*N + l; float a = .5*(champ(0,k,j,i) + champ(0,k,j,i+1)), b = .5*(champ(1,k,j,i) + champ(1,k,j+1,i));
 #if MER
-  float V = sqrt(a*a + b*b + 4.), C = 1.3e-3*V*r(0)*p_echelle, qs = .98*qsat(p_Tmer, pr(0) + r(0)*G*.5*p_dx);
-  b_surf[l] = C*CP*(p_Tmer - (b_s[3*t+o] + b_eau[t+o] + p_t00)*ex(0) - G/CP*.5*p_dx); b_surf[N+l] = C*(qs - b_s[4*t+o] + b_eau[o]);
+  float dp = p_creux > 0. ? r(0)*(b_phi[o] - b_phi[0])*p_creux : 0., E = pow(1. + dp/pr(0), .2857);      // sous la basse pression du cyclone l'air se detend et refroidit, et la mer b_s'evapore davantage : plus il est p_creux, plus elle le nourrit
+  float V = sqrt(a*a + b*b + 4.), C = 1.3e-3*V*r(0)*p_echelle, qs = .98*qsat(p_Tmer, pr(0) + r(0)*G*.5*p_dx + dp);
+  b_surf[l] = C*CP*(p_Tmer - (b_s[3*t+o] + b_eau[t+o] + p_t00)*ex(0)*E - G/CP*.5*p_dx); b_surf[N+l] = C*(qs - b_s[4*t+o] + b_eau[o]);
 #else
   float x = 0.; for (int q = k; q < p_nz; q++) x += b_eau[q*N + l]*rd(q);
   float tau = 150.*x*p_dx, passe = 1./(1. + .11*tau), couvert = 1. - exp(-.5*tau), Ta = (b_s[3*t+o] + b_eau[t+o] + p_t00)*ex(k) + G/CP*.5*p_dx, qa = b_s[4*t+o] - b_eau[o], T_ = b_surf[3*N+l];
@@ -334,6 +336,7 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   COLONNE; int t = T(), o = sol(j, i)*p_n*p_n + l; float u = b_s[o] + p_repere.x, v = b_s[t+o] + p_repere.y;
 #if MER
   float V = sqrt(u*u + v*v), f = 1./(1. + p_dt*p_echelle*1e-3*min(.8 + .065*V, 1.9)*V/p_dx);
+  if (p_creux > 0.) b_s[3*t+o] += .5*V*V*(1. - f*f)/(CP*ex(0));      // ce que le frottement prend au vent rechauffe l'air (Bister et Emanuel 1998)
 #else
   float V = sqrt(u*u + v*v) + .3, f = 1./(1. + p_dt*(b_surf[2*p_n*p_n+l] == 1. ? .0015 : p_frein)*V/p_dx);
 #endif
@@ -426,6 +429,22 @@ PROFIL(du, 11) PROFIL(dv, 12) PROFIL(dth, 13) PROFIL(dq, 14)
 #define FILS [numthreads(8, 8, 4)]
 
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) { CELLULE; int t = T(); if (k < sol(j,i)) return; b_s[o] += du(k); b_s[t+o] += dv(k); b_s[3*t+o] += dth(k); b_s[4*t+o] *= dq(k); }
+
+#elif NOYAU == BRASSE                                       // turbulence horizontale d'un cyclone (Smagorinsky) : sans elle le mur se resserre jusqu'a la taille des mailles et bouche l'oeil. Longueur de melange de 1 km, b_avant reduction (Bryan et Rotunno 2009)
+// p_couleur 0 : viscosite, dans b_rhs ; 1 : melange, de b_s vers b_sortie ; 2 : recopie
+
+#define FILS [numthreads(8, 8, 4)]
+
+float large(int f, int k, int j, int i) { return .5*(champ(f,k,j,i) + (f == 0 ? champ(0,k,j,i+1) : champ(1,k,j+1,i))); }
+FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
+  CELLULE; int t = T(); float gx = serre(i), gy = serre(j);
+  if (p_couleur == 0) {
+    float ux = (champ(0,k,j,i+1) - champ(0,k,j,i))*gx, vy = (champ(1,k,j+1,i) - champ(1,k,j,i))*gy, d = .5*((large(0,k,j+1,i) - large(0,k,j-1,i))*gy + (large(1,k,j,i+1) - large(1,k,j,i-1))*gx), l = 1000./p_echelle, m_ = max(gx, gy);
+    b_rhs[o] = min(l*l*sqrt(2.*(ux*ux + vy*vy) + d*d)/p_dx, .12*p_dx*p_dx/(m_*m_*p_dt)); return;
+  }
+  int E = I(k,j,tour(i+1)), O = I(k,j,tour(i-1)), N_ = I(k,tour(j+1),i), S_ = I(k,tour(j-1),i); float4 q = p_couleur == 2 ? float4(0., 0., 0., 0.) : .5*p_dt/(p_dx*p_dx)*float4(gx*serref(i+1)*(b_rhs[o] + b_rhs[E]), gx*serref(i)*(b_rhs[o] + b_rhs[O]), gy*serref(j+1)*(b_rhs[o] + b_rhs[N_]), gy*serref(j)*(b_rhs[o] + b_rhs[S_]));
+  for (int f = 0; f < 7; f++) { float c_ = b_s[f*t+o]; b_sortie[f*t+o] = p_couleur == 2 ? c_ : c_ + dot(q, float4(b_s[f*t+E], b_s[f*t+O], b_s[f*t+N_], b_s[f*t+S_]) - c_); }
+}
 
 #elif NOYAU == DECALE                                       // on change de point de vue pour suivre l'orage
 

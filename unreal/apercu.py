@@ -10,7 +10,7 @@ import numpy as np
 ICI = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [ICI, os.path.dirname(ICI)]
 import carte, exporte, traduit
 from catalogue import SIMULEES
-relais = lambda etire_z, dt: max(8. if etire_z else 25., 8. * dt)      # s, comme dans Simu.h
+relais = lambda g, dt: max(600. if g.u["Tmer"] else 8. if g.etire_z else 25., 8. * dt)      # s, comme dans Simu.h
 DOSSIER = os.path.join(ICI, "apercu")
 
 
@@ -40,14 +40,14 @@ class Images:
         p.run(*((a + 3) // 4 for a in forme)); self.c.memory_barrier()
 
     def suit(self, dt):
-        g = self.g; self.t += dt; self.part = dt / relais(g.etire_z, dt); self.tour = (self.tour + self.part) % 1
+        g = self.g; self.t += dt; self.part = dt / relais(g, dt); self.tour = (self.tour + self.part) % 1
         g.etat.bind_to_storage_buffer(0); self.chemin.bind_to_storage_buffer(1); self.autre.bind_to_storage_buffer(2); self.va("SUIT", (g.n // 2, g.n // 2, g.nz // 2), dt=dt, a0=self.tour, h_=self.part); self.chemin, self.autre = self.autre, self.chemin
         if self.vue: self.peau(dt)
 
     def peau(self, dt):
         """La peau du nuage, apres chaque pas : meme ordre que dans Simu.h."""
         g, (a, b), forme = self.g, self.fin, (self.g.n, self.g.n, self.g.nz); g.condense(); self.va("COUVRE", forme, vue=self.vue); a.bind_to_storage_buffer(1); b.bind_to_storage_buffer(2); self.va("FIN", forme, dt=dt, couleur=self.neuve); self.neuve = 0
-        b.bind_to_storage_buffer(0); g.etat.bind_to_storage_buffer(1); self.va("RECOLLE", forme, vue=self.vue, creux=1 / g.pression if g.vraie and g.pression else 0.); self.fin = b, a
+        b.bind_to_storage_buffer(0); g.etat.bind_to_storage_buffer(1); self.va("RECOLLE", forme, vue=self.vue, creux=g.creux()); self.fin = b, a
 
     def reprend(self, v):
         """L'air d'une autre Carte v passe sur les mailles de celle-ci, comme Herite() dans Simu.h."""

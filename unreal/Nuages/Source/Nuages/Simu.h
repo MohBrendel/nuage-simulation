@@ -25,7 +25,7 @@ DECLARE_LOG_CATEGORY_EXTERN(LogNuages, Log, All);
 FString NuagesDonnees();
 
 // Meme ordre que dans Nuage.usf ; traduit.py --test le verifie
-enum class ENoyau : int32 { CONDENSE, ETAPE, DIVERGE, LISSE, DESCEND, MONTE, CORRIGE, ZERO, PLUIE, VITESSE, ECHANGES, FREINE, TOURNE, RENOUVELLE, DECALE, GLISSE, MOYENNE, AJOUTE, ZONES, MODELE, SAISON, FOND, MONTRE, BRUIT, SONDE, COUVRE, SUIT, DEPLACE, MELANGE, AXE, FIN, RECOLLE, PEAU, MESURE, RAFFINE, NOMBRE };
+enum class ENoyau : int32 { CONDENSE, ETAPE, DIVERGE, LISSE, DESCEND, MONTE, CORRIGE, ZERO, PLUIE, VITESSE, ECHANGES, FREINE, TOURNE, RENOUVELLE, DECALE, GLISSE, MOYENNE, AJOUTE, ZONES, BRASSE, MODELE, SAISON, FOND, MONTRE, BRUIT, SONDE, COUVRE, SUIT, DEPLACE, MELANGE, AXE, FIN, RECOLLE, PEAU, MESURE, RAFFINE, NOMBRE };
 
 class FNuageCS : public FGlobalShader
 {
@@ -337,7 +337,7 @@ struct FNuageSimu
 	double Hauteur() const { const double E = Scene.Etire_Z; return (E > 0. ? FMath::Sinh(E) / E : 1.) * Nz * Dx; }
 	int32 TrouveZ(double Metres) const { const double X = Metres / (Nz * Dx), E = Scene.Etire_Z, Z = X * E; return FMath::Max(FMath::FloorToInt32((E > 0. ? FMath::Loge(Z + FMath::Sqrt(Z * Z + 1.)) / E : X) * Nz), 0); }
 	double Altitude(double K) const { const double X = K / Nz, E = Scene.Etire_Z; return Scene.Base + (E > 0. ? FMath::Sinh(E * X) / E : X) * Nz * Dx; }
-	double Relais(double Dt) const { return FMath::Max(Scene.Etire_Z > 0.f ? 8. : 25., 8. * Dt); }      // s : les bourgeons suivent l'air, puis repartent avant d'etre trop etires ; bien plus vite dans une tornade. Jamais moins de huit pas : voir relais() dans Montre.ush
+	double Relais(double Dt) const { return FMath::Max(Mer ? 600. : Scene.Etire_Z > 0.f ? 8. : 25., 8. * Dt); }      // s : les bourgeons suivent l'air, puis repartent avant d'etre trop etires ; bien plus vite dans une tornade, bien moins dans un cyclone : c'est en s'etirant dix minutes qu'ils dessinent ses spirales. Jamais moins de huit pas : voir relais() dans Montre.ush
 
 	/** Meme nuage, autres mailles : l'etat, l'heure et les reglages d'une simulation en cours, au moment ou celle-ci prend la suite. */
 	void Reprend(TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> V) { Heures = V->Lis(); Scene.Formation = V->Scene.Formation; Vieux = V; }
@@ -705,7 +705,7 @@ private:
 	FReglages& Ajoute(ENoyau Noyau, int32 Lu, FIntVector Taille, int32 Ecrit = ETAT_B)
 	{
 		const bool bColonne = Noyau == ENoyau::PLUIE || Noyau == ENoyau::ECHANGES || Noyau == ENoyau::FREINE || Noyau == ENoyau::RENOUVELLE;
-		FOperation& O = Operations.AddDefaulted_GetRef(); O.Noyau = Noyau; O.Lu = Lu; O.Ecrit = Ecrit; O.P = Base; if (Noyau == ENoyau::CONDENSE && Scene.Creux > 0.f && Pression > 0.f) O.P.p_creux = 1.f / Pression;      // la baisse de pression du vent refroidit l'air : l'entonnoir
+		FOperation& O = Operations.AddDefaulted_GetRef(); O.Noyau = Noyau; O.Lu = Lu; O.Ecrit = Ecrit; O.P = Base; if ((Noyau == ENoyau::CONDENSE || Noyau == ENoyau::ECHANGES || Noyau == ENoyau::FREINE) && Scene.Creux > 0.f && Pression > 0.f) O.P.p_creux = 1.f / Pression;      // la baisse de pression du vent refroidit l'air : l'entonnoir d'une tornade, le moteur d'un cyclone
 		if (Noyau == ENoyau::SONDE) O.P.p_creux = 1.f / FMath::Max(Pression, 1e-6f);
 		O.Groupes = FIntVector(FMath::DivideAndRoundUp(Taille.X, 8), FMath::DivideAndRoundUp(Taille.Y, 8), bColonne ? 1 : FMath::DivideAndRoundUp(Taille.Z, 4));
 		O.Cout = double(Taille.X) * Taille.Y * Taille.Z * (Noyau == ENoyau::ETAPE ? 10. : 1.); CoutTotal += O.Cout;      // le transport prend les deux tiers du temps
@@ -749,6 +749,7 @@ private:
 		if (Mer || bTerre) { Ajoute(ENoyau::CONDENSE, ETAT); Ajoute(ENoyau::ECHANGES, ETAT); }
 		if (Bords) Ajoute(ENoyau::RENOUVELLE, ETAT).p_quatre = Bords - 1;      // avant le pas : sa projection remet aussi les bords d'accord
 		if (Frotte) Ajoute(ENoyau::FREINE, ETAT);
+		if (Mer && Scene.Creux > 0.f) for (int32 C = 0; C < 3; ++C) Ajoute(ENoyau::BRASSE, C < 2 ? ETAT : ETAT_A, C < 2 ? ETAT_A : ETAT).p_couleur = C;
 		if (NbZones > 0) Ajoute(ENoyau::ZONES, ETAT).p_combien = NbZones;
 		if (Corio != 0.f) for (int32 C = 0; C < 2; ++C) { FReglages& P = Ajoute(ENoyau::TOURNE, ETAT); P.p_couleur = C; P.p_corio = Corio * Dt; }
 		const struct { int32 Depart, Sortie; float A0, Part; } Etapes[3] = { { ETAT, ETAT_A, 0.f, 1.f }, { ETAT_A, ETAT_B, .75f, .25f }, { ETAT_B, ETAT_A, 1.f / 3.f, 2.f / 3.f } };

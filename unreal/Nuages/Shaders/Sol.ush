@@ -10,15 +10,15 @@ float SolBois(float a, float b, float c) { return smoothstep(.52, .545, a*.45 + 
 float SolCreux(Texture3D Br, SamplerState BrS, float2 p, float pixel) { return lerp(.5, SolBruit(Br, BrS, p/38., .35).r*.6 + SolBruit(Br, BrS, p/9., .7).g*.4, smoothstep(12., 3., pixel)); }
 float SolFlaque(float creux, float mouille, float foret) { return smoothstep(.70 - .10*mouille, .74 - .10*mouille, creux)*smoothstep(.25, .7, mouille)*(1. - foret); }
 // Les vagues : variance de leurs pentes selon le vent (Cox et Munk 1954, mesuree sur les reflets du soleil), repartie sur trois tailles. x, y : la pente de celles qu'on distingue ; z : la variance des autres, qui devient de la rugosite
-// shortcut: un vent de 7 m/s partout, la moyenne des oceans ; lire celui du calcul quand il y aura un ocean
+// shortcut: le meme vent partout, celui que la camera sent ; lire celui du calcul en chaque point quand il y aura un ocean
 float3 SolVagues(Texture3D Br, SamplerState BrS, float2 p, float pixel, float temps, float vent) {
   float v = .003 + .00512*vent; float3 part = v*float3(.2, .35, .45), voit = float3(smoothstep(9., 2.5, pixel), smoothstep(1.8, .5, pixel), smoothstep(.36, .1, pixel)), k = 4.4*sqrt(part)*voit;      // 4.4 : le bruit a un ecart-type de .16 sur chaque axe
   float2 g = 0.; if (k.x > 0.) g += k.x*(SolBruit(Br, BrS, p/240. + temps*float2(.018, .007), .15 + temps*.006).rg - .5); if (k.y > 0.) g += k.y*(SolBruit(Br, BrS, p/47. + temps*float2(.05, -.02), .55 + temps*.02).gb - .5); if (k.z > 0.) g += k.z*(SolBruit(Br, BrS, p/9.3 + temps*float2(-.11, .13), .85 + temps*.06).br - .5);
   return float3(g, dot(part, 1. - voit*voit) + 2e-4);
 }
 // La pente du sol en un point, pour l'eclairage : cimes, touffes et mottes, ou vagues
-float2 SolPente(Texture3D Br, SamplerState BrS, float2 p, float pixel, float mer, float temps, float4 saison) {
-  if (mer > .5) return SolVagues(Br, BrS, p, pixel, temps, 7.).xy; float cime = smoothstep(5., 1.8, pixel), motte = smoothstep(.45, .12, pixel), brin = smoothstep(.08, .02, pixel); if (cime <= 0.) return 0.;
+float2 SolPente(Texture3D Br, SamplerState BrS, float2 p, float pixel, float mer, float temps, float4 saison, float houle) {
+  if (mer > .5) return SolVagues(Br, BrS, p, pixel, temps, houle).xy; float cime = smoothstep(5., 1.8, pixel), motte = smoothstep(.45, .12, pixel), brin = smoothstep(.08, .02, pixel); if (cime <= 0.) return 0.;
   float foret = SolBois(SolBruit(Br, BrS, p/31000., .1).g, SolBruit(Br, BrS, p/7300., .6).b, SolBruit(Br, BrS, p/900., .3).g); float2 g = 0.;
   if (foret > 0.) { float e = max(.7, pixel), h = SolCime(Br, BrS, p); g += foret*cime*4.*(float2(SolCime(Br, BrS, p + float2(e, 0.)), SolCime(Br, BrS, p + float2(0., e))) - h)/e; }
   if (motte > 0.) g += motte*.30*(SolBruit(Br, BrS, p/11.3, .22).rg - .5); if (brin > 0.) g += brin*.75*(SolBruit(Br, BrS, p/1.7, .64).gb - .5);
@@ -31,11 +31,12 @@ float4 SolTemps(Texture3D Br, SamplerState BrS, float4 c, float2 p, float pixel,
   c = lerp(c, float4(c.rgb*.55, .55), saison.w); c = lerp(c, float4(.018, .020, .022, .06), flaque); float n = smoothstep(150., -350., saison.x + 500.*(creux - .5)); return lerp(c, float4(float3(.79, .81, .83)*(.94 + .12*creux), .8), n*(1. - .62*foret)*(1. - .10*smoothstep(.02, .10, c.r)));      // les labours percent un peu
 }
 
-float4 SolCouleur(Texture3D Br, SamplerState BrS, float2 p, float pixel, float mer, float temps, float4 saison) {
+float4 SolCouleur(Texture3D Br, SamplerState BrS, float2 p, float pixel, float mer, float temps, float4 saison, float houle) {      // houle : vent sur la mer, m/s
   float3 a = SolBruit(Br, BrS, p/31000., .1), b = SolBruit(Br, BrS, p/7300., .6), c = SolBruit(Br, BrS, p/900., .3);
   if (mer > .5) {                                                                    // la mer : profonde, avec des plaques lissees par le vent et de l'ecume rare
     float3 v = SolBruit(Br, BrS, p/230. + temps*.004, .4); float plaque = smoothstep(.35, .65, b.r*.6 + c.g*.4), ecume = .5*smoothstep(.66, .80, v.r*.55 + b.b*.45)*smoothstep(40., 8., pixel);
-    return float4(lerp(float3(.006, .022, .040), float3(.010, .034, .052), plaque) + .35*ecume, pow(SolVagues(Br, BrS, p, pixel, temps, 7.).z*lerp(.6, 1.4, plaque), .25) + .3*ecume);      // rugosite d'Unreal : la racine d'alpha, et alpha^2 est la variance des pentes
+    float blanche = saturate(3.84e-6*pow(houle, 3.41)), seuil = .78 - .50*sqrt(blanche); ecume = max(ecume, 2.*lerp(.6*blanche, blanche > .01 ? smoothstep(seuil, seuil + .16, v.r*.55 + SolBruit(Br, BrS, p/61. + temps*.02, .7).g*.45) : 0., smoothstep(20., 5., pixel)));      // part de mer couverte d'ecume, Monahan et Muircheartaigh 1980 : rien a 7 m/s, presque tout a 40
+    return float4(lerp(float3(.006, .022, .040), float3(.010, .034, .052), plaque) + .35*ecume, pow(SolVagues(Br, BrS, p, pixel, temps, houle).z*lerp(.6, 1.4, plaque), .25) + .3*ecume);      // rugosite d'Unreal : la racine d'alpha, et alpha^2 est la variance des pentes
   }
   float2 q = p + 260.*(b.rg - .5); float tour = .5*floor(a.r*9.); q = float2(cos(tour)*q.x - sin(tour)*q.y, sin(tour)*q.x + cos(tour)*q.y); float2 g = q/float2(430., 260.), ici = 0.; float d1 = 9., d2 = 9.;
   for (int k = 0; k < 9; k++) { float2 n = floor(g) + float2(k%3 - 1, k/3 - 1), h = SolHasard(n), e = abs(n + .15 + .7*h - g); float d = max(e.x, e.y); if (d < d1) { d2 = d1; d1 = d; ici = n; } else d2 = min(d2, d); }      // parcelles a peu pres rectangulaires

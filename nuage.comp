@@ -232,8 +232,9 @@ TAILLE(8, 8, 1);
 void main() {
   COLONNE; int t = T(), N = n*n, k = sol(j, i), o = k*N + l; float a = .5*(champ(0,k,j,i) + champ(0,k,j,i+1)), b = .5*(champ(1,k,j,i) + champ(1,k,j+1,i));
 #ifdef MER
-  float V = sqrt(a*a + b*b + 4.), C = 1.3e-3*V*r(0)*echelle, qs = .98*qsat(Tmer, pr(0) + r(0)*G*.5*dx);
-  surf[l] = C*CP*(Tmer - (s[3*t+o] + eau[t+o] + t00)*ex(0) - G/CP*.5*dx); surf[N+l] = C*(qs - s[4*t+o] + eau[o]);
+  float dp = creux > 0. ? r(0)*(phi[o] - phi[0])*creux : 0., E = pow(1. + dp/pr(0), .2857);      // sous la basse pression du cyclone l'air se detend et refroidit, et la mer s'evapore davantage : plus il est creux, plus elle le nourrit
+  float V = sqrt(a*a + b*b + 4.), C = 1.3e-3*V*r(0)*echelle, qs = .98*qsat(Tmer, pr(0) + r(0)*G*.5*dx + dp);
+  surf[l] = C*CP*(Tmer - (s[3*t+o] + eau[t+o] + t00)*ex(0)*E - G/CP*.5*dx); surf[N+l] = C*(qs - s[4*t+o] + eau[o]);
 #else
   float x = 0.; for (int q = k; q < nz; q++) x += eau[q*N + l]*rd(q);
   float tau = 150.*x*dx, passe = 1./(1. + .11*tau), couvert = 1. - exp(-.5*tau), Ta = (s[3*t+o] + eau[t+o] + t00)*ex(k) + G/CP*.5*dx, qa = s[4*t+o] - eau[o], T_ = surf[3*N+l];
@@ -251,6 +252,7 @@ void main() {
   COLONNE; int t = T(), o = sol(j, i)*n*n + l; float u = s[o] + repere.x, v = s[t+o] + repere.y;
 #ifdef MER
   float V = sqrt(u*u + v*v), f = 1./(1. + dt*echelle*1e-3*min(.8 + .065*V, 1.9)*V/dx);
+  if (creux > 0.) s[3*t+o] += .5*V*V*(1. - f*f)/(CP*ex(0));      // ce que le frottement prend au vent rechauffe l'air (Bister et Emanuel 1998)
 #else
   float V = sqrt(u*u + v*v) + .3, f = 1./(1. + dt*(surf[2*n*n+l] == 1. ? .0015 : frein)*V/dx);
 #endif
@@ -327,6 +329,20 @@ void main() {
 PROFIL(du, 11) PROFIL(dv, 12) PROFIL(dth, 13) PROFIL(dq, 14)
 TAILLE(8, 8, 4);
 void main() { CELLULE; int t = T(); if (k < sol(j,i)) return; s[o] += du(k); s[t+o] += dv(k); s[3*t+o] += dth(k); s[4*t+o] *= dq(k); }
+
+#elif NOYAU == BRASSE                                       // turbulence horizontale d'un cyclone (Smagorinsky) : sans elle le mur se resserre jusqu'a la taille des mailles et bouche l'oeil. Longueur de melange de 1 km, avant reduction (Bryan et Rotunno 2009)
+// couleur 0 : viscosite, dans rhs ; 1 : melange, de s vers sortie ; 2 : recopie
+TAILLE(8, 8, 4);
+float large(int f, int k, int j, int i) { return .5*(champ(f,k,j,i) + (f == 0 ? champ(0,k,j,i+1) : champ(1,k,j+1,i))); }
+void main() {
+  CELLULE; int t = T(); float gx = serre(i), gy = serre(j);
+  if (couleur == 0) {
+    float ux = (champ(0,k,j,i+1) - champ(0,k,j,i))*gx, vy = (champ(1,k,j+1,i) - champ(1,k,j,i))*gy, d = .5*((large(0,k,j+1,i) - large(0,k,j-1,i))*gy + (large(1,k,j,i+1) - large(1,k,j,i-1))*gx), l = 1000./echelle, m_ = max(gx, gy);
+    rhs[o] = min(l*l*sqrt(2.*(ux*ux + vy*vy) + d*d)/dx, .12*dx*dx/(m_*m_*dt)); return;
+  }
+  int E = I(k,j,tour(i+1)), O = I(k,j,tour(i-1)), N_ = I(k,tour(j+1),i), S_ = I(k,tour(j-1),i); vec4 q = couleur == 2 ? vec4(0., 0., 0., 0.) : .5*dt/(dx*dx)*vec4(gx*serref(i+1)*(rhs[o] + rhs[E]), gx*serref(i)*(rhs[o] + rhs[O]), gy*serref(j+1)*(rhs[o] + rhs[N_]), gy*serref(j)*(rhs[o] + rhs[S_]));
+  for (int f = 0; f < 7; f++) { float c_ = s[f*t+o]; sortie[f*t+o] = couleur == 2 ? c_ : c_ + dot(q, vec4(s[f*t+E], s[f*t+O], s[f*t+N_], s[f*t+S_]) - c_); }
+}
 
 #elif NOYAU == DECALE                                       // on change de point de vue pour suivre l'orage
 TAILLE(8, 8, 4);

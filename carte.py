@@ -3,7 +3,7 @@ import os
 import numpy as np
 
 ICI = os.path.dirname(os.path.abspath(__file__))
-NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE GLISSE MOYENNE AJOUTE ZONES MODELE SAISON FOND".split()
+NOYAUX = "CONDENSE ETAPE DIVERGE LISSE DESCEND MONTE CORRIGE ZERO PLUIE VITESSE ECHANGES FREINE TOURNE RENOUVELLE DECALE GLISSE MOYENNE AJOUTE ZONES BRASSE MODELE SAISON FOND".split()
 f32 = lambda a: np.ascontiguousarray(a, np.float32)
 
 
@@ -119,14 +119,17 @@ class Carte:
     def vitesse(self):
         self.vmax.write(b"\0\0\0\0"); self.va("VITESSE", self.etat); return float(np.frombuffer(self.vmax.read(), np.float32)[0])
 
-    def condense(self, s=None): self.va("CONDENSE", s or self.etat, creux=1 / self.pression if self.vraie and self.pression else 0.)
+    def creux(self): return 1 / self.pression if self.vraie and self.pression else 0.
+    def condense(self, s=None): self.va("CONDENSE", s or self.etat, creux=self.creux())
 
     def pas(self, dt, terre=False, frotte=False, corio=0., repere=(0, 0), bords=0):
         """Un pas de temps. terre : le sol a sa propre temperature ; bords : 1 l'air se renouvelle a gauche et a droite, 2 des quatre cotes."""
         self.repere = tuple(map(float, repere)); va, e = self.va, self.etat; pose = lambda **v: [self.regle(p, v) for p in self.p.values()]; pose(dt=dt)
-        if terre or self.u["Tmer"]: self.condense(); va("ECHANGES", e)
+        if terre or self.u["Tmer"]: self.condense(); va("ECHANGES", e, creux=self.creux())
         if bords: va("RENOUVELLE", e, quatre=bords - 1)              # avant le pas : sa projection remet aussi les bords d'accord
-        if frotte: va("FREINE", e, repere=tuple(map(float, repere)))
+        if frotte: va("FREINE", e, repere=tuple(map(float, repere)), creux=self.creux())
+        if self.vraie and self.u["Tmer"]:
+            for c, (de, vers) in enumerate(((e, self.A), (e, self.A), (self.A, e))): vers.bind_to_storage_buffer(2); va("BRASSE", de, couleur=c)
         if self.zones: self.zones.bind_to_storage_buffer(1); va("ZONES", e, combien=self.zones.size // 40)
         if corio: va("TOURNE", e, couleur=0, corio=corio * dt); va("TOURNE", e, couleur=1, corio=corio * dt)
         for depart, sortie, a0, part in ((e, self.A, 0., 1.), (self.A, self.B, .75, .25), (self.B, self.A, 1 / 3, 2 / 3)):

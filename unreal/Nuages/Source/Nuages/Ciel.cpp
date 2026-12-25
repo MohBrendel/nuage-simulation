@@ -76,7 +76,7 @@ void ANuages::Tourne(float Duree, double Meteo)
 		Regard.Sol = FVector4f(Limite(Degres + Regard.Ecart), Climat * FMath::Exp(-FMath::Square((Jour - 298.f) / 24.f)), Climat * FMath::Max(FMath::SmoothStep(318.f, 345.f, Jour), 1.f - FMath::SmoothStep(85.f, 115.f, Jour)), Mouille);
 	}
 	Regard.Sol.X = FMath::Lerp(SolBlanc > 0.f ? FMath::Min(Regard.Sol.X, 650.f) : Regard.Sol.X, FMath::Min(Regard.Sol.X, -500.f), SolBlanc);      // ce qui vient de tomber blanchit le sol, plaque par plaque
-	if (VueSol) { VueSol->SetScalarParameterValue(TEXT("Neige"), Regard.Sol.X); VueSol->SetScalarParameterValue(TEXT("Automne"), Regard.Sol.Y); VueSol->SetScalarParameterValue(TEXT("Hiver"), Regard.Sol.Z); VueSol->SetScalarParameterValue(TEXT("Mouille"), Mouille); }
+	if (VueSol) { VueSol->SetScalarParameterValue(TEXT("Neige"), Regard.Sol.X); VueSol->SetScalarParameterValue(TEXT("Automne"), Regard.Sol.Y); VueSol->SetScalarParameterValue(TEXT("Hiver"), Regard.Sol.Z); VueSol->SetScalarParameterValue(TEXT("Mouille"), Mouille); VueSol->SetScalarParameterValue(TEXT("Houle"), FMath::Clamp(VentIci, 7.f, 45.f)); }
 }
 
 /** Ce que Pluie.usf doit savoir de la camera et du vent, et le sol qui se mouille puis seche. La pluie tombe toujours en temps reel, meme si le nuage est accelere. */

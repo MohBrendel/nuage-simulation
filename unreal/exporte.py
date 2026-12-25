@@ -186,6 +186,12 @@ def verifie():
         etat = lambda: np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n); eau = lambda: float((etat()[4:].sum(0, dtype=np.float64) * rho[:, None, None]).sum() * g.dx)
         a = eau(); forme("stratocumulus", g, c, F, 1200); p = g.comptes(); perte = abs(eau() - a - p[2] + p[0]) / a; brasse.append(float(etat()[2].std())); print(f"stratocumulus, rayonnement {rayon} W/m2 : eau perdue {perte:.0e}, brassage {brasse[-1]:.2f} m/s"); assert perte < 1e-4
     assert brasse[1] > 1.4 * brasse[0], "le rayonnement devrait brasser la couche"
+    # Un cyclone : la basse pression fait evaporer davantage la mer, et l'eau se conserve
+    mer = []
+    for creux in (0, 1):
+        g, c, F = depart("cyclone", type("Vraie", (carte.Carte,), {}), RESOLUTION=48, CREUX=creux, ETIRE_Z=0); aire = np.outer(g.largeurs, g.largeurs); masse = (np.frombuffer(g.profils.read(), np.float32).reshape(-1, g.nz + 2)[0, 1:-1] * g.epais)[:, None, None] * aire * g.dx; eau = lambda: float((np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n)[4:].sum(0, dtype=np.float64) * masse).sum())
+        a = eau(); forme("cyclone", g, c, F, 1800); p = g.comptes(); mer.append(p[3]); perte = abs(eau() - a - p[2] - p[3] + p[0]) / a; print(f"cyclone, creux {creux} : la mer donne {p[3] / aire.sum():.2f} kg/m2 en une demi-heure, eau perdue {perte:.0e}, vent max {np.abs(np.frombuffer(g.etat.read(), np.float32)[:2 * g.N]).max():.0f} m/s"); assert perte < 1e-4
+    assert mer[1] > mer[0], "un cyclone creux devrait pomper davantage la mer"
     # Bac a sable : un relief et un lac poses en plein vol, une depression a cote. Rien ne souffle dans la roche, la depression aspire l'air au sol et le fait monter, l'eau reste plus fraiche que la terre
     g, c, F = depart("bac", type("Vraie", (carte.Carte,), {}), RESOLUTION=64, VENT=3); n, x = g.n, (np.arange(g.n) + .5 - g.n / 2) * g.dx; X, Y = np.meshgrid(x, x); r = np.hypot(X + 5000, Y); lac = np.hypot(X - 5000, Y + 5000) < 2000; h = 2000 * np.exp(-((X - 5000)**2 + (Y - 4000)**2) / 2000**2)
     F = forme("bac", g, c, F, 300); g.pose([(2, -5000, 0, 3000, 3000, 0, -3, 1500)]); g.modele(h, lac, 0 * X, g.u["t00"] - .0065 * h - 3. * lac); forme("bac", g, c, F, 1500, debut=300)

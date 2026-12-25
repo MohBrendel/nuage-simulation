@@ -14,9 +14,9 @@ pip install -r requirements.txt
 
 Ils ne sont pas dessinés d'avance : change les conditions et ils n'apparaissent plus.
 
-- **Cyclone** : mer chaude, rotation de la Terre, léger tourbillon de départ. Avec une mer à 22 °C ou un vent cisaillé, il ne prend pas ; à l'équateur, il s'affaiblit au bout de quelques heures.
-  Il est **réduit dix fois** (`ECHELLE`) : distances et durées divisées par 10, rotation de la Terre et échanges avec la mer multipliés d'autant, comme
-  dans la méthode DARE (Kuang 2005). Un vrai cyclone demanderait un domaine de 800 km.
+- **Cyclone** : au départ, une large tempête sans œil, sur une mer à 30 °C. Le reste vient du calcul : l'air monte en anneau, le cœur se réchauffe de 10 °C, la pression chute, l'air redescend au centre et ouvre l'œil, les bandes de pluie s'enroulent. Sur une mer à 22 °C, il reste presque deux fois plus faible.
+  Trois effets le nourrissent ou le limitent : la mer s'évapore davantage sous la basse pression ; le frottement réchauffe l'air (Bister et Emanuel 1998) ; la turbulence horizontale empêche le mur de se refermer sur l'œil (`BRASSE` dans `nuage.comp`, d'après Bryan et Rotunno 2009).
+  Il est **réduit quatre fois** (`ECHELLE`) : distances et durées divisées par 4, rotation de la Terre et échanges avec la mer multipliés d'autant (méthode DARE, Kuang 2005). Un œil de 10 km en vaut donc 40. `python3 nuage.py cyclone` garde l'ancienne version, réduite dix fois et sans œil.
 - **Tornade** : on regarde de près sous un orage qui tourne. L'air instable et cette rotation large (12 m/s à 1,5 km) sont donnés, le resserrement ne l'est pas.
   Hors d'Unreal, l'entonnoir est plus fin que la grille : sa place et sa largeur sont tirées du tourbillon simulé, là où la pression baisse assez pour que l'air se condense.
 - **Supercellule** : l'orage entier, avec le vent qui change en montant. Il tourne, mais une tornade y reste rare, comme en vrai.

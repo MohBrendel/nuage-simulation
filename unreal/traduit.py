@@ -20,7 +20,7 @@ def traduit():
     t = re.sub(r"uniform \w+ [^;]+;", "", t)
     # Unreal ne distingue pas m de M dans les noms de reglages : la grille grossiere devient gros_m
     noms = {n: "p_" + ("gros_" + n.lower() if n.isupper() else n) for _, n in reglages} | {n: "b_" + n for n in TAMPONS if n != "vmax"} | {"vmax": "b_vmax[0]"}
-    types = {"vec2": "float2", "ivec2": "int2", "ivec3": "int3", "gl_GlobalInvocationID": "fil", "gl_LocalInvocationIndex": "rang", "barrier": "GroupMemoryBarrierWithGroupSync",
+    types = {"vec2": "float2", "vec4": "float4", "ivec2": "int2", "ivec3": "int3", "gl_GlobalInvocationID": "fil", "gl_LocalInvocationIndex": "rang", "barrier": "GroupMemoryBarrierWithGroupSync",
              "atomicMax": "InterlockedMax", "floatBitsToUint": "asuint", "shared": "groupshared", "const": "static const"}
     t = t.replace("vec2(0)", "vec2(0., 0.)").replace("#ifdef MER", "#if MER")
     t = re.sub(r"#define TAILLE.*\n", "", t); t = re.sub(r"TAILLE(\([^)]*\)); ?", r"\n#define FILS [numthreads\1]\n", t)
