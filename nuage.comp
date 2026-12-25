@@ -233,7 +233,7 @@ void main() {
   COLONNE; int t = T(), N = n*n, k = sol(j, i), o = k*N + l; float a = .5*(champ(0,k,j,i) + champ(0,k,j,i+1)), b = .5*(champ(1,k,j,i) + champ(1,k,j+1,i));
 #ifdef MER
   float dp = creux > 0. ? r(0)*(phi[o] - phi[0])*creux : 0., E = pow(1. + dp/pr(0), .2857);      // sous la basse pression du cyclone l'air se detend et refroidit, et la mer s'evapore davantage : plus il est creux, plus elle le nourrit
-  float V = sqrt(a*a + b*b + 4.), C = 1.3e-3*V*r(0)*echelle, qs = .98*qsat(Tmer, pr(0) + r(0)*G*.5*dx + dp);
+  a += repere.x; b += repere.y; float V = sqrt(a*a + b*b + 4.), C = 1.3e-3*V*r(0)*echelle, qs = .98*qsat(Tmer, pr(0) + r(0)*G*.5*dx + dp);
   surf[l] = C*CP*(Tmer - (s[3*t+o] + eau[t+o] + t00)*ex(0)*E - G/CP*.5*dx); surf[N+l] = C*(qs - s[4*t+o] + eau[o]);
 #else
   float x = 0.; for (int q = k; q < nz; q++) x += eau[q*N + l]*rd(q);

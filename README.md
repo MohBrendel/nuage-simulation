@@ -16,7 +16,8 @@ Ils ne sont pas dessinés d'avance : change les conditions et ils n'apparaissent
 
 - **Cyclone** : au départ, une large tempête sans œil, sur une mer à 30 °C. Le reste vient du calcul : l'air monte en anneau, le cœur se réchauffe de 10 °C, la pression chute, l'air redescend au centre et ouvre l'œil, les bandes de pluie s'enroulent. Sur une mer à 22 °C, il reste presque deux fois plus faible.
   Trois effets le nourrissent ou le limitent : la mer s'évapore davantage sous la basse pression ; le frottement réchauffe l'air (Bister et Emanuel 1998) ; la turbulence horizontale empêche le mur de se refermer sur l'œil (`BRASSE` dans `nuage.comp`, d'après Bryan et Rotunno 2009).
-  Il est **réduit quatre fois** (`ECHELLE`) : distances et durées divisées par 4, rotation de la Terre et échanges avec la mer multipliés d'autant (méthode DARE, Kuang 2005). Un œil de 10 km en vaut donc 40. `python3 nuage.py cyclone` garde l'ancienne version, réduite dix fois et sans œil.
+  Il est **réduit quatre fois** (`ECHELLE`) : distances et durées divisées par 4, rotation de la Terre et échanges avec la mer multipliés d'autant (méthode DARE, Kuang 2005). Un œil de 10 km en vaut donc 40. 
+  L'œil dérive : le domaine le suit, pour que les mailles fines restent dessus. Au-dessus de 10 à 13 km, les bourgeons laissent place à un voile de glace que le vent étire. `python3 nuage.py cyclone` garde l'ancienne version, réduite dix fois et sans œil.
 - **Tornade** : on regarde de près sous un orage qui tourne. L'air instable et cette rotation large (12 m/s à 1,5 km) sont donnés, le resserrement ne l'est pas.
   Hors d'Unreal, l'entonnoir est plus fin que la grille : sa place et sa largeur sont tirées du tourbillon simulé, là où la pression baisse assez pour que l'air se condense.
 - **Supercellule** : l'orage entier, avec le vent qui change en montant. Il tourne, mais une tornade y reste rare, comme en vrai.
@@ -73,7 +74,7 @@ La neige ne fait pas de bruit : elle étouffe les aigus du vent et du tonnerre. 
 
 **La finesse du calcul** passe le même nuage sur des mailles 1,25, 1,5 ou 2 fois plus petites, sans le recommencer (`RAFFINE` dans `Montre.ush`). Deux fois plus fin, c'est huit fois plus de mailles et deux fois plus de pas de temps : si la carte ne suit pas, le nuage ralentit plutôt que l'image, et le menu dit à quelle vitesse. Seules les tailles qui tiennent dans 8 Go sont proposées.
 
-**La pluie** est faite de vraies gouttes en trois dimensions (`Pluie.usf`), là où le calcul en a. Leur nombre et leur taille suivent l'intensité (Marshall et Palmer), leur vitesse de chute suit leur taille, et le vent calculé les emporte. Elles éclaboussent, la grêle rebondit, la terre fonce et garde des flaques.
+**La pluie** est faite de vraies gouttes en trois dimensions (`Pluie.usf`), là où le calcul en a. Leur nombre et leur taille suivent l'intensité (Marshall et Palmer), leur vitesse de chute suit leur taille, et le vent calculé les emporte. Une goutte vibre en tombant, donc son trait est fait de perles ; trop près de l'objectif, elle devient une tache floue. Un grêlon est éclairé d'en haut, un flocon est un paquet de cristaux irrégulier. Les gouttes éclaboussent, la grêle rebondit, la terre fonce et garde des flaques.
 
 Il y a une scène par type de nuage, décrite dans `unreal/catalogue.py` :
 - cumulus, congestus, cumulonimbus, supercellule, tornade, cyclone naissent de bulles d'air chaud, du cisaillement du vent ou d'une mer chaude ;
@@ -105,7 +106,7 @@ Les éclairs suivent la charge calculée dans le nuage. Leur forme vient du mod�
 Ce modèle donne aussi les formes rares : vers un autre nuage, vers l'air, positif, par ciel bleu, ascendant, araignée, en chapelet, en boule. Au-dessus de l'orage, la nuit : farfadets, halo, elfe, jet bleu, jet géant. Un gros éclair positif déclenche parfois les trois premiers, comme en vrai. L'onglet « Ciel » les lance à la demande.
 Un farfadet dure 10 ms et un elfe 1 ms : ils sont étirés pour être visibles.
 Leur couleur va du blanc doré (courant faible) au bleu violet (courant fort), rougit quand le canal refroidit, et vire à l'orange au loin, quand l'air a mangé le bleu.
-Le tonnerre (`Son.h`) est fait à partir de cette forme : chaque bout de canal envoie son onde, qui arrive à 340 m/s. De près, c'est un claquement qui écrase tout ; de loin, un roulement sourd. De vrais enregistrements lui donnent sa matière.
+Le tonnerre (`Son.h`) est fait à partir de cette forme : chaque bout de canal envoie son onde, qui arrive à 340 m/s. Sa pression part de 10 Pa à 1 km (114 dB) et baisse de 20 log10 de la distance ; l'air en prend 1 dB par km, et rien ne s'entend au-delà de 25 km. Les pressions de plusieurs éclairs s'ajoutent, et le niveau est 20 log10 de leur somme. La pluie et le vent s'effacent un moment derrière un coup. De vrais enregistrements lui donnent sa matière.
 Le projet passe en niveau graphique SM5 sous Linux, car SM6 exige une carte plus récente que les RX 5000 (sans SM6, pas de Nanite).
 
 Le rendu est le nôtre (`Nuages/Shaders/Rendu.ush`), d'après *Nubis Cubed* (Schneider, SIGGRAPH 2023) : grands pas dans le vide, petits pas près de la surface, lumière calculée d'avance dans la grille.
@@ -118,7 +119,7 @@ La lumière qui rebondit dans le nuage suit une formule rapide, calée sur un la
 Le son du vent est calculé en direct à partir du vent du nuage, jamais de tes déplacements. Huit sources entourent la tête : les rafales passent de l'une à l'autre, le souffle monte, puis les obstacles hurlent et sifflent de plus en plus haut. Une tornade gronde du côté où elle se trouve, jusqu'à quelques kilomètres. Au casque, on entend bien d'où ça vient.
 `python3 unreal/ecoute.py` écrit ces sons et des formes d'éclairs dans `unreal/apercu`, sans Unreal et avec le même code.
 
-Lumière : rayons entre les nuages, bases plus rouges que les sommets au couchant, liserés à contre-jour, arc-en-ciel à 42° dans la pluie, halo à 22° dans la glace, éclairs vus à travers le nuage.
+Lumière : rayons entre les nuages, bases plus rouges que les sommets au couchant, liserés à contre-jour, arc-en-ciel à 42° dans la pluie (dans le ciel seulement, pas sous l'horizon), halo à 22° dans la glace, éclairs vus à travers le nuage.
 `python3 unreal/apercu.py orage 30 144` (scène, minutes, mailles) montre une scène sans Unreal, avec exactement ces shaders, et mesure le grain.
 Tonnerres, pluie et grêle sont de vrais enregistrements CC0 (`unreal/sons/SOURCES.md`). Pour en mettre d'autres, pose un `.wav` du même nom dans `unreal/sons/` (`tonnerre_proche`, `tonnerre_roulement`, `tonnerre_sec`, `pluie`, `grele`) et lance `python3 unreal/bruitages.py`.
 

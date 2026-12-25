@@ -96,6 +96,8 @@ def forme(cle, g, c, F, fin, chaque=lambda dt: None, debut=0.):
     terre = bool(v.get("terre")); soleil = max(np.sin(np.radians(v["soleil"][0])), 0)
     if terre: [g.regle(p, dict(diffus=1000 * soleil**1.1)) for p in g.p.values()]      # comme Chauffe() dans Simu.h
     while t < fin:
+        if mer and c["CREUX"] and t - quand >= 120:                           # le domaine suit l'oeil, la ou la pression est la plus basse : il derive, et les mailles fines sont au milieu
+            o = int(np.frombuffer(g.phi.read(4 * g.n * g.n), np.float32).argmin()); d = t - quand; ici = lieu + .3 * (np.array([X[o % g.n], X[o // g.n]]) - lieu); dF = np.clip(d * (ici / 1200**2 + 2 * np.clip((ici - lieu) / d, -15, 15) / 1200), -.03 * d, .03 * d); lieu, quand = ici, t; F += dF; g.decale(dF)
         if bords and s > 0 and t - quand >= 40:                              # le domaine suit l'ascendance qui tourne le plus
             a, b, e = g.tranche(k); w = (np.maximum(e, 0) * np.maximum(np.gradient(b, axis=1) / g.largeurs - np.gradient(a, axis=0) / g.largeurs[:, None], 0))**2 * np.outer(g.largeurs, g.largeurs) * np.exp(-((X - lieu[0])**2 + (X[:, None] - lieu[1])**2) / (3.1 * s * s)); d = t - quand
             ici = np.array([(w * X).sum(), (w * X[:, None]).sum()]) / w.sum() if t > .15 * s and w.sum() > 0 else np.zeros(2); dF = np.clip(d * (ici / (40 * s) + 2 * np.clip((ici - lieu) / d, -15, 15) / 400), -.03 * d, .03 * d); lieu, quand = ici, t; F += dF; g.decale(dF)

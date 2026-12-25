@@ -125,7 +125,7 @@ class Carte:
     def pas(self, dt, terre=False, frotte=False, corio=0., repere=(0, 0), bords=0):
         """Un pas de temps. terre : le sol a sa propre temperature ; bords : 1 l'air se renouvelle a gauche et a droite, 2 des quatre cotes."""
         self.repere = tuple(map(float, repere)); va, e = self.va, self.etat; pose = lambda **v: [self.regle(p, v) for p in self.p.values()]; pose(dt=dt)
-        if terre or self.u["Tmer"]: self.condense(); va("ECHANGES", e, creux=self.creux())
+        if terre or self.u["Tmer"]: self.condense(); va("ECHANGES", e, creux=self.creux(), repere=self.repere)
         if bords: va("RENOUVELLE", e, quatre=bords - 1)              # avant le pas : sa projection remet aussi les bords d'accord
         if frotte: va("FREINE", e, repere=tuple(map(float, repere)), creux=self.creux())
         if self.vraie and self.u["Tmer"]:

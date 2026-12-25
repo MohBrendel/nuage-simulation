@@ -43,7 +43,7 @@ float NuageTas(Texture3D Br, SamplerState BrS, float3 o, float b, float pixel) {
 // Meches : un bruit que des remous ont deja tordu, avec des filaments. Meme echelle et meme unite que les domes
 float NuageMeches(Texture3D Br, SamplerState BrS, float3 o, float b, float pixel) {
   #define N_B(x) (Texture3DSampleLevel(Br, BrS, (frac(x)*96. + .5)/97., 0).rgb - .5)
-  o /= b; pixel /= b; float3 w = N_B(o/5200.); o += 1500.*w; float3 x = N_B(o/2900.); o += 420.*x.gbr; float h = 1500.*x.r + 60. - 2600.*abs(x.g), n = (1. - smoothstep(12., 40., pixel))*NuageUtile(400., NuageEcart/b + h);
+  o /= b; pixel /= b; float3 w = N_B(o/5200.); o += 1500.*w; float3 x = N_B(o/2900.); o += 420.*x.gbr; float h = lerp(1500.*x.r + 60. - 2600.*abs(x.g), -120., smoothstep(60., 260., pixel)), n = (1. - smoothstep(12., 40., pixel))*NuageUtile(400., NuageEcart/b + h);
   if (n > 0.) { float3 y = N_B(o/900. + .3); o += 130.*y.brg; h += n*(620.*y.r + 130. - 900.*abs(y.g)); } n = (1. - smoothstep(4., 13., pixel))*NuageUtile(190., NuageEcart/b + h);
   if (n > 0.) { float3 z = N_B(o/290. + .6); h += n*(300.*z.r + 60. - 420.*abs(z.b)); } return h*b;
 }
@@ -74,6 +74,9 @@ float3 NuageInverse(float3 d) { return 1./(d + float3(abs(d) < 1e-6)*2e-6); }   
 float NuageBas(FNuageVue v) { return v.Base < 3000. ? 0. : v.Base; }      // sous une couche basse, on dessine aussi l'air jusqu'au sol, pour ses rayons de soleil
 float NuageSortie(FNuageVue v, float3 oeil, float3 d) { float3 inv = NuageInverse(d), h = max((float3(-.5*v.Taille.xy*v.Tuiles, NuageBas(v)) - oeil)*inv, (float3(.5*v.Taille.xy*v.Tuiles, v.Base + v.Taille.z) - oeil)*inv); return min(h.x, min(h.y, h.z)); }
 
+// Milieu de ce que le rayon traverse de la boite : une face est derriere si elle est au-dela. Comparer a la sortie elle-meme echouait au ras du sol, ou l'arrondi depasse l'ecart
+float NuageMilieu(FNuageVue v, float3 oeil, float3 d) { float3 inv = NuageInverse(d), a = (float3(-.5*v.Taille.xy*v.Tuiles, NuageBas(v)) - oeil)*inv, b = (float3(.5*v.Taille.xy*v.Tuiles, v.Base + v.Taille.z) - oeil)*inv, lo = min(a, b); return .5*(max(max(lo.x, max(lo.y, lo.z)), 0.) + NuageSortie(v, oeil, d)); }
+
 float NuageDoux(FNuageVue v) { return v.EtireZ > 0. ? max(pow(saturate(v.Epaisseur/(v.Fin > 0. ? 290. : 500.)), 1.5), .32) : 1.; }      // hauteur que prennent ensemble les bourgeons, une fois les gros aplatis par NuageLimite
 
 // Distance sous la surface (m, negatif dehors), relief des domes a part
@@ -81,7 +84,8 @@ float NuageFond(N_TEX, FNuageVue v, float3 p, float a, float pixel, out float do
 
 // Averse : la grille donne la quantite, le bruit la file en rideaux qui tombent. x : pluie, y : grele (1/m)
 float2 NuageAverse(N_TEX, FNuageVue v, float3 p, float pluie) {
-  float3 u = NuageUV(v, p - v.Derive, 2.); float2 q = float2(max(pluie, 0.), p.z < 5000. && v.Base < 1500. ? Texture3DSampleLevel(Gl, GlS, float3(u.xy, u.z*.5), 0).a : 0.);
+  float3 u = NuageUV(v, p - v.Derive, 2.); u.z = clamp(u.z, 1./v.Mailles.z, 1. - 1./v.Mailles.z); float2 q = float2(max(pluie, 0.),      // sans toucher a l'autre moitie de l'image : sa part de relais passerait pour de la grele
+    p.z < 5000. && v.Base < 1500. ? Texture3DSampleLevel(Gl, GlS, float3(u.xy, u.z*.5), 0).a : 0.);
   if (v.Taille.x > 1e5) q = max(q - 1e-4, 0.)*smoothstep(1., .7, length(p.xy)/(.5*v.Taille.x));      // un cyclone vu de loin : seules les vraies averses
   if (q.x + q.y < 2e-5) return 0.;
   float2 o = (p.xy + .12*p.z)*(v.Taille.x > 1e5 ? .2 : 1.); float a = NuageBruit(Br, BrS, float3(o/2600., (p.z + v.Temps*45.)/26000.)) + .6, b = NuageBruit(Br, BrS, float3(o/700. + .4, (p.z + v.Temps*60.)/9000.)) + .6;
@@ -112,7 +116,7 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
   float t = max(max(lo.x, max(lo.y, lo.z)), 0.), fond = min(min(hi.x, min(hi.y, hi.z)), t1), T = 1., avant = -1., tavant = t, plein = 0.; loin = 0.; float3 C = 0., halo = 1.;
   float mu = dot(d, v.Soleil), goutte = v.Opacite < .0025 ? .75*NuagePhase(mu, .82) + .02 : NuageGoutte(mu);      // les cristaux des cirrus diffusent davantage sur les cotes
   // Arc-en-ciel : 42 degres autour du point oppose au soleil, rouge dehors ; un second, plus pale, a 51, couleurs inversees
-  float3 arc = 0.; { float x = degrees(acos(clamp(-mu, -1., 1.))); float3 a = (x - float3(42.1, 41.3, 40.5))/.62, b = (x - float3(50.6, 51.9, 53.2))/.95; arc = .45*exp(-a*a) + .15*exp(-b*b) + .10*smoothstep(41., 38., x); }
+  float3 arc = 0.; { float x = degrees(acos(clamp(-mu, -1., 1.))); float3 a = (x - float3(42.1, 41.3, 40.5))/.85, b = (x - float3(50.6, 51.9, 53.2))/1.4; arc = (.30*exp(-a*a) + .07*exp(-b*b) + .07*smoothstep(41., 37., x))*smoothstep(-.02, .05, d.z)*smoothstep(1500., 6000., t1); }
   float poudre = .24*NuagePhase(mu, .72) + .017;            // la brume brille surtout du cote du soleil
   bool dehors = true; float plein_ = v.Epaisseur, ech = v.Epaisseur/900., dense = v.Opacite/.15, rebonds = min(dense, 1.);      // une couche mince laisse filer la lumiere avant qu'elle rebondisse
   if (dense < .01) { float3 x = degrees(acos(clamp(mu, -1., 1.))) - float3(21.55, 21.75, 21.95), h = smoothstep(-.35, .15, x)*exp(-max(x, 0.)/1.6); halo = 1. + 2.2*h - .25*smoothstep(-.35, -1.2, x.g)*smoothstep(-22., -8., x.g); }      // prismes de glace : anneau a 22 degres, rouge en dedans
@@ -123,8 +127,9 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
       float lit = v.Soleil.z > 0. ? exp(1. - exp2(NuageImage(N_ARG, v, o).r)) : 0., a = 1. - exp(-5e-5*exp(-p.z/2600.)*l*(1.1 - .55*lit)); C += T*a*(v.CoulSoleil*lit*poudre*3.6 + v.CoulCiel*(.5 + .6*lit)); T *= 1. - a;
     }
   }
-  int i = 0; float dernier = 0.; for (; i < 320 && t < fond && T > .03; i++) {
-    float3 p = oeil + d*t; if (v.EtireZ > 0.) { v.Epaisseur = min(plein_*NuageLarge(v, p), v.Taille.x > 1e5 ? 6000. : 900.); ech = v.Epaisseur/900.; } float4 q = NuageImage(N_ARG, v, p); float pixel = t*.0011, petit = 4. + pixel, pas, e = 0.; float2 averse = NuageAverse(N_ARG, v, p, q.g); float poussiere = max(-q.g, 0.); if (poussiere > 1e-5) poussiere *= .3 + 1.8*smoothstep(.35, .8, Texture3DSampleLevel(Br, BrS, (frac((p - Texture3DSampleLevel(Gl, GlS, float3(NuageUV(v, p - v.Derive, 2.).xy, .02), 0).xyz)/float3(420., 420., 160.))*96. + .5)/97., 0).r); bool nuage = false, loin_ = false; float sillon = 1.; float domes = 0., S = -1000.*max(ech, 1.);
+  float vapeur = v.Vapeur, opacite = v.Opacite; int i = 0; float dernier = 0.; for (; i < 320 && t < fond && T > .03; i++) {
+    float3 p = oeil + d*t; float voile = v.Taille.x > 1e5 ? smoothstep(9500., 13500., p.z) : 0.; if (voile > 0. || v.Vapeur != vapeur) { v.Vapeur = max(vapeur, voile); v.Opacite = opacite*lerp(1., .05, voile); }      // le sommet d'un cyclone est un voile de glace que le vent etire, pas des bourgeons
+    if (v.EtireZ > 0.) { v.Epaisseur = min(plein_*NuageLarge(v, p), v.Taille.x > 1e5 ? 6000. : 900.); ech = v.Epaisseur/900.; } float4 q = NuageImage(N_ARG, v, p); float pixel = t*.0011*(1. + voile), petit = 4. + pixel, pas, e = 0.; float2 averse = NuageAverse(N_ARG, v, p, q.g); float poussiere = max(-q.g, 0.); if (poussiere > 1e-5) poussiere *= .3 + 1.8*smoothstep(.35, .8, Texture3DSampleLevel(Br, BrS, (frac((p - Texture3DSampleLevel(Gl, GlS, float3(NuageUV(v, p - v.Derive, 2.).xy, .02), 0).xyz)/float3(420., 420., 160.))*96. + .5)/97., 0).r); bool nuage = false, loin_ = false; float sillon = 1.; float domes = 0., S = -1000.*max(ech, 1.);
     if (q.a > .002) {
       S = (q.a - .5)*v.Epaisseur; float haut = (650. + 500.*v.Vapeur)*v.Bourgeons*v.Relief*NuageDoux(v);
       if (S + haut > 0.) S = NuageFond(N_ARG, v, p, q.a, pixel, domes); else { S = S + haut - 60.*ech; loin_ = true; }
@@ -134,8 +139,8 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
     // Tout pres de l'oeil, plus de bord flou : des qu'on entre dans la lisiere, l'air est aussi opaque que dans un vrai nuage, une quarantaine de metres de visibilite. Un voile de glace, lui, reste un voile
     float pres = dense < .1 ? 0. : 1. - smoothstep(30., 160., t);
     if (S <= 0.) {
-      pas = clamp(-S*(.5 - .2*v.Vapeur), petit + .0016*t*v.Vapeur, (q.a > .002 ? 150. : 150. + 150.*v.Fin)*ech + .012*t); avant = S; tavant = t; dehors = true; float l = (80. + 240.*brume)*ech;
-      if (S > -l && !loin_) { float x = 1. + S/l; e = lerp(x*x*(.003 + .014*brume)*dense, .1*smoothstep(.45, .7, x), pres); pas = min(pas, max(45.*ech, petit)); nuage = e*pas > 1e-4; }
+      pas = clamp(-S*(.5 - .2*v.Vapeur)*(1. - .55*voile), petit + .0016*t*v.Vapeur, (q.a > .002 ? 150. : 150. + 150.*v.Fin)*ech + .012*t); avant = S; tavant = t; dehors = true; float l = (80. + 240.*brume)*ech;
+      if (S > -l && !loin_) { float x = 1. + S/l; e = lerp(x*x*(.003 + .014*brume)*dense, .1*smoothstep(.45, .7, x), pres); pas = min(pas, max(45.*ech*(1. - .6*voile), petit)); nuage = e*pas > 1e-4; }
     }
     else {
       if (dehors && avant < 0. && S > 8.*ech) {                 // on vient de passer sous la surface : on revient dessus, par trois corrections
@@ -146,7 +151,7 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
       dehors = false; nuage = true; sillon = NuageSillon; pas = petit*(1. + S*.02); float glace = smoothstep(6500., 9000., p.z);
       float l = (38. + 130.*brume + 50.*glace + 330.*v.Vapeur)*ech + v.Flou + petit; e = v.Opacite*(.08 + smoothstep(0., l, S)*(v.Relief > .9 ? 1. - .55*glace : 1.)); e = lerp(e, max(v.Opacite, .1), pres);
       if (dense < .01) e *= .12 + 1.5*smoothstep(.3, .75, Texture3DSampleLevel(Br, BrS, (frac((p - v.Derive)*float3(1./14000., 1./1700., 1./2600.))*96. + .5)/97., 0).r*.65 + .35*Texture3DSampleLevel(Br, BrS, (frac((p - v.Derive)*float3(1./3300., 1./310., 1./700.))*96. + .5)/97., 0).g)*(v.Relief > 0. ? 1. : .45);      // glace fine : des fibres peignees par le vent
-      pas = max(pas, min(.35/e, .12*v.Epaisseur + .012*t)); if (v.Tuiles > 1.) e *= smoothstep(1., .55, length(p.xy)/(.5*v.Taille.x*v.Tuiles));      // une couche se dissout au loin
+      pas = max(pas, min(.35/max(e, .5*voile*v.Opacite), .12*v.Epaisseur + .012*t)); if (v.Tuiles > 1.) e *= smoothstep(1., .55, length(p.xy)/(.5*v.Taille.x*v.Tuiles));      // une couche se dissout au loin
     }
     pas = min(pas, fond - t);
     // Rayons : dans l'air brumeux, le soleil passe entre les nuages et leur ombre se voit

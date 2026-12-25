@@ -122,6 +122,6 @@ void ANuages::Ecoute(const FVector& Oeil, const FVector4f& Sonde, const FVector3
 	NuagesSon::FReglages R; R.Ici = Sonde.X + FMath::Min(Simu->Scene.Vent, 10.f); R.Cap = FMath::Atan2(Cap.Y, Cap.X); for (int32 I = 0; I < 8; ++I) R.Autour[I] = Autour[I];
 	R.Regard = Camera ? FMath::DegreesToRadians(float(Camera->GetCameraRotation().Yaw)) : 0.f; R.Hauteur = Haut; R.Terre = Simu->Mer || Eau > .5f ? 0.f : 1.f;
 	// L'averse s'entend du sol qu'elle frappe, et en vol quand on est dedans. La neige, elle, ne fait pas de bruit : elle etouffe celui des autres
-	auto Fort = [Sol](float Dessous, float Ici, float Puissance) { return FMath::Min(FMath::Pow(FMath::Max(Dessous * Sol, .6f * Ici) / 20.f, Puissance), 1.6f); };
+	auto Fort = [Sol](float Dessous, float Ici, float Puissance) { return FMath::Min(FMath::Pow(FMath::Max(Dessous * Sol, .6f * Ici) / 20.f, Puissance), 1.6f) * .4f; };
 	R.Pluie = Fort(Sonde.Y, Tombe.X, .55f); R.Grele = Fort(Sonde.Z, Tombe.Y, .6f); R.Neige = Simu->Mer ? 0.f : 1.f - FMath::SmoothStep(-350.f, 150.f, Regard.Sol.X); R.Volume = Son; Moteur->Regle(R);      // boucles enregistrees a 20 mm/h
 }

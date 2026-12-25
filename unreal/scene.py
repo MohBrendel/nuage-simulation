@@ -25,7 +25,7 @@ FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base =
 # Vue.usf a deja dessine les nuages : on pose son image dans la direction de chaque pixel. Ce qui est devant le nuage le cache
 RENDU = VUE + """
 float3 d = (WP - Oeil)/100.; float l = length(d); d /= l;
-if (l < NuageSortie(v, Oeil/100., d)*.999 - 2.) return 0.;
+if (l < NuageMilieu(v, Oeil/100., d)) return 0.;
 float4 r = 0.; float z = dot(d, Avant); float2 u = float2(dot(d, Droite), -dot(d, Haut))/max(z, 1e-4)/Champ.xy;
 if (z > 0. && all(abs(u) < 1.)) { u = u*.5 + .5; r = Texture2DSampleLevel(Nue, NueSampler, u, 0); r *= smoothstep(.8, .95, Fond/Prof*l/max(Texture2DSampleLevel(NueLoin, NueLoinSampler, u, 0).x*1000., 1.)); }
 return r;
