@@ -102,14 +102,14 @@ public:
 	}
 };
 
-/** Vue.usf : passe 0, un pixel sur quatre ; passe 1, l'image complete. */
+/** Vue.usf : passe 0, un pixel sur quatre ; passe 2, l'horizon lointain derriere ; passe 1, l'image complete. */
 class FNuageVueCS : public FGlobalShader
 {
 public:
 	DECLARE_GLOBAL_SHADER(FNuageVueCS);
 	SHADER_USE_PARAMETER_STRUCT(FNuageVueCS, FGlobalShader);
 
-	class FPasse : SHADER_PERMUTATION_INT("PASSE", 2);
+	class FPasse : SHADER_PERMUTATION_INT("PASSE", 3);
 	using FPermutationDomain = TShaderPermutationDomain<FPasse>;
 
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
@@ -161,6 +161,7 @@ public:
 		SHADER_PARAMETER(float, EtireZ)
 		SHADER_PARAMETER(float, Fin)
 		SHADER_PARAMETER(float, Temps)
+		SHADER_PARAMETER(float, Trou)
 		SHADER_PARAMETER(FVector4f, Saison)
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -291,6 +292,8 @@ struct FNuageSimu
 	int32 N = 0, Nz = 0, Mer = 0, Frotte = 0, Bords = 0, TaillePression = 0;
 	bool bTerre = false;      // le sol a sa propre temperature et se faconne : le bac a sable
 	float Dx = 0.f, Corio = 0.f, Vmax = 0.f;
+	/** L'horizon lointain : le meme air sur des mailles de 600 m, tout autour, avance et dessine avec celui-ci. */
+	TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> Lointain;
 	FNuageScene Scene;
 	TArray<FNiveau> Niveaux;
 	TArray<float> Etat0, Prof0, Niv0, Surf0, Bruit0;
@@ -324,7 +327,7 @@ struct FNuageSimu
 		if (!FFileHelper::LoadFileToArray(Grain, *FPaths::Combine(Dossier, TEXT("bruit.raw"))) || Grain.Num() != 16 * 97 * 97 * 97) return false;
 		Bruit0.SetNumUninitialized(4 * 97 * 97 * 97); FMemory::Memcpy(Bruit0.GetData(), Grain.GetData(), Grain.Num());
 		FMemory::Memzero(&Base, sizeof(Base)); Base.p_n = N; Base.p_nz = Nz; Base.p_o_sol = Niveaux[0].Sol; Base.p_vue = FVector3f(Scene.Seuil_Vue, Scene.Opacite / .15f, Scene.Voile > 0.f ? (Scene.Voile - Scene.Base) / Scene.Dx : 1e6f);      // shortcut: couches egales ; passer par couche() si une scene a etages les etire
-		 Base.p_repere = FVector2f(Scene.Fx, Scene.Fy); Base.p_etire = Scene.Etire; Base.p_etire_z = Scene.Etire_Z; Base.p_frein = Scene.Frein; Base.p_rayon = FVector2f(Scene.Rayon_Haut, Scene.Rayon_Bas); Base.p_rappel = Scene.Rappel; Base.p_suivi = Scene.Suivi;
+		 Base.p_repere = Heures.Repere = FVector2f(Scene.Fx, Scene.Fy); Base.p_etire = Scene.Etire; Base.p_etire_z = Scene.Etire_Z; Base.p_frein = Scene.Frein; Base.p_rayon = FVector2f(Scene.Rayon_Haut, Scene.Rayon_Bas); Base.p_rappel = Scene.Rappel; Base.p_suivi = Scene.Suivi;
 		Dx = Base.p_dx = Scene.Dx; Base.p_t00 = Scene.T00; Base.p_force = Scene.Force; Base.p_seuil = Scene.Seuil; Base.p_echelle = Scene.Echelle; Base.p_Tmer = Scene.Tmer; Corio = Scene.Corio; Vmax = Scene.Vmax;
 		return bBon && (bGabarit || Etat0.Num() == 7 * T);
 	}
@@ -342,7 +345,7 @@ struct FNuageSimu
 	double Relais(double Dt) const { return FMath::Max(Mer ? 240. : Scene.Etire_Z > 0.f ? 8. : 25., 8. * Dt); }      // s : les bourgeons suivent l'air, puis repartent avant d'etre trop etires ; bien plus vite dans une tornade, bien moins dans un cyclone, ou c'est en s'etirant quatre minutes qu'ils dessinent ses spirales ; a dix minutes, vus de pres, ils cassaient en eclats. Jamais moins de huit pas : voir relais() dans Montre.ush
 
 	/** Meme nuage, autres mailles : l'etat, l'heure et les reglages d'une simulation en cours, au moment ou celle-ci prend la suite. */
-	void Reprend(TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> V) { Heures = V->Lis(); Scene.Formation = V->Scene.Formation; Vieux = V; }
+	void Reprend(TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> V) { Heures = V->Lis(); Lointain = V->Lointain; Scene.Formation = V->Scene.Formation; Vieux = V; }
 
 	/** Le bac a sable a change : pris en compte entre deux pas de temps. */
 	void Faconne(TSharedPtr<FNuageModele, ESPMode::ThreadSafe> M) { Modele = M; bVisuel = true; }
@@ -354,6 +357,7 @@ struct FNuageSimu
 	void Avance(FRHICommandListImmediate& RHICmdList, double Horloge, bool bVite, FIntVector Camera, FVector3f Soleil, const FNuageRegard& R)
 	{
 		EcartVoulu = R.Ecart; Base.p_sonde = Camera; Base.p_soleil = Soleil; Base.p_chauffe = FMath::Clamp(R.Jour / FMath::Max(FMath::Sin(FMath::DegreesToRadians(Scene.Haut)), .15f), 0.f, 2.5f); if (bTerre) { Base.p_chauffe = 1.f; Base.p_diffus = 1000.f * FMath::Pow(R.Jour, 1.1f); }      // le soleil du menu chauffe le sol autant qu'il l'eclaire ; la nuit, plus rien
+		if (Lointain) { FNuageRegard L = R; L.Vers = L.VersLoin = L.Science.Vers = nullptr; const FHeures H = Lointain->Lis(); Lointain->Avance(RHICmdList, FMath::Min(Horloge, H.Apres), H.Apres < Lointain->Scene.Formation * 60., FIntVector(-1), Soleil, L); }
 		FRDGBuilder G(RHICmdList);
 		if (!Tampons[ETAT]) Prepare(G);
 		if (bAttend && Lecture->IsReady())
@@ -394,7 +398,8 @@ struct FNuageSimu
 		FSouvenir A{ Vues[1 - Heures.Cible], Chemins[1 - Heures.Cible], Peaux[1 - Heures.Cible], Heures.Avant }, B{ Vues[Heures.Cible], Chemins[Heures.Cible], Peaux[Heures.Cible], Heures.Apres };
 		if (Horloge < Heures.Avant) for (int32 I = Souvenirs.Num() - 2; I >= 0; --I) if (Souvenirs[I].Heure <= Horloge || I == 0) { A = Souvenirs[I]; B = Souvenirs[I + 1]; break; }      // on est revenu en arriere
 		const float Entre = B.Heure > A.Heure ? FMath::Clamp((Horloge - A.Heure) / (B.Heure - A.Heure), 0., 1.) : 1.f;
-		const FRDGTextureRef Nuage = Melange(G, A.Vue, B.Vue, Entre, FIntVector(N, N, Nz), Image), Air = Melange(G, A.Chemin, B.Chemin, Entre, FIntVector(N / 2, N / 2, Nz / 2 * 3), ImageGlisse), Fine = Scene.Fin > 0.f ? Melange(G, A.Peau, B.Peau, Entre, FIntVector(2 * N, 2 * N, 2 * Nz), nullptr) : Nuage;
+		const FRDGTextureRef Nuage = Melange(G, A.Vue, B.Vue, Entre, FIntVector(N, N, Nz), Image), Air = Melange(G, A.Chemin, B.Chemin, Entre, FIntVector(N / 2, N / 2, Nz / 2 * 3), ImageGlisse), Fine = Scene.Fin > 0.f ? Melange(G, A.Peau, B.Peau, Entre, FIntVector(2 * N, 2 * N, 2 * Nz), nullptr, PF_R16F) : Nuage;
+		if (!Image) { Vu = G.ConvertToExternalTexture(Nuage); VuAir = G.ConvertToExternalTexture(Air); }      // un horizon lointain : c'est le domaine du milieu qui le dessine
 		if (R.Vers && R.VersLoin && R.Ecran.X > 1 && R.Ecran.Y > 1) Peint(G, R, Nuage, Air, Fine);
 		if (R.Science.Vers && R.Science.Ecran.X > 1 && R.Science.Ecran.Y > 1 && DerniereLoin) Coupe(G, R); else Mesures[0] = Mesures[1] = nullptr;
 		G.Execute(); Vieux.Reset();
@@ -405,7 +410,7 @@ private:
 	TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> Vieux;      // la grille d'avant, jusqu'a ce que Prepare() l'ait reprise
 	float Ecart = 0.f, EcartVoulu = 0.f;      // degres deja ajoutes a l'air par la saison, et ceux qu'il faut
 	TRefCountPtr<FRDGPooledBuffer> Tampons[NB_TAMPONS];
-	TRefCountPtr<IPooledRenderTarget> Vues[2], Chemins[2], Peaux[2], Mesures[2], TextureBruit, Derniere, DerniereLoin;      // Derniere : l'image complete d'avant, vue depuis Ancien, et ses distances
+	TRefCountPtr<IPooledRenderTarget> Vues[2], Chemins[2], Peaux[2], Mesures[2], TextureBruit, Derniere, DerniereLoin, Vu, VuAir;      // Derniere : l'image complete d'avant, vue depuis Ancien, et ses distances
 	/** Les images deja montrees, pour pouvoir remonter le temps. */
 	struct FSouvenir { TRefCountPtr<IPooledRenderTarget> Vue, Chemin, Peau; double Heure = 0.; };
 	TArray<FSouvenir> Souvenirs;
@@ -434,7 +439,7 @@ private:
 	void Retient()
 	{
 		Souvenirs.Add(FSouvenir{ Vues[Heures.Cible], Chemins[Heures.Cible], Peaux[Heures.Cible], Heures.Apres });
-		const int32 Plein = FMath::Clamp(int32(1.2e9 / ((Scene.Fin > 0.f ? 26. : 10.) * N * N * Nz)), 4, 200);
+		const int32 Plein = FMath::Clamp(int32((Image ? 1.2e9 : .3e9) / ((Scene.Fin > 0.f ? 26. : 10.) * N * N * Nz)), 4, 200);
 		if (Souvenirs.Num() > Plein)
 		{
 			int32 Pire = 1; double Moins = 1e30; for (int32 I = 1; I < Souvenirs.Num() - 1; ++I) { const double E = (Souvenirs[I + 1].Heure - Souvenirs[I - 1].Heure) / (Heures.Apres - Souvenirs[I].Heure + 60.); if (E < Moins) { Moins = E; Pire = I; } }
@@ -544,7 +549,7 @@ private:
 
 		FRDGBufferRef B = G.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(float), Bruit0.Num()), TEXT("NuagesBruit"));
 		G.QueueBufferUpload(B, Bruit0.GetData(), 4ull * Bruit0.Num());
-		const FRDGTextureRef Bruit3D = Dessine(G, ENoyau::BRUIT, FIntVector(97), B); Copie(G, Bruit3D, ImageBruit, FIntVector(97));
+		const FRDGTextureRef Bruit3D = Dessine(G, ENoyau::BRUIT, FIntVector(97), B); if (ImageBruit) Copie(G, Bruit3D, ImageBruit, FIntVector(97));
 		TextureBruit = G.ConvertToExternalTexture(Dessine(G, ENoyau::BRUIT, FIntVector(97), B, PF_R8G8B8A8));      // le dessin des nuages le lit des centaines de fois par pixel : deux fois plus leger, il tient mieux dans le cache
 		if (Vieux) Herite(G);
 		if (Scene.Fin > 0.f)                                              // la peau part de la grille
@@ -625,10 +630,10 @@ private:
 		AddCopyTexturePass(G, De, RegisterExternalTexture(G, Vers->TextureRHI, TEXT("NuagesVue")), Info);
 	}
 
-	FRDGTextureRef Melange(FRDGBuilder& G, const TRefCountPtr<IPooledRenderTarget>& Avant, const TRefCountPtr<IPooledRenderTarget>& Apres, float Entre, FIntVector Taille, FTextureResource* Vers)
+	FRDGTextureRef Melange(FRDGBuilder& G, const TRefCountPtr<IPooledRenderTarget>& Avant, const TRefCountPtr<IPooledRenderTarget>& Apres, float Entre, FIntVector Taille, FTextureResource* Vers, EPixelFormat Format = PF_FloatRGBA)
 	{
 		const FIntVector Bord(Taille.X + 1, Taille.Y + 1, Taille.Z);      // la premiere maille est recopiee au bout : le domaine se repete sans couture
-		FRDGTextureRef T = Vierge(G, Bord, Vers ? PF_FloatRGBA : PF_R16F);
+		FRDGTextureRef T = Vierge(G, Bord, Format);
 		FReglages* P = G.AllocParameters<FReglages>(); *P = Base; P->p_m = Taille.X; P->p_h_ = Entre; P->ima = G.RegisterExternalTexture(Avant); P->imb = G.RegisterExternalTexture(Apres); P->image = G.CreateUAV(T);
 		Lance(G, ENoyau::MELANGE, P, ParQuatre(Bord)); if (Vers) Copie(G, T, Vers, Bord); return T;
 	}
@@ -639,19 +644,22 @@ private:
 		auto Toile = [&G](FIntPoint T) { return G.CreateTexture(FRDGTextureDesc::Create2D(T, PF_FloatRGBA, FClearValueBinding::None, TexCreate_UAV | TexCreate_ShaderResource), TEXT("NuagesVue")); };
 		static const FIntPoint Ordre[4] = { FIntPoint(0, 0), FIntPoint(1, 1), FIntPoint(1, 0), FIntPoint(0, 1) };
 		const FIntPoint Demi(R.Ecran.X / 2, R.Ecran.Y / 2);
-		const FRDGTextureRef Neuf = Toile(Demi), NeufLoin = Toile(Demi), Plein = Toile(R.Ecran), PleinLoin = Toile(R.Ecran);
+		const bool bLoin = Lointain && Lointain->Vu && R.bNuage; const FRDGTextureRef Devant = Toile(Demi), DevantLoin = Toile(Demi), Neuf = bLoin ? Toile(Demi) : Devant, NeufLoin = bLoin ? Toile(Demi) : DevantLoin, Plein = Toile(R.Ecran), PleinLoin = Toile(R.Ecran);
 		const bool bReprend = Derniere && Ancien.Ecran == R.Ecran;
-		for (int32 Passe_ = 0; Passe_ < 2; ++Passe_)
+		for (int32 Passe_ : { 0, 2, 1 })
 		{
+			if (Passe_ == 2 && !bLoin) continue;
 			FNuageVueCS::FParameters* P = G.AllocParameters<FNuageVueCS::FParameters>(); FMemory::Memzero(P, sizeof(*P));
 			P->Lisse = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI(); P->Ecran = R.Ecran; P->Decal = Ordre[NumeroVue % 4];
 			P->Oeil = R.Oeil; P->Avant = R.Avant; P->Droite = R.Droite; P->Haut = R.Haut; P->Champ = R.Champ;
-			if (Passe_ == 0)
+			if (Passe_ != 1)
 			{
-				P->Im = Nuage; P->Gl = Air; P->Br = G.RegisterExternalTexture(TextureBruit); P->Fi = Fine; P->Relief = G.CreateSRV(FRDGBufferSRVDesc(G.RegisterExternalBuffer(Tampons[RELIEF]))); P->ReliefN = ReliefN; P->ReliefMax = ReliefMax; P->Marques = G.CreateSRV(FRDGBufferSRVDesc(G.RegisterExternalBuffer(Tampons[MARQUES]))); P->MarquesN = R.bMarques ? NbMarques : 0; P->Cache = R.bNuage ? 0 : 1; P->Fin = Scene.Fin; P->Sortie = G.CreateUAV(Neuf); P->SortieLoin = G.CreateUAV(NeufLoin);
-				P->Taille = FVector3f(Cote(), Cote(), Hauteur()); P->Mailles = FVector3f(N, N, Nz); P->Derive = R.Derive; P->Forme = FVector3f(Scene.Base, Scene.Tuiles, Scene.Epaisseur); P->Aspect = FVector3f(R.Aspect.X, R.Aspect.Y, R.Aspect.Z);
+				const FNuageSimu& S = Passe_ == 2 ? *Lointain : *this; const FNuageScene& Q = S.Scene;
+				P->Im = Nuage; P->Gl = Air; P->Br = G.RegisterExternalTexture(TextureBruit); P->Fi = Fine; P->Relief = G.CreateSRV(FRDGBufferSRVDesc(G.RegisterExternalBuffer(Tampons[RELIEF]))); P->ReliefN = ReliefN; P->ReliefMax = ReliefMax; P->Marques = G.CreateSRV(FRDGBufferSRVDesc(G.RegisterExternalBuffer(Tampons[MARQUES]))); P->MarquesN = R.bMarques ? NbMarques : 0; P->Cache = R.bNuage ? 0 : 1; P->Fin = Q.Fin; P->Sortie = G.CreateUAV(Passe_ == 2 ? Neuf : Devant); P->SortieLoin = G.CreateUAV(Passe_ == 2 ? NeufLoin : DevantLoin);
+				P->Taille = FVector3f(S.Cote(), S.Cote(), S.Hauteur()); P->Mailles = FVector3f(S.N, S.N, S.Nz); P->Derive = R.Derive; P->Forme = FVector3f(Q.Base, Q.Tuiles, Q.Epaisseur); P->Aspect = FVector3f(R.Aspect.X, R.Aspect.Y, R.Aspect.Z);
 				P->Soleil = R.Soleil; P->CoulSoleil = R.CoulSoleil; P->CoulHaut = R.CoulHaut; P->CoulCiel = R.CoulCiel;
-				P->EclairLieu = R.EclairLieu; P->EclairBout = R.EclairBout; P->EclairCouleur = R.EclairCouleur; P->Bourgeons = R.Bourgeons; P->Vapeur = R.Aspect.W; P->Voile = Scene.Voile; P->Etire = Scene.Etire; P->EtireZ = Scene.Etire_Z; P->Temps = R.Temps; P->Saison = R.Sol;
+				P->EclairLieu = R.EclairLieu; P->EclairBout = R.EclairBout; P->EclairCouleur = R.EclairCouleur; P->Bourgeons = R.Bourgeons; P->Vapeur = R.Aspect.W; P->Voile = Q.Voile; P->Etire = Q.Etire; P->EtireZ = Q.Etire_Z; P->Temps = R.Temps; P->Saison = R.Sol;
+				if (Passe_ == 2) { P->Im = P->Fi = G.RegisterExternalTexture(Lointain->Vu); P->Gl = G.RegisterExternalTexture(Lointain->VuAir); P->Neuf = Devant; P->NeufLoin = DevantLoin; P->Trou = Cote(); P->Derive = R.Glisse; P->Aspect = FVector3f(Q.Relief, Q.Opacite, Q.Flou); P->Bourgeons = Q.Bourgeons; P->Vapeur = Q.Vapeur; P->EclairCouleur = FVector3f::ZeroVector; }
 			}
 			else
 			{
@@ -659,7 +667,7 @@ private:
 				P->VieilOeil = Ancien.Oeil; P->VieilAvant = Ancien.Avant; P->VieilDroite = Ancien.Droite; P->VieilHaut = Ancien.Haut; P->VieuxChamp = Ancien.Champ;
 			}
 			FNuageVueCS::FPermutationDomain Choix; Choix.Set<FNuageVueCS::FPasse>(Passe_);
-			TShaderMapRef<FNuageVueCS> Shader(GetGlobalShaderMap(GMaxRHIFeatureLevel), Choix); const FIntPoint T = Passe_ == 0 ? Demi : R.Ecran;
+			TShaderMapRef<FNuageVueCS> Shader(GetGlobalShaderMap(GMaxRHIFeatureLevel), Choix); const FIntPoint T = Passe_ != 1 ? Demi : R.Ecran;
 			FComputeShaderUtils::AddPass(G, RDG_EVENT_NAME("NuagesDessin %d", Passe_), Shader, P, FIntVector(FMath::DivideAndRoundUp(T.X, 8), FMath::DivideAndRoundUp(T.Y, 8), 1));
 		}
 		Derniere = G.ConvertToExternalTexture(Plein); DerniereLoin = G.ConvertToExternalTexture(PleinLoin); Ancien = R; ++NumeroVue;

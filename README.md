@@ -128,6 +128,8 @@ L'arcus et le nuage-mur ne sont pas dessinés. La pluie refroidit l'air et le ch
 
 La scène « Passage du front » laisse la caméra posée au sol (`pose=1` dans `catalogue.py`) : l'étagère arrive, la rafale souffle, la température chute, puis la pluie tombe.
 
+La scène « Supercellule à tornade » ne pose aucun tourbillon. Son vent tourne sur les 800 premiers mètres (`TOURNANT`), comme sous les supercellules à tornade mesurées par la campagne VORTEX2 (Coffer et Parker, 2017). À l'installation, l'orage entier vit d'abord sur des mailles larges. Le calcul relève chaque tourbillon qui descend près du sol, sous une ascendance et hors de la pluie (`guette` dans `exporte.py`). Il resserre ensuite ses mailles à 41 m sur les cinq meilleurs, trois minutes chacun, et ouvre la scène sur le plus fort (`chasse`). La tornade touche terre ou avorte : rien ne la force.
+
 La supercellule existe en trois airs de départ : classique, sèche (peu de pluie, base haute) et noyée (pluie partout, dessous bleu-vert). Seuls l'humidité, la stabilité et le vent changent.
 
 Avec les mêmes réglages, un lenticulaire sort lisse et feuilleté, une tour d'orage en chou-fleur. Il reste des réglages d'aspect par scène pour les couches minces (`vapeur`, `relief`, `bourgeons` dans `catalogue.py`).
@@ -139,9 +141,11 @@ La lumière qui rebondit dans le nuage suit une formule rapide, calée sur un la
 Le son du vent est calculé en direct à partir du vent du nuage, jamais de tes déplacements. Huit sources entourent la tête : les rafales passent de l'une à l'autre, le souffle monte, puis les obstacles hurlent et sifflent de plus en plus haut. Une tornade gronde du côté où elle se trouve, jusqu'à quelques kilomètres. Au casque, on entend bien d'où ça vient.
 `python3 unreal/ecoute.py` écrit ces sons et des formes d'éclairs dans `unreal/apercu`, sans Unreal et avec le même code.
 
+**L'horizon lointain.** Un orage est calculé en détail sur une cinquantaine de kilomètres. Autour, un second calcul prend le même air sur 120 km, avec des mailles de 625 m, et avance en même temps (`lointain` dans `exporte.py`, un fichier `.loin.bin` par scène). Ses orages naissent d'où l'air le permet, sous des taches de sol chaud posées au hasard. Le jeu répète ce domaine trois fois dans chaque sens, soit 180 km de vue. Les cumulus et les couches, eux, se répètent jusqu'à l'horizon. La Terre est ronde : à 200 km, les 3 premiers kilomètres d'un orage sont cachés. Limites : les nuages lointains ne font ni éclair ni ombre au sol, et ce qui passe d'un domaine à l'autre ne s'y retrouve pas.
+
 Lumière : rayons entre les nuages, bases plus rouges que les sommets au couchant, liserés à contre-jour, arc-en-ciel à 42° dans la pluie (dans le ciel seulement, pas sous l'horizon), halo à 22° dans la glace, éclairs vus à travers le nuage.
 `python3 unreal/apercu.py orage 30 144` (scène, minutes, mailles) montre une scène sans Unreal, avec exactement ces shaders, et mesure le grain.
-Tonnerres, pluie et grêle sont de vrais enregistrements CC0 (`unreal/sons/SOURCES.md`). Pour en mettre d'autres, pose un `.wav` du même nom dans `unreal/sons/` (`tonnerre_proche`, `tonnerre_roulement`, `tonnerre_sec`, `pluie`, `grele`) et lance `python3 unreal/bruitages.py`.
+Tonnerres, pluie et grêle sont de vrais enregistrements, libres de droits (`unreal/sons/SOURCES.md` dit d'où ils viennent et comment en ajouter). Chaque éclair en joue un entier, choisi selon sa distance. Rien n'est écrêté : un limiteur baisse le volume quand tout s'additionne. Le menu règle à part « Son », « Tonnerre » et « Vent ».
 
 Le soleil du menu chauffe aussi le sol des scènes qui en vivent (cumulus, congestus, cumulonimbus, tornade) : la nuit, les cumulus ne sont plus nourris. Au-delà de 20 m/s au ras du sol, le vent calculé soulève la poussière, et les ascendances la portent plus haut.
 

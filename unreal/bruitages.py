@@ -22,7 +22,9 @@ def sons():
     from scipy.signal import butter, sosfilt
     g = sosfilt(butter(2, 220, "high", fs=44100, output="sos"), lit_son("grele", stereo=True), axis=0); ecrit_son(boucle(g / g.std() * .13, 44100), os.path.join(d, "son_grele.wav"), 44100)
     p = sosfilt(butter(2, 90, "high", fs=44100, output="sos"), lit_son("pluie")); m = len(p) // 2; ecrit_son(boucle(np.stack([p[:m], p[m:2 * m]], 1) / p.std() * .16, 44100), os.path.join(d, "son_pluie.wav"), 44100)      # deux moments du meme enregistrement, un par oreille
-    for n in ("proche", "roulement", "sec"): ecrit_son(np.stack([sosfilt(butter(2, 24, "high", fs=44100, output="sos"), lit_son("tonnerre_" + n))] * 2, 1) * .95, os.path.join(d, f"son_tonnerre_{n}.wav"), 44100)      # tels quels : Son.h les decoupe et les place
+    for f in glob.glob(os.path.join(d, "son_tonnerre_*.wav")): os.remove(f)
+    for f in sorted(glob.glob(os.path.join(ICI, "sons/sources/tonnerre_*.wav"))):      # entiers : seulement mis au meme niveau, le tiers de seconde le plus fort a -11 dB, sans depasser la pleine echelle
+        x = sosfilt(butter(2, 24, "high", fs=44100, output="sos"), lit_son(os.path.basename(f)[:-4])); fort = np.sqrt(np.convolve(x**2, np.ones(13230) / 13230, "valid")[::441].max()); ecrit_son(np.stack([x * min(.28 / fort, .98 / abs(x).max())] * 2, 1), os.path.join(d, "son_" + os.path.basename(f)), 44100)
     for f in glob.glob(os.path.join(ICI, "sons/*.wav")): shutil.copy2(f, os.path.join(d, "son_" + os.path.basename(f)))      # un .wav a toi, du meme nom, passe devant : tonnerre_sec.wav, pluie.wav...
 
 

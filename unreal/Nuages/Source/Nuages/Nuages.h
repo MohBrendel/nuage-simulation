@@ -83,6 +83,7 @@ struct FNuageObjet
 struct FNuageRegard
 {
 	FVector3f Oeil = FVector3f::ZeroVector, Avant = FVector3f::ZeroVector, Droite = FVector3f::ZeroVector, Haut = FVector3f::ZeroVector, Derive = FVector3f::ZeroVector, Soleil = FVector3f::ZeroVector, CoulSoleil = FVector3f::ZeroVector, CoulHaut = FVector3f::ZeroVector, CoulCiel = FVector3f::ZeroVector, EclairLieu = FVector3f::ZeroVector, EclairBout = FVector3f::ZeroVector, EclairCouleur = FVector3f::ZeroVector;
+	FVector3f Glisse = FVector3f::ZeroVector;           // chemin de l'horizon lointain dans le repere du domaine detaille, qui suit son orage (m)
 	FVector2f Champ = FVector2f(1.f, 1.f);
 	FIntPoint Ecran = FIntPoint(0, 0);
 	float Bourgeons = 1.f, Temps = 0.f, Jour = 0.f;      // Jour : sinus de la hauteur du soleil
@@ -201,6 +202,13 @@ public:
 	/** Volume du vent, de la pluie, de la grele et du tonnerre. 0 = muet. */
 	UPROPERTY(EditAnywhere, Category = "Nuages", meta = (ClampMin = "0", ClampMax = "2"))
 	float Son = 1.f;
+
+	/** Part du vent et du tonnerre dans ce qu'on entend, de 0 a 2. */
+	UPROPERTY(EditAnywhere, Category = "Nuages", meta = (ClampMin = "0", ClampMax = "2"))
+	float SonVent = 1.f;
+
+	UPROPERTY(EditAnywhere, Category = "Nuages", meta = (ClampMin = "0", ClampMax = "2"))
+	float SonTonnerre = 1.f;
 
 	/** Nombre d'eclairs, par rapport a ce que donne la simulation. 0 = aucun. */
 	UPROPERTY(EditAnywhere, Category = "Nuages", meta = (ClampMin = "0"))

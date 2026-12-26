@@ -130,6 +130,7 @@ void ANuages::ChangeScene(const FString& Cle)
 		if (GEngine) GEngine->AddOnScreenDebugMessage(1, 30.f, FColor::Red, FString::Printf(TEXT("Scène illisible : %s"), *Cle));
 		return;
 	}
+	if (TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> L = MakeShared<FNuageSimu, ESPMode::ThreadSafe>(); FPaths::FileExists(FPaths::Combine(NuagesDonnees(), Cle + TEXT(".loin.bin"))) && L->Charge(NuagesDonnees(), Cle + TEXT(".loin"))) S->Lointain = L;
 	Simu = S; Regard = FNuageRegard(); Installe();
 	const FNuageScene& R = S->Scene; Finesse = 100; Finesses = { 100 }; for (int32 Part : { 125, 150, 200 }) if (FPaths::FileExists(FPaths::Combine(NuagesDonnees(), FString::Printf(TEXT("%s.%d.bin"), *Cle, Part)))) Finesses.Add(Part);
 	HautSoleil = R.Haut; CapSoleil = R.Azimut; Vitesse = Allure = R.Vitesse; bRecule = false; EclairVoulu = Suite = -1; Coeur = FVector3f::ZeroVector; Etage = FVector2f(0.f, 0.f); VitesseVol = FMath::Max(120.f, .04f * FMath::Sqrt(R.Cx * R.Cx + R.Cy * R.Cy)); bPlace = true; Science.Altitude = R.Base + .3f * S->Hauteur(); Science.Position = 0.f;
@@ -155,18 +156,20 @@ void ANuages::Installe()
 
 	const FNuageScene& R = S->Scene;
 	const float Cote = S->Cote(), Haut = S->Hauteur();
-	auto Accorde = [&](UMaterialInstanceDynamic* V)
+	auto Accorde = [&](UMaterialInstanceDynamic* V, const FNuageSimu& De)
 	{
-		V->SetVectorParameterValue(TEXT("Taille"), FLinearColor(Cote, Cote, Haut)); V->SetVectorParameterValue(TEXT("Mailles"), FLinearColor(S->N, S->N, S->Nz));
-		V->SetScalarParameterValue(TEXT("Etire"), R.Etire); V->SetScalarParameterValue(TEXT("EtireZ"), R.Etire_Z); V->SetVectorParameterValue(TEXT("Forme"), FLinearColor(R.Base, R.Tuiles, R.Epaisseur)); V->SetVectorParameterValue(TEXT("Aspect"), FLinearColor(R.Relief, R.Opacite, R.Flou));
+		const float Cote_ = De.Cote(); const FNuageScene& Q = De.Scene;
+		V->SetVectorParameterValue(TEXT("Taille"), FLinearColor(Cote_, Cote_, De.Hauteur())); V->SetVectorParameterValue(TEXT("Mailles"), FLinearColor(De.N, De.N, De.Nz));
+		V->SetScalarParameterValue(TEXT("Etire"), Q.Etire); V->SetScalarParameterValue(TEXT("EtireZ"), Q.Etire_Z); V->SetVectorParameterValue(TEXT("Forme"), FLinearColor(Q.Base, Q.Tuiles, Q.Epaisseur)); V->SetVectorParameterValue(TEXT("Aspect"), FLinearColor(Q.Relief, Q.Opacite, Q.Flou));
 		return V;
 	};
-	Vue = Accorde(UMaterialInstanceDynamic::Create(Matiere, this)); Regard.Bourgeons = Bourgeons * R.Bourgeons; Vue->SetScalarParameterValue(TEXT("Vapeur"), R.Vapeur); VueOmbre = MatiereOmbre ? Accorde(UMaterialInstanceDynamic::Create(MatiereOmbre, this)) : nullptr;
+	const FNuageSimu& Large = S->Lointain ? *S->Lointain : *S;      // la boite ou l'image se pose va jusqu'a l'horizon
+	Vue = Accorde(UMaterialInstanceDynamic::Create(Matiere, this), Large); Regard.Bourgeons = Bourgeons * R.Bourgeons; Vue->SetScalarParameterValue(TEXT("Vapeur"), R.Vapeur); VueOmbre = MatiereOmbre ? Accorde(UMaterialInstanceDynamic::Create(MatiereOmbre, this), *S) : nullptr;
 	Boite->SetStaticMesh(Cube); Boite->SetMaterial(0, Vue);
-	const float Bas = R.Base < 3000.f ? 0.f : R.Base, Dessus = R.Base + Haut;      // comme NuageBas dans Rendu.ush
-	Boite->SetWorldScale3D(FVector(Cote * R.Tuiles, Cote * R.Tuiles, Dessus - Bas)); Boite->SetWorldLocation(FVector(0., 0., (Bas + Dessus) * 50.));      // le cube d'Unreal fait 1 m
-	if (VueSol) Accorde(VueSol)->SetScalarParameterValue(TEXT("Mer"), S->Mer ? 1.f : 0.f);
-	Plancher = R.Base; Plafond = Dessus; Demi = .5f * Cote;
+	const float Bas = Large.Scene.Base < 3000.f ? 0.f : Large.Scene.Base, Sommet = Large.Scene.Base + Large.Hauteur(), Etendue = Large.Cote() * Large.Scene.Tuiles;      // comme NuageBas dans Rendu.ush
+	Boite->SetWorldScale3D(FVector(Etendue, Etendue, Sommet - Bas)); Boite->SetWorldLocation(FVector(0., 0., (Bas + Sommet) * 50.));      // le cube d'Unreal fait 1 m
+	if (VueSol) Accorde(VueSol, *S)->SetScalarParameterValue(TEXT("Mer"), S->Mer ? 1.f : 0.f);
+	Plancher = R.Base; Plafond = R.Base + Haut; Demi = .5f * Cote;
 }
 
 /** Places toutes pretes autour du nuage : sa scene, pres, dessous, dedans, au-dessus, loin, tres loin (pour ce qui se passe au-dessus de l'orage). */
@@ -276,6 +279,7 @@ void ANuages::Tick(float Duree)
 	float Voulue = bRecule ? -Vitesse : Vitesse; if (!bRecule && H.Reste > 0. && Horloge >= H.Avant) Voulue = FMath::Min(Voulue, float((H.Apres - Horloge) / H.Reste));
 	Allure = FMath::Lerp(Allure, Voulue, FMath::Min(Duree * 6.f, 1.f)); Horloge = bVite ? H.Apres : FMath::Clamp(Horloge + Duree * Allure, FMath::Min(H.Debut, H.Apres), H.Apres);
 	if (R.Pose > 0.f && !bVite && Joueur) { const FVector D = FVector(-H.Repere.X, H.Repere.Y, 0.) * (Horloge - Avant); Trajet = Trajet + D; Joueur->SetActorLocation(Joueur->GetActorLocation() + D * 100.); }      // le domaine suit l'orage : qui reste pose au sol y recule d'autant
+	if (Simu->Lointain) { Regard.Glisse.X += (Simu->Lointain->Scene.Fx - H.Repere.X) * float(Horloge - Avant); Regard.Glisse.Y += (H.Repere.Y - Simu->Lointain->Scene.Fy) * float(Horloge - Avant); }
 	Tourne(bRecule ? -Duree : Duree, Horloge - Avant); Regard.Duree = Duree;
 	Vue->SetScalarParameterValue(TEXT("Temps"), FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.));
 	Regard.Temps = FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.);

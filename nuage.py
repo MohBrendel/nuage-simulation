@@ -29,7 +29,8 @@ REGLAGES = dict(
     CHAINE            = 0,     # 1 : chaine de montagnes en travers du vent, au lieu d'un massif isole
     VENT              = 0,     # m/s   vent venu d'ailleurs (de gauche a droite) au-dessus de 1000 m. A 0, tout le vent nait de la convection
     CISAILLEMENT      = 0,     # m/s   ecart de vent entre le sol et 6 km. Au-dela de 20, un orage peut se mettre a tourner
-    VENT_TOURNE       = 0,     # 0 a 1 : le vent change aussi de direction dans les 2 premiers km. 1 = favorable aux tornades
+    VENT_TOURNE       = 0,     # 0 a 1,5 : le vent change aussi de direction pres du sol. 1 : supercellule
+    TOURNANT          = 2000,  # m     hauteur sur laquelle le vent tourne. Pres du sol (800), l'air qui entre dans l'orage tourne deja : c'est ce qui separe les orages a tornade des autres (Coffer et Parker 2017)
     MER               = None,  # degC  temperature de la mer. None : terre ferme. 26 et plus nourrit un cyclone
     PERTURBATION      = 0,     # m/s   large tourbillon deja present au depart. Un cyclone ne nait pas de rien, une tornade non plus
     TOURBILLON        = 100,   # km    rayon de ce tourbillon, avant reduction. 100 pour un cyclone, 2 sous un orage qui tourne
@@ -145,7 +146,7 @@ def position_soleil(heure, latitude, jour):
 
 def vent_de_base(c, z):
     """Vent a chaque altitude, vu depuis l'orage qui se deplace (sinon il sortirait du domaine), et vitesse de ce point de vue. Cisaillement en quart de cercle de Toy 2012."""
-    a = c.CISAILLEMENT / 31; bas = np.minimum(z, 2000) * np.pi / 4000
+    a = c.CISAILLEMENT / 31; bas = np.minimum(z, c.TOURNANT) * np.pi / 2 / c.TOURNANT
     u = a * (-8 * np.cos(bas) + 22 * np.clip((z - 2000) / 4000, 0, 1)); v = a * 8 * np.sin(bas) * c.VENT_TOURNE; F = np.zeros(2, np.float32)
     if a and c.MER is None and not c.RELIEF:                                                                 # l'orage suit le vent moyen, un peu a droite du cisaillement (Bunkers 2000)
         m = z < 6000; mu, mv = u[m].mean(), v[m].mean(); du, dv = np.interp(6000, z, u) - u[0], np.interp(6000, z, v) - v[0]; l = np.hypot(du, dv); F[:] = mu + 7.5 * min(a, 1) * dv / l, mv - 7.5 * min(a, 1) * du / l; u -= F[0]; v -= F[1]

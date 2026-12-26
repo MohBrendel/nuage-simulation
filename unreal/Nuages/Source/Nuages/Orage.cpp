@@ -54,8 +54,7 @@ void ANuages::Frappe(const FVector& Oeil, FVector2D Foyer, int32 Genre)
 		// Le tonnerre roule surtout le long du canal cache dans le nuage, bien plus long que celui qu'on voit
 		const std::vector<FBout> Cache = NuagesFoudre::Claque(Point(Origine), Point(Vise), false, 5.f, Graine + 9u, 500); Bouts.insert(Bouts.end(), Cache.begin(), Cache.end());
 		double Pres = 1e9; for (const FBout& B : Bouts) Pres = FMath::Min(Pres, (FVector(B.B.X, B.B.Y, B.B.Z) - Oreille).Size());
-		FHasard H(Graine + 3u); std::vector<std::pair<float, float>> Coups; float Quand = 0.f; for (int I = R->P.Coups > 0 ? R->P.Coups : 2 + int(H.Un() * 4.f); I > 0; --I) { Coups.push_back({ Quand, Coups.empty() ? 1.f : H.Entre(.45f, .9f) }); Quand += H.Entre(.04f, .11f); }
-		if (Pres < NuagesSon::PORTEE && Sons) R->Son = NuagesSon::Tonnerre(Bouts, Point(Oreille), Regarde, Coups, Force * R->P.Force, *Sons, Graine, R->Debut);
+		if (Pres < NuagesSon::PORTEE && Sons) R->Son = NuagesSon::Tonnerre(Bouts, Point(Oreille), Regarde, Force * R->P.Force, *Sons, Graine, R->Debut);
 		return R;
 	});
 }
@@ -103,7 +102,7 @@ void ANuages::Foudre(bool bVite)
 void ANuages::AllumeSon()
 {
 	Moteur = std::make_shared<NuagesSon::FMoteur>(uint32(FMath::Rand()) + 1u); auto Lit = [](const FString& Nom) { return NuagesSon::Charge(TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(FPaths::Combine(NuagesDonnees(), TEXT("son_") + Nom + TEXT(".wav"))))); };
-	Moteur->Pluie = Lit(TEXT("pluie")); Moteur->Grele = Lit(TEXT("grele")); Tonnerres = std::make_shared<NuagesSon::FTonnerres>(NuagesSon::FTonnerres{ Lit(TEXT("tonnerre_proche")), Lit(TEXT("tonnerre_roulement")), Lit(TEXT("tonnerre_sec")) });
+	Moteur->Pluie = Lit(TEXT("pluie")); Moteur->Grele = Lit(TEXT("grele")); Tonnerres = std::make_shared<NuagesSon::FTonnerres>([&](const std::string& Nom) { return Lit(FString(Nom.c_str())); });
 	Onde = NewObject<USoundWaveProcedural>(this); Onde->SetSampleRate(NuagesSon::TAUX); Onde->NumChannels = 2; Onde->Duration = 10000.f;      // la valeur par laquelle Unreal entend « sans fin »
 	Onde->OnSoundWaveProceduralUnderflow = FOnSoundWaveProceduralUnderflow::CreateLambda([M = Moteur](USoundWaveProcedural* W, int32 Voulus)      // appele par le fil du son
 	{
@@ -123,5 +122,5 @@ void ANuages::Ecoute(const FVector& Oeil, const FVector4f& Sonde, const FVector3
 	R.Regard = Camera ? FMath::DegreesToRadians(float(Camera->GetCameraRotation().Yaw)) : 0.f; R.Hauteur = Haut; R.Terre = Simu->Mer || Eau > .5f ? 0.f : 1.f;
 	// L'averse s'entend du sol qu'elle frappe, et en vol quand on est dedans. La neige, elle, ne fait pas de bruit : elle etouffe celui des autres
 	auto Fort = [Sol](float Dessous, float Ici, float Puissance) { return FMath::Min(FMath::Pow(FMath::Max(Dessous * Sol, .6f * Ici) / 20.f, Puissance), 1.6f) * .4f; };
-	R.Pluie = Fort(Sonde.Y, Tombe.X, .55f); R.Grele = Fort(Sonde.Z, Tombe.Y, .6f); R.Neige = Simu->Mer ? 0.f : 1.f - FMath::SmoothStep(-350.f, 150.f, Regard.Sol.X); R.Volume = Son; Moteur->Regle(R);      // boucles enregistrees a 20 mm/h
+	R.Pluie = Fort(Sonde.Y, Tombe.X, .55f); R.Grele = Fort(Sonde.Z, Tombe.Y, .6f); R.Neige = Simu->Mer ? 0.f : 1.f - FMath::SmoothStep(-350.f, 150.f, Regard.Sol.X); R.Volume = Son; R.Vent = SonVent; R.Tonnerre = SonTonnerre; Moteur->Regle(R);      // boucles enregistrees a 20 mm/h
 }

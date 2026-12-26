@@ -1,4 +1,4 @@
-// Dessine les nuages vus par la camera, en deux temps : un pixel sur quatre est calcule a chaque image, les autres sont repris de l'image d'avant, deplaces avec la camera.
+// Dessine les nuages vus par la camera, en trois temps : un pixel sur quatre est calcule a chaque image (passe 0, et passe 2 pour l'horizon lointain derriere), les autres sont repris de l'image d'avant, deplaces avec la camera (passe 1).
 #include "/Engine/Public/Platform.ush"
 #define Texture3DSampleLevel(T, S, u, l) T.SampleLevel(S, u, l)
 #include "/Plugin/Nuages/Rendu.ush"
@@ -16,7 +16,11 @@ RWTexture2D<float4> SortieLoin;                            // distance, en km
 
 float3 Regard(float2 pixel, float3 a, float3 dr, float3 h, float2 champ) { float2 q = (pixel + .5)/float2(Ecran)*2. - 1.; return normalize(a + dr*q.x*champ.x - h*q.y*champ.y); }
 
-#if PASSE == 0
+#if PASSE != 1
+#if PASSE == 2
+Texture2D<float4> Neuf;                                    // ce que la passe 0 vient de dessiner, et sa distance
+Texture2D<float4> NeufLoin;
+#endif
 Texture3D Im;
 Texture3D Gl;
 Texture3D Br;
@@ -47,6 +51,7 @@ float Etire;
 float EtireZ;
 float Fin;
 float Temps;
+float Trou;                                                // passe 2 : cote du domaine detaille, au milieu de l'horizon lointain
 float4 Saison;                                             // voir Sol.ush
 // Bac a sable. x : altitude du sol (m), y : eau, au-dela de .5
 float2 Terrain(float2 p) {
@@ -86,9 +91,23 @@ float4 Sol(FNuageVue v, float3 d, float t) {
 [numthreads(8, 8, 1)] void Dessine(uint3 id : SV_DispatchThreadID) {
   int2 p = int2(id.xy)*2 + Decal; if (any(p >= Ecran)) return;
   FNuageVue v; v.Taille = Taille; v.Mailles = Mailles; v.Derive = Derive; v.Base = Forme.x; v.Tuiles = Forme.y; v.Epaisseur = Forme.z; v.Relief = Aspect.x; v.Opacite = Aspect.y; v.Flou = Aspect.z; v.Vapeur = Vapeur; v.Voile = Voile; v.Etire = Etire; v.EtireZ = EtireZ; v.Soleil = Soleil;
-  v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Bourgeons = Bourgeons; v.Temps = Temps; v.Fin = Fin;
+  v.CoulSoleil = CoulSoleil; v.CoulHaut = CoulHaut; v.CoulCiel = CoulCiel; v.EclairLieu = EclairLieu; v.EclairBout = EclairBout; v.EclairCouleur = EclairCouleur; v.Bourgeons = Bourgeons; v.Temps = Temps; v.Fin = Fin; v.Rond = 7.848e-8; v.Trou = 0.; v.Debut = 0.;
   // shortcut: le sol plat et le relief du bac a sable arretent les rayons, pas les autres objets ; donner ici la profondeur de la scene quand il y en aura
-  float3 d = Regard(float2(p), Avant, Droite, Haut, Champ); float t1 = Butee(d); float loin = t1; float4 c = 0.; if (Cache < 1) c = NuageRend(Im, Lisse, Gl, Lisse, Br, Lisse, Fi, Lisse, v, Oeil, d, t1, loin); float4 g = Sol(v, d, t1); loin = lerp(loin, lerp(loin, t1, g.a), 1. - c.a); c += g*(1. - c.a); Sortie[id.xy] = c; SortieLoin[id.xy] = loin*.001;
+  float3 d = Regard(float2(p), Avant, Droite, Haut, Champ); float t1 = Butee(d);
+#if PASSE == 2
+  // L'horizon lointain est derriere le domaine detaille ; vu du dehors, il est aussi devant
+  float4 c = Neuf[id.xy], pres = 0., fond = 0.; float loin = NeufLoin[id.xy].x*1000.; v.Trou = Trou;
+  if (c.a < .97 && Cache < 1) {
+    float3 inv = NuageInverse(d); float2 a = (-.5*Trou - Oeil.xy)*inv.xy, b = (.5*Trou - Oeil.xy)*inv.xy, lo = min(a, b), hi = max(a, b); float entre = max(lo.x, lo.y), sort = min(hi.x, hi.y); bool touche = sort > max(entre, 0.); float lf = t1;
+    for (int k = 0; k < 2; k++) {
+      if (k == 0 && (!touche || entre <= 0.)) continue; v.Debut = k == 1 && touche ? lerp(max(entre, 0.), sort, .8) : 0.; float l = t1, bout = k == 0 ? min(lerp(entre, sort, .2), t1) : t1; float4 q = 0.; if (bout > v.Debut) q = NuageRend(Im, Lisse, Gl, Lisse, Br, Lisse, Im, Lisse, v, Oeil, d, bout, l); if (k == 0) pres = q; else { fond = q; lf = l; }
+    }
+    float4 r = c + fond*(1. - c.a); loin = c.a > .02 ? loin : lf; c = pres + r*(1. - pres.a);
+  }
+  Sortie[id.xy] = c; SortieLoin[id.xy] = loin*.001;
+#else
+  float loin = t1; float4 c = 0.; if (Cache < 1) c = NuageRend(Im, Lisse, Gl, Lisse, Br, Lisse, Fi, Lisse, v, Oeil, d, t1, loin); float4 g = Sol(v, d, t1); loin = lerp(loin, lerp(loin, t1, g.a), 1. - c.a); c += g*(1. - c.a); Sortie[id.xy] = c; SortieLoin[id.xy] = loin*.001;
+#endif
 }
 #else
 Texture2D<float4> Neuf;                                    // les pixels calcules cette fois, deux fois plus petite
