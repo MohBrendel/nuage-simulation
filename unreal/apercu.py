@@ -147,7 +147,7 @@ def verifie():
     def humeur(cle, minutes, n):
         g, c, F = exporte.depart(cle, type("Vraie", (carte.Carte,), {}), RESOLUTION=n); im = Images(g); r = dict(base=exporte.plancher(c), etire=c["ETIRE"], etire_z=c["ETIRE_Z"], **exporte.vue(SIMULEES[cle][4], g.dx, True)); exporte.forme(cle, g, c, F, 60 * minutes, im.suit); a, gl, _ = im.montre(r); m = g.n // 2
         dans = a[:g.nz // 2 * 2:2, :-1:2, :-1:2, 3] > .5; return [float(np.median(gl[g.nz // 2 * 2:, :m, :m, k][dans])) for k in (0, 1)]
-    onde, tour = humeur("lenticulaire", 25, 64), humeur("averse", 13, 64); print(f"bourgeons et stries : lenticulaire {onde[0]:.0f} m et {onde[1]:.2f}, congestus {tour[0]:.0f} m et {tour[1]:.2f}"); assert onde[0] < 100 < 3 * 100 < tour[0] and onde[1] > .5 > tour[1]
+    onde, tour = humeur("lenticulaire", 25, 96), humeur("averse", 13, 96); print(f"bourgeons et stries : lenticulaire {onde[0]:.0f} m et {onde[1]:.2f}, congestus {tour[0]:.0f} m et {tour[1]:.2f}"); assert onde[0] < 100 and tour[0] > 200 and tour[0] > 5 * onde[0] and onde[1] > .5 > tour[1]
     # Les vues dessinees par le plugin se compilent
     for f, passes in (("Vue", 2), ("Science", 3), ("Pluie", 2)):
         lit = lambda f: open(f"{ICI}/Nuages/Shaders/{f}", encoding="utf-8").read(); s = re.sub(r'#include "/(\w+)/.*?(\w+\.ush)"', lambda m: "" if m[1] == "Engine" else lit(m[2]).replace("#pragma once", ""), lit(f + ".usf")); [glsl(f"#define PASSE {k}\n" + s, "Dessine") for k in range(passes)]

@@ -322,6 +322,7 @@ private:
 
 	TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> Simu;
 	double Horloge = 0., ChargeVue = 0.;
+	FVector Trajet = FVector::ZeroVector;      // chemin de l'observateur pose au sol, dans le repere qui suit l'orage (m)
 	float Reserve = 0.f;
 	FNuageEclair Eclair, Prochain;      // Prochain : celui que Prepare calcule
 	TFuture<TSharedPtr<FNuageClaque, ESPMode::ThreadSafe>> Prepare;

@@ -43,7 +43,7 @@ def domes(n=96):
 
 
 # Reglages d'une scene, dans l'ordre ou Simu.h les lit
-FLOTTANTS = "dx t00 force seuil echelle Tmer corio vmax Fx Fy base tuiles epaisseur relief opacite flou seuil_vue bourgeons vent formation vitesse cx cy cz cap site haut azimut eclairs couvert vapeur etire etire_z creux frein suivi fin rayon_haut rayon_bas rappel voile heure".split()
+FLOTTANTS = "dx t00 force seuil echelle Tmer corio vmax Fx Fy base tuiles epaisseur relief opacite flou seuil_vue bourgeons vent formation vitesse cx cy cz cap site haut azimut eclairs couvert vapeur etire etire_z creux frein suivi fin rayon_haut rayon_bas rappel voile heure pose".split()
 DONNEES = os.path.join(ICI, "Nuages/Donnees")
 AVANCE, PRET = lambda part: None, 1.      # atelier.py y suit la formation du nuage, de 0 a 1 ; PRET : sa duree, en s
 
@@ -63,7 +63,7 @@ def vue(v, dx, fin=False, large=0., bas=0.):
     """large, bas : largeur du domaine et altitude de son plancher ; une couche se repete assez pour que son bord passe sous l'horizon."""
     v = {**COMMUN, **v}; (cx, cy, cz), (cap, site), (haut, azimut) = v["camera"], v["regard"], v["soleil"]
     tuiles = v["tuiles"] or 2 * int(np.ceil(max(30000, 13 * bas) / max(large, 1))) + 1
-    return dict(tuiles=tuiles, seuil_vue=v["seuil"], fin=float(fin), epaisseur=(3.5 if fin else 6) * dx, relief=v["relief"], opacite=v["opacite"], flou=v["flou"], vapeur=v["vapeur"], bourgeons=v["bourgeons"] * (.6 if fin else 1) * (dx / 150 if tuiles > 1 and dx < 60 else 1), vent=v.get("vent", 0), formation=v["formation"], vitesse=v["vitesse"], suivi=v["suivi"], voile=v["voile"], heure=v["heure"], cx=cx, cy=cy, cz=cz, cap=cap, site=site, haut=haut, azimut=azimut)
+    return dict(tuiles=tuiles, seuil_vue=v["seuil"], fin=float(fin), epaisseur=(3.5 if fin else 6) * dx, relief=v["relief"], opacite=v["opacite"], flou=v["flou"], vapeur=v["vapeur"], bourgeons=v["bourgeons"] * (.6 if fin else 1) * (dx / 150 if tuiles > 1 and dx < 60 else 1), vent=v.get("vent", 0), formation=v["formation"], vitesse=v["vitesse"], suivi=v["suivi"], voile=v["voile"], heure=v["heure"], pose=v["pose"], cx=cx, cy=cy, cz=cz, cap=cap, site=site, haut=haut, azimut=azimut)
 
 
 plancher = lambda c: float(c["SONDAGE"][0][0]) if c["SONDAGE"] else 0.      # altitude du bas du domaine
@@ -199,6 +199,8 @@ def verifie():
     assert mer[1] > mer[0], "un cyclone creux devrait pomper davantage la mer"
     # Changer de finesse en plein cyclone : la premiere pression, enorme, ne doit pas faire diverger les echanges avec la mer
     garde = np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n).copy(), np.frombuffer(g.profils.read(), np.float32).copy(), g.largeurs, g.epais, g.dx; b, c, F = depart("cyclone", type("Vraie", (carte.Carte,), {}), RESOLUTION=80, CREUX=1, ETIRE_Z=0); resserre(garde, b, np.zeros(2)); forme("cyclone", b, c, F, 120)
+    # L'air de la supercellule est celui de Weisman et Klemp : humide a 2 km, sec en haut. Sinon la pluie laisse un air froid trop sec, et la base monte au lieu de s'abaisser en nuage-mur
+    g, c, F = depart("supercellule", RESOLUTION=96); P = np.asarray(g.profils.a, np.float32).reshape(-1, g.nz + 2)[:, 1:-1]; z = (np.cumsum(g.epais) - .5 * g.epais) * g.dx; T = (P[9] + g.u["t00"]) * P[3]; hr = np.interp((2000, 5000, 11000), z, P[10] / nuage.qsat(T, 1e5 * P[3]**3.5)); print("supercellule : humidite a 2, 5 et 11 km :", *(f"{100 * x:.0f} %" for x in hr)); assert hr[0] > .85 and .65 < hr[1] < .85 and hr[2] < .4
     # Le pas de temps : trop long, la stratosphere d'une supercellule s'emballe en trois minutes, partout ou le vent est le plus fort. Simu.h prend le meme
     assert "FMath::Min(1.2f * Dx" in open(os.path.join(ICI, "Nuages/Source/Nuages/Simu.h"), encoding="utf-8").read(); g, c, F = depart("supercellule", type("Vraie", (carte.Carte,), {}), RESOLUTION=96); th = lambda: np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n)[3]; a = th().mean((1, 2)); forme("supercellule", g, c, F, 200); ecart = abs(th() - a[:, None, None])[-g.nz // 4:].max(); print(f"supercellule : l'air du haut a bouge de {ecart:.2f} K en 200 s"); assert ecart < 1
     # Bac a sable : un relief et un lac poses en plein vol, une depression a cote. Rien ne souffle dans la roche, la depression aspire l'air au sol et le fait monter, l'eau reste plus fraiche que la terre

@@ -135,7 +135,7 @@ void ANuages::ChangeScene(const FString& Cle)
 	HautSoleil = R.Haut; CapSoleil = R.Azimut; Vitesse = Allure = R.Vitesse; bRecule = false; EclairVoulu = Suite = -1; Coeur = FVector3f::ZeroVector; Etage = FVector2f(0.f, 0.f); VitesseVol = FMath::Max(120.f, .04f * FMath::Sqrt(R.Cx * R.Cx + R.Cy * R.Cy)); bPlace = true; Science.Altitude = R.Base + .3f * S->Hauteur(); Science.Position = 0.f;
 	if (R.Heure > 0.f) { bJournee = true; Heure = R.Heure; JourAnnee = 196.f; Latitude = 45.f; DureeJour = 60.f; DureeSaison = 0.f; } else if (bSuivait) bJournee = false;      // une scene qui suit sa journee : le soleil du 16 juillet, a l'heure du nuage
 	RemetAtelier(); bTerre = S->bTerre; if (bTerre) LitBac(); if (UGameViewportClient* Ecran = GetWorld()->GetGameViewport()) Ecran->SetHideCursorDuringCapture(!bTerre);
-	Horloge = ChargeVue = 0.; Reserve = Mouille = SolBlanc = 0.f; Eclair = FNuageEclair(); Prepare.Reset(); if (Moteur) Moteur->Tait();
+	Horloge = ChargeVue = 0.; Trajet = FVector::ZeroVector; Reserve = Mouille = SolBlanc = 0.f; Eclair = FNuageEclair(); Prepare.Reset(); if (Moteur) Moteur->Tait();
 }
 
 /** Continue le meme nuage sur des mailles plus fines ou plus larges. Part : une valeur de Finesses. */
@@ -275,10 +275,11 @@ void ANuages::Tick(float Duree)
 	const double Avant = Horloge; // Si la carte ne suit pas, le temps ralentit juste assez pour arriver au prochain etat quand il sera pret : jamais d'arret puis de saut
 	float Voulue = bRecule ? -Vitesse : Vitesse; if (!bRecule && H.Reste > 0. && Horloge >= H.Avant) Voulue = FMath::Min(Voulue, float((H.Apres - Horloge) / H.Reste));
 	Allure = FMath::Lerp(Allure, Voulue, FMath::Min(Duree * 6.f, 1.f)); Horloge = bVite ? H.Apres : FMath::Clamp(Horloge + Duree * Allure, FMath::Min(H.Debut, H.Apres), H.Apres);
+	if (R.Pose > 0.f && !bVite && Joueur) { const FVector D = FVector(-H.Repere.X, H.Repere.Y, 0.) * (Horloge - Avant); Trajet = Trajet + D; Joueur->SetActorLocation(Joueur->GetActorLocation() + D * 100.); }      // le domaine suit l'orage : qui reste pose au sol y recule d'autant
 	Tourne(bRecule ? -Duree : Duree, Horloge - Avant); Regard.Duree = Duree;
 	Vue->SetScalarParameterValue(TEXT("Temps"), FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.));
 	Regard.Temps = FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.);
-	if (VueSol) VueSol->SetScalarParameterValue(TEXT("Temps"), FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.));
+	if (VueSol) { VueSol->SetScalarParameterValue(TEXT("Temps"), FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.)); VueSol->SetVectorParameterValue(TEXT("Pas"), FLinearColor(Trajet.X, Trajet.Y, 0.f)); }
 	if (GEngine && H.bArret) GEngine->AddOnScreenDebugMessage(1, 1.f, FColor::Red, TEXT("Le calcul s'est emballé, le nuage est figé. Rouvre la scène dans le menu."));
 	else if (GEngine && bVite) GEngine->AddOnScreenDebugMessage(1, .5f, FColor::White, FString::Printf(TEXT("Le nuage se forme : %.0f min sur %.0f"), H.Apres / 60., R.Formation));
 

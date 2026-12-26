@@ -19,6 +19,7 @@ import carte
 REGLAGES = dict(
     HUMIDITE_SOL      = 60,    # %     plus humide = base du nuage plus basse
     HUMIDITE_ALTITUDE = 50,    # %     air sec = bords grignotes, nuage plus petit
+    ASSECHE           = 0,     # 1 : l'air s'asseche peu a peu jusqu'a la tropopause, ou il n'a plus que HUMIDITE_ALTITUDE (Weisman et Klemp 1982). 0 : HUMIDITE_ALTITUDE des 1500 m
     TEMPERATURE_SOL   = 25,    # degC
     CHALEUR_SOL       = 400,   # W/m2  au centre de la zone chaude (soleil fort : 300 a 500)
     EVAPORATION_SOL   = 200,   # W/m2  humidite apportee par le sol
@@ -187,7 +188,8 @@ def simule(bavard=True, **modifs):
     f = np.clip((z - c.COUCHE_BRASSEE) / 500, 0, 1)
     liq = np.clip((T - 238.15) / 30, 0, 1); eg = 611.21 * np.exp(22.587 * (T - 273.15) / (T + .7))     # sature plus tot sur la glace
     q_max = liq * qsat(T, p) + (1 - liq) * np.minimum(.622 * eg / (p - .378 * eg), qsat(T, p))
-    q0 = np.minimum((1 - f) * q_sol + f * np.minimum(q_sol, c.HUMIDITE_ALTITUDE / 100 * qsat(T, p)),
+    haut = 1 - (1 - c.HUMIDITE_ALTITUDE / 100) * (np.minimum(z / c.TROPOPAUSE, 1)**1.25 if c.ASSECHE else 1)
+    q0 = np.minimum((1 - f) * q_sol + f * np.minimum(q_sol, haut * qsat(T, p)),
                     np.where(T < 268, .8, .95) * q_max)
     if c.SONDAGE:                                                                           # la temperature transportee est celle d'avant condensation : c'est elle que donnent les etudes
         a = np.array(c.SONDAGE, float); t00 = a[0, 1]; th0, q0, u_ = (np.interp(z + a[0, 0], a[:, 0], a[:, m]) for m in (1, 2, 3)); q0 *= 1e-3

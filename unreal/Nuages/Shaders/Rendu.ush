@@ -52,7 +52,10 @@ float NuageMeches(Texture3D Br, SamplerState BrS, float3 o, float b, float pixel
   if (n > 0.) { float3 z = N_B(o/290. + .6); h += n*(300.*z.r + 60. - 420.*abs(z.b)); } return h*b;
 }
 // Stries : chaque couche d'air garde son eau en montant. Tant que rien ne la brasse, elle reste une assiette, et l'orage qui tourne les empile en spirale. origine : altitude d'ou vient l'air (m) ; haut : leur relief (m)
-float NuageStries(Texture3D Br, SamplerState BrS, float3 o, float origine, float haut, float pixel) { return haut > 1. ? haut*(Texture3DSampleLevel(Br, BrS, (frac(float3(o.xy/30000., origine/300.))*96. + .5)/97., 0).r - .5)*(1. - smoothstep(60., 180., pixel)) : 0.; }
+float NuageStries(Texture3D Br, SamplerState BrS, float3 o, float origine, float haut, float pixel) {
+  if (haut < 1. || pixel > 180.) return 0.; float force = 2.*smoothstep(.4, .7, Texture3DSampleLevel(Br, BrS, (frac(float3(o.xy/30000. + .37, origine/1700.))*96. + .5)/97., 0).r);      // des paquets d'assiettes, separes par des bandes lisses
+  return haut*force*(Texture3DSampleLevel(Br, BrS, (frac(float3(o.xy/30000., origine/300.))*96. + .5)/97., 0).r - .5)*(1. - smoothstep(60., 180., pixel));
+}
 static float4 NuageHumeur = float4(0., 0., 1., 0.);         // ce que l'air fait du nuage ici : voir humeur() dans Montre.ush. Sans relief, ce sont des voiles de glace
 float NuageGlace() { return smoothstep(.2, .9, NuageHumeur.z); }
 float NuageGrain(N_TEX, FNuageVue v, float3 o, float pixel) {
@@ -202,7 +205,7 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
   }
   if (i == 320 && t < fond) T *= exp(-dernier*min(fond - t, 3000.));      // a court de pas dans le nuage : la suite lui ressemble
   T = max(T - .03, 0.)/.97; C *= (1. - T)/max(1. - T*.97 - .03, 1e-4);      // au-dela de 97 % le nuage est opaque : le disque du soleil percerait encore a travers les 3 % restants
-  float o = 1. - T; loin = plein > .002 ? loin/plein : min(.9*t1, 1e5); if (o < .002) return 0.;      // la brume ne compte pas dans la distance
+  float o = 1. - T; loin = lerp(min(.9*t1, 1e5), loin/max(plein, 1e-4), smoothstep(.002, .35, plein)); if (o < .002) return 0.;      // la brume ne compte pas dans la distance
   NuageJour = .5*(exp(-NuageEcran(N_ARG, v, oeil)/150.) + exp(-NuageEcran(N_ARG, v, oeil + d*min(loin, 30000.))/150.));
   return float4(NuageAir(v, C, o, mu, loin, max(oeil.z, 0.), max(oeil.z + d.z*loin, 0.)), o);
 }

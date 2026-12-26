@@ -267,7 +267,7 @@ public:
 /** Reglages d'une scene, dans l'ordre de FLOTTANTS dans exporte.py ; traduit.py --test le verifie. */
 struct FNuageScene
 {
-	float Dx, T00, Force, Seuil, Echelle, Tmer, Corio, Vmax, Fx, Fy, Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Seuil_Vue, Bourgeons, Vent, Formation, Vitesse, Cx, Cy, Cz, Cap, Site, Haut, Azimut, Eclairs, Couvert, Vapeur, Etire, Etire_Z, Creux, Frein, Suivi, Fin, Rayon_Haut, Rayon_Bas, Rappel, Voile, Heure;
+	float Dx, T00, Force, Seuil, Echelle, Tmer, Corio, Vmax, Fx, Fy, Base, Tuiles, Epaisseur, Relief, Opacite, Flou, Seuil_Vue, Bourgeons, Vent, Formation, Vitesse, Cx, Cy, Cz, Cap, Site, Haut, Azimut, Eclairs, Couvert, Vapeur, Etire, Etire_Z, Creux, Frein, Suivi, Fin, Rayon_Haut, Rayon_Bas, Rappel, Voile, Heure, Pose;
 };
 
 /** Le bac a sable, prepare par le jeu pour la carte. Tableaux de N x N dans le repere du calcul (y inverse), sauf Relief, dans celui d'Unreal, pour le dessin. */
@@ -286,7 +286,7 @@ struct FNuageSimu
 	enum { ETAT, ETAT_A, ETAT_B, EAU, PROF, PHI, RHS, NIV, SURF, COMPTE, VMAX, CHEMIN, CHEMIN_B, FINE, FINE_B, POSES, RELIEF, MARQUES, NB_TAMPONS };
 	struct FNiveau { int32 M, Mz, Ici, Prof, Sol; float HMax; };
 	struct FOperation { ENoyau Noyau; int32 Lu, Ecrit; FIntVector Groupes; double Cout; FReglages P; };
-	struct FHeures { double Avant = 0., Apres = 0., Debut = 0., Reste = 0.; int32 Cible = 0; bool bArret = false; FVector4f Sonde = FVector4f(0.f, 0.f, 0.f, 0.f); FVector3f Tombe = FVector3f::ZeroVector; float Autour[8] = {}; FVector2f Cap = FVector2f(1.f, 0.f); double Charge = 0.; FVector2D Foyer = FVector2D::ZeroVector; FVector3f Mesure = FVector3f(15.f, 0.f, 0.f); FVector4f Bornes = FVector4f(0.f, 0.f, 0.f, 0.f); FVector3f Coeur = FVector3f::ZeroVector; FVector2f Etage = FVector2f(0.f, 0.f); };      // instants des deux images ; Cible : celle d'Apres ; Sonde : vent ici ; pluie, grele, neige au sol dessous (mm/h) ; Tombe : les memes la ou est la camera ; Charge : eclairs murs depuis le debut ; Foyer : ou (m) ; Mesure : temperature (C), pression (hPa) et humidite (%) a la camera ; Bornes : plus petite et plus grande valeur des coupes montrees ; Debut : jusqu'ou on peut revenir ; Reste : secondes reelles avant que le prochain etat soit pret ; Coeur, Etage : la ou le nuage est le plus dense, sa base et son sommet (m, vides sans nuage)
+	struct FHeures { double Avant = 0., Apres = 0., Debut = 0., Reste = 0.; int32 Cible = 0; bool bArret = false; FVector4f Sonde = FVector4f(0.f, 0.f, 0.f, 0.f); FVector3f Tombe = FVector3f::ZeroVector; float Autour[8] = {}; FVector2f Cap = FVector2f(1.f, 0.f); double Charge = 0.; FVector2D Foyer = FVector2D::ZeroVector; FVector3f Mesure = FVector3f(15.f, 0.f, 0.f); FVector4f Bornes = FVector4f(0.f, 0.f, 0.f, 0.f); FVector3f Coeur = FVector3f::ZeroVector; FVector2f Etage = FVector2f(0.f, 0.f); FVector2f Repere = FVector2f(0.f, 0.f); };      // instants des deux images ; Cible : celle d'Apres ; Sonde : vent ici ; pluie, grele, neige au sol dessous (mm/h) ; Tombe : les memes la ou est la camera ; Charge : eclairs murs depuis le debut ; Foyer : ou (m) ; Mesure : temperature (C), pression (hPa) et humidite (%) a la camera ; Bornes : plus petite et plus grande valeur des coupes montrees ; Debut : jusqu'ou on peut revenir ; Reste : secondes reelles avant que le prochain etat soit pret ; Coeur, Etage : la ou le nuage est le plus dense, sa base et son sommet (m, vides sans nuage)
 
 	int32 N = 0, Nz = 0, Mer = 0, Frotte = 0, Bords = 0, TaillePression = 0;
 	bool bTerre = false;      // le sol a sa propre temperature et se faconne : le bac a sable
@@ -361,7 +361,7 @@ struct FNuageSimu
 			const float* V = static_cast<const float*>(Lecture->Lock(24 * sizeof(float))); Vmax = V[0]; const FVector4f Sonde(V[1], V[2], V[3], V[23]); const FVector3f Tombe(V[20], V[21], V[22]); const FVector3f Mesure(V[5] - 200.f, V[6] - 2000.f, V[7]); float Autour[8]; for (int32 I = 0; I < 8; ++I) Autour[I] = V[8 + I]; const FVector2f Cap(V[16] - 1000.f, V[17] - 1000.f); uint32 Dense; FMemory::Memcpy(&Dense, V + 4, 4); uint32 Etages[2]; FMemory::Memcpy(Etages, V + 18, 8); Lecture->Unlock(); bAttend = false;
 			FVector3f Coeur = FVector3f::ZeroVector; FVector2f Etage(0.f, 0.f); if (Etages[1] > 0u) { const int32 O = Dense & 0x7fffff; Coeur = FVector3f(Centre(O % N), -Centre(O / N % N), Altitude(O / (N * N) + .5)); Etage = FVector2f(Altitude(Nz - int32(Etages[0])), Altitude(Etages[1]));
 				if (Mer && Scene.Creux > 0.f && Heure - HeureSuivi >= 120.) Suit(Orage + .3 * (FVector2D(Coeur.X, -Coeur.Y) - Orage), 1200.); }      // le domaine suit l'oeil, qui derive : les mailles fines sont au milieu
-			{ FScopeLock Verrou(&Acces); Heures.Sonde = Sonde; Heures.Tombe = Tombe; Heures.Mesure = Mesure; Heures.Cap = Cap; Heures.Coeur = Coeur; Heures.Etage = Etage; for (int32 I = 0; I < 8; ++I) Heures.Autour[I] = Autour[I]; }
+			{ FScopeLock Verrou(&Acces); Heures.Sonde = Sonde; Heures.Tombe = Tombe; Heures.Mesure = Mesure; Heures.Cap = Cap; Heures.Coeur = Coeur; Heures.Etage = Etage; Heures.Repere = Base.p_repere; for (int32 I = 0; I < 8; ++I) Heures.Autour[I] = Autour[I]; }
 			if (!FMath::IsFinite(Vmax)) { UE_LOG(LogNuages, Error, TEXT("Calcul instable a %.0f s : le nuage est fige."), Heure); FScopeLock Verrou(&Acces); Heures.bArret = true; }
 		}
 		if (bAttendCharge && LectureCharge->IsReady()) LitCharge();

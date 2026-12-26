@@ -183,7 +183,7 @@ Texture3D<float4> ima, imb;
 float porte(int f, int3 a) { return b_avant[f*T() + I(clamp(a.z, 0, p_nz-1), tour(a.y), tour(a.x))]; }
 float3 souffle(int3 a) { return .5*float3(porte(0, a) + porte(0, a + int3(1,0,0)), porte(1, a) + porte(1, a + int3(0,1,0)), porte(2, a) + porte(2, a + int3(0,0,1))); }
 // La texture d'un nuage ne depend que de l'air ou il est, jamais de la scene. x : diametre des plus gros bourgeons (m). Ils grandissent avec la vigueur des remous (.2 dans une onde, .4 dans un petit cumulus, 2 dans une tour d'orage) et avec la hauteur deja gravie, comme tout panache (Morton, Taylor et Turner 1956) : la base est lisse, le sommet bourgeonne
-// y : force des stries, nulle ou l'air est brasse, tout pareil, ou change trop vite d'un point a l'autre, et sous la pluie, qui vient de plus haut ; z : part de glace ; w : altitude d'ou vient cet air (km). L'eau s'en souvient, a 3 % pres : elle voyage avec lui, et l'air de depart en contient de moins en moins vers le haut
+// y : force des stries, nulle ou l'air est brasse, tout pareil, ou change trop vite d'un point a l'autre, dans les mailles trop larges, et sous la pluie, qui vient de plus haut ; z : part de glace ; w : altitude d'ou vient cet air (km). L'eau s'en souvient, a 3 % pres : elle voyage avec lui, et l'air de depart en contient de moins en moins vers le haut
 float4 humeur(int3 a) {
   int n = 0, k, t = T(); float3 x = souffle(a + int3(2,0,0)) - souffle(a - int3(2,0,0)), y = souffle(a + int3(0,2,0)) - souffle(a - int3(0,2,0)), z = souffle(a + int3(0,0,2)) - souffle(a - int3(0,0,2)); float3 e = float3(serre(tour(a.x)), serre(tour(a.y)), 1./epais(clamp(a.z, 0, p_nz-1)))/(4.*p_dx); x *= e.x; y *= e.y; z *= e.z;
   float S = sqrt(2.*(x.x*x.x + y.y*y.y + z.z*z.z) + (x.y + y.x)*(x.y + y.x) + (x.z + z.x)*(x.z + z.x) + (y.z + z.y)*(y.z + z.y)), V = S*pow(4.*p_dx*pow(1./(e.x*e.y*e.z*64.*p_dx*p_dx*p_dx), .3333), .6667), poids = 0., froid_ = 0., q = 0., pluie = 0., u[7];
@@ -193,7 +193,7 @@ float4 humeur(int3 a) {
   pluie /= max(q, 1e-12); q = min(.97*q/poids, .999*q0(0)); for (k = p_nz-1; k > 0 && q0(k) < q; k--) {} float w = k < p_nz-1 ? saturate((q0(k) - q)/max(q0(k) - q0(k+1), 1e-9)) : 0.;
   float pente_ = length(float3(u[1] - u[2], u[3] - u[4], u[5] - u[6])*e)/max((q0(k) - q0(min(k+1, p_nz-1)))/(epais(k)*p_dx), 1e-8);      // metres d'origine par metre parcouru
   float origine = p_dx*lerp(hauteur(float(k)), hauteur(float(k+1)), w), gravi = abs(p_dx*hauteur(float(a.z)) - origine);
-  return float4(min(1300.*max(V - .2, 0.), 150. + .5*gravi), (1. - smoothstep(1.5, 4., V))*(1. - smoothstep(1000., 3000., gravi))*smoothstep(.1, .4, pente_)*(1. - smoothstep(1.2, 2.5, pente_))*(1. - smoothstep(.02, .1, pluie))*smoothstep(1e-6, 1e-5, poids), froid_/poids, .001*origine);
+  return float4(min(1300.*max(V - .2, 0.), 150. + .5*gravi), (1. - smoothstep(1.5, 4., V))*(1. - smoothstep(1000., 3000., gravi))*smoothstep(.1, .4, pente_)*(1. - smoothstep(1.2, 2.5, pente_))*(1. - smoothstep(.02, .1, pluie))*smoothstep(1e-6, 1e-5, poids)*(1. - smoothstep(200., 500., .25/min(e.x, e.y))), froid_/poids, .001*origine);
 }
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID) {
   int m = p_n/2, z = p_nz/2; int3 c = int3(fil); if (any(c.xy >= m) || c.z >= 3*z) return;

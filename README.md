@@ -124,6 +124,10 @@ La texture du nuage dépend de l'air, jamais de la scène (`humeur` dans `Montre
 - la part de glace, qui adoucit les bords ;
 - cette altitude d'origine.
 
+L'arcus et le nuage-mur ne sont pas dessinés. La pluie refroidit l'air et le charge d'eau. Cet air s'étale au sol et soulève devant lui l'air chaud : c'est l'étagère. Quand l'orage le ravale, il condense plus bas que le reste : c'est le nuage-mur. Il faut pour cela un air humide à 2 km (réglage `ASSECHE`, profil de Weisman et Klemp, 1982).
+
+La scène « Passage du front » laisse la caméra posée au sol (`pose=1` dans `catalogue.py`) : l'étagère arrive, la rafale souffle, la température chute, puis la pluie tombe.
+
 La supercellule existe en trois airs de départ : classique, sèche (peu de pluie, base haute) et noyée (pluie partout, dessous bleu-vert). Seuls l'humidité, la stabilité et le vent changent.
 
 Avec les mêmes réglages, un lenticulaire sort lisse et feuilleté, une tour d'orage en chou-fleur. Il reste des réglages d'aspect par scène pour les couches minces (`vapeur`, `relief`, `bourgeons` dans `catalogue.py`).
