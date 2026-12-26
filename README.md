@@ -28,12 +28,16 @@ Ils ne sont pas dessinés d'avance : change les conditions et ils n'apparaissent
 python3 monde.py             # deux heures au-dessus d'une terre chaude
 python3 monde.py 12 45       # ailleurs : latitude, longitude
 python3 planete.py           # la météo de toute la planète, dans rendu/planete.png
+python3 planete.py 5 terre.bin   # la même chose, cinq jours, sur la planète du générateur de Terre (son out/terre.bin), en taille réelle
 ```
 
 - **La planète** est une vraie sphère, sans pôle ni couture. L'air et l'eau y passent d'une maille à l'autre sans perte : pluie, évaporation, sol, rivières, mer.
 - **Autour de toi**, un domaine fin fait naître les nuages d'après cette météo. Il te suit et rend sa pluie à la planète, qui tient les comptes.
 - Elle est dix fois plus petite que la Terre (4 000 km de tour) et tourne dix fois plus vite sur elle-même, pour garder les mêmes tempêtes. Le jour dure 24 h.
-  `RAYON`, `ROTATION`, `JOUR`, `SAISON` et `MERS` se règlent en tête de `planete.py`.
+  `RAYON`, `ROTATION`, `JOUR`, `SAISON`, `DEPART`, `INCLINE`, `COURANTS` et `MERS` se règlent en tête de `planete.py`.
+- **Les saisons** tournent avec la date : l'axe est incliné de 23,44°, et le premier jour est le 21 juin. `SAISON` peut figer une date.
+- **Les courants marins** naissent des vents calculés (`Mer`). Les grands tourbillons des océans suivent Stommel (1948), la dérive de surface et l'eau froide qui remonte suivent Codron (2012). Ils déplacent la chaleur sans en créer ni en perdre. Limites : fond plat, pas de sel, pas de courant profond.
+- **Les nuages** de la planète ont trois étages (`etages`, bas, moyens, hauts) et leur eau (`eaux`). Ils renvoient le soleil et retiennent la chaleur ; `espace` compte ce que la planète prend au soleil et rend à l'espace.
 - Le relief est provisoire. Pour mettre le tien, il suffit d'une fonction `altitude` qui rend toujours la même hauteur au même endroit.
 
 ## En ligne de commande
