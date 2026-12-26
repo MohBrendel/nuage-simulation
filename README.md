@@ -114,7 +114,7 @@ Le projet passe en niveau graphique SM5 sous Linux, car SM6 exige une carte plus
 Le rendu est le nôtre (`Nuages/Shaders/Rendu.ush`), d'après *Nubis Cubed* (Schneider, SIGGRAPH 2023) : grands pas dans le vide, petits pas près de la surface, lumière calculée d'avance dans la grille.
 À chaque image, un pixel de nuage sur quatre est recalculé et les autres suivent la caméra (`Vue.usf`). Les orages ont des mailles fines au centre et quatre fois plus larges aux bords (`ETIRE` dans `catalogue.py`) ; le domaine les suit.
 
-Pour aller plus vite, le pas de temps est le plus long qui reste stable (1,6 maille parcourue, essayé sur cinq scènes), et les rayons traversent l'air clair d'un bond grâce à une carte de distances rangée dans l'image du nuage (`NuageVide`).
+Pour aller plus vite, le pas de temps est le plus long qui reste stable (1,2 maille parcourue ; il diverge à 1,53), et les rayons traversent l'air clair d'un bond grâce à une carte de distances rangée dans l'image du nuage (`NuageVide`).
 
 La surface des nuages simulés est calculée deux fois plus finement que leur cœur : dans une mince peau, et autour des poches, chaleur et eau suivent le vent sur des mailles deux fois plus petites, puis sont recalées sur la grille (`FIN`, `RECOLLE` et `PEAU` dans `Montre.ush`). Le vent, lui, reste celui de la grille. Le cyclone n'a pas de peau. `python3 unreal/apercu.py --test` vérifie que l'eau s'y conserve.
 

@@ -104,7 +104,7 @@ def forme(cle, g, c, F, fin, chaque=lambda dt: None, debut=0.):
         if bords and s > 0 and t - quand >= 40:                              # le domaine suit l'ascendance qui tourne le plus
             a, b, e = g.tranche(k); w = (np.maximum(e, 0) * np.maximum(np.gradient(b, axis=1) / g.largeurs - np.gradient(a, axis=0) / g.largeurs[:, None], 0))**2 * np.outer(g.largeurs, g.largeurs) * np.exp(-((X - lieu[0])**2 + (X[:, None] - lieu[1])**2) / (3.1 * s * s)); d = t - quand
             ici = np.array([(w * X).sum(), (w * X[:, None]).sum()]) / w.sum() if t > .15 * s and w.sum() > 0 else np.zeros(2); dF = np.clip(d * (ici / (40 * s) + 2 * np.clip((ici - lieu) / d, -15, 15) / 400), -.03 * d, .03 * d); lieu, quand = ici, t; F += dF; g.decale(dF)
-        dt = min(1.6 * g.dx / max(g.vitesse(), 1e-6), 20., fin - t)
+        dt = min(1.2 * g.dx / max(g.vitesse(), 1e-6), 20., fin - t)      # le calcul diverge au-dela de 1,53 maille par pas
         if not dt > 0: sys.exit(f"{cle} : calcul instable.")
         g.pas(dt, terre=terre, frotte=bool(terre or mer or c["PERTURBATION"] or c["CISAILLEMENT"]), corio=2 * 7.292e-5 * np.sin(np.radians(c["LATITUDE"])) * c["ECHELLE"] if mer else 0., repere=F, bords=bords); chaque(dt); t += dt; AVANCE(t / PRET)
     g.condense(); return F
@@ -199,6 +199,8 @@ def verifie():
     assert mer[1] > mer[0], "un cyclone creux devrait pomper davantage la mer"
     # Changer de finesse en plein cyclone : la premiere pression, enorme, ne doit pas faire diverger les echanges avec la mer
     garde = np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n).copy(), np.frombuffer(g.profils.read(), np.float32).copy(), g.largeurs, g.epais, g.dx; b, c, F = depart("cyclone", type("Vraie", (carte.Carte,), {}), RESOLUTION=80, CREUX=1, ETIRE_Z=0); resserre(garde, b, np.zeros(2)); forme("cyclone", b, c, F, 120)
+    # Le pas de temps : trop long, la stratosphere d'une supercellule s'emballe en trois minutes, partout ou le vent est le plus fort. Simu.h prend le meme
+    assert "FMath::Min(1.2f * Dx" in open(os.path.join(ICI, "Nuages/Source/Nuages/Simu.h"), encoding="utf-8").read(); g, c, F = depart("supercellule", type("Vraie", (carte.Carte,), {}), RESOLUTION=96); th = lambda: np.frombuffer(g.etat.read(), np.float32).reshape(7, g.nz, g.n, g.n)[3]; a = th().mean((1, 2)); forme("supercellule", g, c, F, 200); ecart = abs(th() - a[:, None, None])[-g.nz // 4:].max(); print(f"supercellule : l'air du haut a bouge de {ecart:.2f} K en 200 s"); assert ecart < 1
     # Bac a sable : un relief et un lac poses en plein vol, une depression a cote. Rien ne souffle dans la roche, la depression aspire l'air au sol et le fait monter, l'eau reste plus fraiche que la terre
     g, c, F = depart("bac", type("Vraie", (carte.Carte,), {}), RESOLUTION=64, VENT=3); n, x = g.n, (np.arange(g.n) + .5 - g.n / 2) * g.dx; X, Y = np.meshgrid(x, x); r = np.hypot(X + 5000, Y); lac = np.hypot(X - 5000, Y + 5000) < 2000; h = 2000 * np.exp(-((X - 5000)**2 + (Y - 4000)**2) / 2000**2)
     F = forme("bac", g, c, F, 300); g.pose([(2, -5000, 0, 3000, 3000, 0, -3, 1500)]); g.modele(h, lac, 0 * X, g.u["t00"] - .0065 * h - 3. * lac); forme("bac", g, c, F, 1500, debut=300)
