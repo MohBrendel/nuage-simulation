@@ -18,16 +18,24 @@
 #define GLISSE 15
 #define MOYENNE 16
 #define AJOUTE 17
-#define FOND 18
-#define MONTRE 19
-#define BRUIT 20
-#define SONDE 21
-#define COUVRE 22
-#define SUIT 23
-#define DEPLACE 24
-#define MELANGE 25
-#define POSE 26
-#define AXE 27
+#define ZONES 18
+#define BRASSE 19
+#define MODELE 20
+#define SAISON 21
+#define FOND 22
+#define MONTRE 23
+#define BRUIT 24
+#define SONDE 25
+#define COUVRE 26
+#define SUIT 27
+#define DEPLACE 28
+#define MELANGE 29
+#define AXE 30
+#define FIN 31
+#define RECOLLE 32
+#define PEAU 33
+#define MESURE 34
+#define RAFFINE 35
 RWStructuredBuffer<float> b_s;
 RWStructuredBuffer<float> b_avant;
 RWStructuredBuffer<float> b_sortie;
@@ -66,11 +74,17 @@ float p_Tmer;
 float p_corio;
 float2 p_repere;
 float2 p_saute;
+float p_creux;
+float p_frein;
+float p_rappel;
+float p_chauffe;
+float2 p_rayon;
 float p_h_max;
+int p_combien;
 int2 p_pas;
 // Simulation du nuage sur la carte graphique. Un noyau par etape, choisi par NOYAU ; memes formules que nuage.c, qui sert de reference.
 // Grille decalee : u, v, w sur les p_faces ; temperature et b_eau au centre. Cotes periodiques, sol et plafond fermes, relief en escalier.
-  
+    
 static const float G = 9.81; static const float CP = 1005.; static const float LV = 2.5e6; static const float LF = 3.34e5;      // une declaration par constante : Unreal efface les autres
 
 float r(int k) { return b_prof[k+1]; }
@@ -83,6 +97,10 @@ int sol(int j, int i) { return int(b_niv[p_o_sol + j*p_n + i]); }
 // Mailles plus larges vers les bords : p_dx sur la largeur de la maille i, et sur l'ecart entre les centres i-1 et i. Pareil en x et en y ; 1 partout si la grille est reguliere
 float serre(int i) { return b_niv[p_o_sol + p_n*p_n + i]; }
 float serref(int i) { return b_niv[p_o_sol + p_n*p_n + p_n + tour(i)]; }
+float epais(int k) { return b_niv[p_o_sol + p_n*p_n + 2*p_n + k]; }
+float epaisf(int k) { return b_niv[p_o_sol + p_n*p_n + 2*p_n + p_nz + k]; }
+float rd(int k) { return r(k)*epais(k); }                   // masse d'une couche, en p_dx
+float rfd(int k) { return rf(k)*epaisf(k); }
 float champ(int f, int k, int j, int i) {                   // f : 0 a 6, au-dela des bords compris
   if (f == 2) { if (k == p_nz) return 0.; if (k < 0) return -b_s[2*T() + I(-k, tour(j), tour(i))]; if (k > p_nz) return -b_s[2*T() + I(2*p_nz - k, tour(j), tour(i))]; }
   return b_s[f*T() + I(clamp(k, 0, p_nz-1), tour(j), tour(i))];
@@ -90,6 +108,9 @@ float champ(int f, int k, int j, int i) {                   // f : 0 a 6, au-del
 float liquide(float T_) { return clamp((T_ - 238.15)/30., 0., 1.); }
 float qsat(float T_, float p) { float e = 610.94*exp(17.625*(T_-273.15)/(T_-30.11)); return .622*e/(p - .378*e); }
 float qsat_glace(float T_, float p) { float e = 611.21*exp(22.587*(T_-273.15)/(T_+.7)); return .622*e/(p - .378*e); }
+// Part de flocons dans p_m kg/m3 de glace qui tombe : la ou elle est rare et l'air sous zero. Le reste est du gresil ou de la grele. Puis la vitesse de chute (p_m/b_s) : flocons et grelons de Lin et al. 1983, gresil entre les deux. Dans l'air doux les petits ont deja fondu : ce qui reste, meme rare, est gros
+float flocons(float p_m, float T_) { return (1. - smoothstep(5e-4, 2e-3, p_m))*(1. - smoothstep(273.15, 275.15, T_)); }
+float tombe(float p_m, float T_) { float v = 10.*pow(p_m, .125), a = 2e-3 - 1.6e-3*smoothstep(273.15, 278.15, T_); v += smoothstep(a, 2.5*a, p_m)*(12. - v); return v + flocons(p_m, T_)*(1.83*pow(p_m, .0625) - v); }
 #define CELLULE int3 c = int3(fil); int i = c.x, j = c.y, k = c.z; if (i >= p_n || j >= p_n || k >= p_nz) return; int o = I(k, j, i)
 #define COLONNE int i = int(fil.x), j = int(fil.y); if (i >= p_n || j >= p_n) return; int l = j*p_n + i
 
@@ -98,7 +119,10 @@ float qsat_glace(float T_, float p) { float e = 611.21*exp(22.587*(T_-273.15)/(T
 #define FILS [numthreads(8, 8, 4)]
 
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
-  CELLULE; float a = b_s[4*T()+o], E = ex(k), T0 = (b_s[3*T()+o] + p_t00)*E, P = pr(k), x = 0., L = LV;
+  CELLULE; float a = b_s[4*T()+o], E = ex(k), P = pr(k), x = 0., L = LV;
+  // Au coeur d'une tornade la pression chute : l'air b_s'y detend, refroidit et se condense, et le nuage descend en entonnoir. p_creux : 1/duree du sous-p_pas de b_phi, 0 si on neglige l'effet
+  if (p_creux > 0.) { float dp = r(k)*(b_phi[o] - b_phi[k*p_n*p_n])*p_creux; dp = clamp(dp, -.3*P, .3*P); E *= pow(1. + dp/P, .2857); P += dp; }
+  float T0 = (b_s[3*T()+o] + p_t00)*E;
   for (int a_ = 0; a_ < 6; a_++) {
     float T_ = T0 + L*x/CP, f = liquide(T_), d = T_ - 30.11, e = T_ + .7, w = qsat(T_, P)*f, g = qsat_glace(T_, P)*(1.-f), exces = a - w - g - x;
     if (a_ == 0 && exces <= 0.) break;
@@ -131,14 +155,14 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
     float a0x = u, a1x = ue, a0y = v, a1y = vn, a0z = w, a1z = wh;                                                             // puis sur celles du volume de chaque composante du vent
     if (f == 0) { a0x = .5*(u + b_s[X[1]]); a1x = .5*(u + ue); a0y = .5*(v + b_s[t+X[1]]); a1y = .5*(vn + b_s[t+J3*p_n+p+I1]); a0z = .5*(w + b_s[2*t+X[1]]*rf(k)); a1z = k+1 < p_nz ? .5*(wh + b_s[2*t+X[1]+N]*rf(k+1)) : 0.; }
     if (f == 1) { a0x = .5*(u + b_s[Y[1]]); a1x = .5*(ue + b_s[p+J1*p_n+I3]); a0y = .5*(v + b_s[t+Y[1]]); a1y = .5*(v + vn); a0z = .5*(w + b_s[2*t+Y[1]]*rf(k)); a1z = k+1 < p_nz ? .5*(wh + b_s[2*t+Y[1]+N]*rf(k+1)) : 0.; }
-    if (f == 2) { float A = .5*r(k)/rf(k), B = .5*r(k-1)/rf(k); a0x = A*u + B*b_s[o-N]; a1x = A*ue + B*b_s[X[2]-N]; a0y = A*v + B*b_s[t+o-N]; a1y = A*vn + B*b_s[t+Y[2]-N]; a0z = .5*(w + b_s[2*t+o-N]*rf(k-1)); a1z = .5*(w + wh); }
+    if (f == 2) { float A = .5*rd(k)/rfd(k), B = .5*rd(k-1)/rfd(k); a0x = A*u + B*b_s[o-N]; a1x = A*ue + B*b_s[X[2]-N]; a0y = A*v + B*b_s[t+o-N]; a1y = A*vn + B*b_s[t+Y[2]-N]; a0z = .5*(w + b_s[2*t+o-N]*rf(k-1)); a1z = .5*(w + wh); }
     int b = f*t; float c0 = b_s[b+o], x1 = b_s[b+X[1]], x3 = b_s[b+X[2]], y1 = b_s[b+Y[1]], y3 = b_s[b+Y[2]], z1 = champ(f,k-1,j,i), z3 = champ(f,k+1,j,i);
     float d = (flux(f, a1x, x1, c0, x3, b_s[b+X[3]]) - flux(f, a0x, b_s[b+X[0]], x1, c0, x3))*(f == 0 ? gxf : gx) + (flux(f, a1y, y1, c0, y3, b_s[b+Y[3]]) - flux(f, a0y, b_s[b+Y[0]], y1, c0, y3))*(f == 1 ? gyf : gy)
-            + (flux(f, a1z, z1, c0, z3, champ(f,k+2,j,i)) - flux(f, a0z, champ(f,k-2,j,i), z1, c0, z3))/(f == 2 ? rf(k) : r(k));
+            + (flux(f, a1z, z1, c0, z3, champ(f,k+2,j,i)) - flux(f, a0z, champ(f,k-2,j,i), z1, c0, z3))/(f == 2 ? rfd(k) : rd(k));
     float a = c0, x = a + p_a0*(b_avant[f*t + o] - a) - h/p_dx*d;
     if (f == 2) x = (x + .5*G*h*(flotte(k, o) + flotte(k-1, o - p_n*p_n)))*(1. - p_eponge*amorti(k));
     if (f == 0 && k < max(H, sol(j, tour(i-1))) || f == 1 && k < max(H, sol(tour(j-1), i)) || f == 2 && k <= H) x = 0.;      // la roche arrete le vent
-    if (k == H) { if (f == 3) x += h/(r(k)*p_dx)*b_surf[j*p_n+i]/(CP*ex(k)); if (f == 4) x += h/(r(k)*p_dx)*b_surf[p_n*p_n + j*p_n+i]; }
+    if (k == H) { if (f == 3) x += p_chauffe*h/(rd(k)*p_dx)*b_surf[j*p_n+i]/(CP*ex(k)); if (f == 4) x += p_chauffe*h/(rd(k)*p_dx)*b_surf[p_n*p_n + j*p_n+i]; }
     b_sortie[f*t + o] = x;
   }
 }
@@ -147,7 +171,7 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
 
 #define FILS [numthreads(8, 8, 4)]
 
-FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) { CELLULE; b_rhs[o] = k < sol(j,i) ? 0. : p_dx*(r(k)*((champ(0,k,j,i+1) - champ(0,k,j,i))*serre(i) + (champ(1,k,j+1,i) - champ(1,k,j,i))*serre(j)) + rf(k+1)*champ(2,k+1,j,i) - rf(k)*champ(2,k,j,i)); }
+FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) { CELLULE; b_rhs[o] = k < sol(j,i) ? 0. : p_dx*(rd(k)*((champ(0,k,j,i+1) - champ(0,k,j,i))*serre(i) + (champ(1,k,j+1,i) - champ(1,k,j,i))*serre(j)) + rf(k+1)*champ(2,k+1,j,i) - rf(k)*champ(2,k,j,i)); }
 
 #elif NOYAU == LISSE || NOYAU == DESCEND || NOYAU == MONTE || NOYAU == CORRIGE || NOYAU == ZERO || NOYAU == FOND
 // Multigrille : meme equation sur des grilles de plus en plus grossieres. p_m, p_mz : taille du niveau ; p_gros_m, p_gros_mz : du niveau plus grossier.
@@ -211,7 +235,7 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   if (i >= p_n || j >= p_n || k >= p_nz) return; int o = I(k,j,i), t = T(); float f = b_phi[o], H = haut(j,i);
   if (float(k) >= max(H, haut(j,tm(i-1)))) b_s[o] -= (f - b_phi[I(k,j,tm(i-1))])/p_dx*ecart(i);
   if (float(k) >= max(H, haut(tm(j-1),i))) b_s[t+o] -= (f - b_phi[I(k,tm(j-1),i)])/p_dx*ecart(j);
-  if (k > 0 && float(k) > H) b_s[2*t+o] -= (f - b_phi[o-p_n*p_n])/p_dx;
+  if (k > 0 && float(k) > H) b_s[2*t+o] -= (f - b_phi[o-p_n*p_n])/(p_dx*epaisf(k));
 #endif
 #endif
 }
@@ -220,17 +244,26 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
 
 #define FILS [numthreads(8, 8, 1)]
 groupshared uint cime;
-float chute(int f, int l, int H, float c, float e) {
+float vite(int f, int k, int o, float q) { return min((f == 5 ? 14.16*pow(q, .1364) : tombe(q, (b_s[3*T()+o] + p_t00 + b_eau[T()+o])*ex(k)))*sqrt(r(0)/r(k)), 12.); }
+float chute(int f, int l, int H) {
   int sous = int(12.*p_dt/p_dx) + 1; float h = p_dt/(float(sous)*p_dx), pluie = 0.;
   for (int a = 0; a < sous; a++) { float bas = 0.; for (int k = H; k < p_nz; k++) {
     int o = k*p_n*p_n + l; float haut = 0., q;
-    if (k == H) { q = r(k)*b_s[f*T()+o]; bas = q > 0. ? q*min(c*pow(q, e)*sqrt(r(0)/r(k)), 12.) : 0.; pluie += bas*p_dt/float(sous); }
-    if (k < p_nz-1) { q = r(k+1)*b_s[f*T()+o+p_n*p_n]; if (q > 1e-9) haut = q*min(c*pow(q, e)*sqrt(r(0)/r(k+1)), 12.); }
-    b_s[f*T()+o] += h*(haut - bas)/r(k); bas = haut; } }
+    if (k == H) { q = r(k)*b_s[f*T()+o]; bas = q > 0. ? q*vite(f, k, o, q) : 0.; pluie += bas*p_dt/float(sous); }
+    if (k < p_nz-1) { q = r(k+1)*b_s[f*T()+o+p_n*p_n]; if (q > 1e-9) haut = q*vite(f, k+1, o+p_n*p_n, q); }
+    b_s[f*T()+o] += h*(haut - bas)/rd(k); bas = haut; } }
   return pluie;
 }
 void colonne(int i, int j) {
   int l = j*p_n + i, t = T(), tete = 0; float Q = 0.;
+  // Le sommet d'une couche nuageuse rayonne vers l'espace et se refroidit, sa base est rechauffee par le sol (Stevens et al. 2005) : c'est ce qui brasse les stratocumulus. p_rayon : ces deux flux, W/m2
+  if (p_rayon.x + p_rayon.y > 0.) {
+    float tout = 0., sous = 0.; for (int k = 0; k < p_nz; k++) tout += 85.*b_eau[k*p_n*p_n + l]*rd(k)*p_dx;
+    float bas = p_rayon.x*exp(-tout) + p_rayon.y;
+    for (int k = 0; k < p_nz; k++) { int o = k*p_n*p_n + l; sous += 85.*b_eau[o]*rd(k)*p_dx; float haut = p_rayon.x*exp(sous - tout) + p_rayon.y*exp(-sous); b_s[3*t+o] -= p_dt*(haut - bas)/(CP*ex(k)*rd(k)*p_dx); bas = haut; }
+  }
+  // L'air des environs renouvelle lentement la couche : sans lui elle b_s'epuiserait. p_rappel : 1/b_s
+  if (p_rappel > 0.) { float a = min(p_dt*p_rappel, 1.), gagne = 0.; for (int k = 0; k < p_nz; k++) { int o = k*p_n*p_n + l; float d = a*(q0(k) - b_s[4*t+o]); b_s[3*t+o] += a*(th0(k) - b_s[3*t+o]); b_s[4*t+o] += d; gagne += d*rd(k)*p_dx; } b_compte[2*p_n*p_n + l] += gagne; }
   for (int k = 0; k < p_nz; k++) {
     int o = k*p_n*p_n + l; float qr = b_s[5*t+o], qg = b_s[6*t+o], R = max(qr, 0.), g0 = max(qg, 0.), g = g0, x = b_eau[o];
     if (x <= 0. && R < 1e-9 && g < 1e-9) { b_s[4*t+o] += qr + qg; b_s[5*t+o] = 0.; b_s[6*t+o] = 0.; b_s[3*t+o] -= p_dt*froid(k); continue; }
@@ -240,7 +273,7 @@ void colonne(int i, int j) {
       float P = p_force*(1e-3*max(q - p_seuil, 0.) + 2.2*q*pow(R, .875))*p_dt;
       float A = p_force*(2.2*q*G8 + .3*c*G8 + 1e-3*exp(.025*min(Tc, 0.))*max(c - 8e-5/r(k), 0.) + p_echelle*2.5e-4*c)*p_dt;
       float w = P + A > x ? x/(P + A) : 1.; R += w*P; g += w*A; dq -= w*(P + A);
-      if (q > 1e-5) Q += r(k)*r(k)*g0*c*p_dx*p_dt;
+      if (q > 1e-5) Q += r(k)*rd(k)*g0*c*p_dx*p_dt;
     } else {
       float w = qsat(T_, pr(k)), v = b_s[4*t+o];
       for (int a = 0; a < 2; a++) {
@@ -254,7 +287,7 @@ void colonne(int i, int j) {
     dq = qr + qg - (R + g);
     b_s[5*t+o] = R; b_s[4*t+o] += dq; b_s[3*t+o] += (-LV*dq + LF*(g - qg))/(CP*ex(k)) - p_dt*froid(k); b_s[6*t+o] = g; if (R + g > 0.) tete = k + 1;
   }
-  int H = sol(j, i); b_compte[p_n*p_n + l] += Q; b_compte[l] += chute(5, l, H, 14.16, .1364) + chute(6, l, H, 10., .125); InterlockedMax(cime, uint(tete));
+  int H = sol(j, i); b_compte[p_n*p_n + l] += Q; b_compte[l] += chute(5, l, H) + chute(6, l, H); InterlockedMax(cime, uint(tete));
 }
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   if (rang == 0u) cime = 0u; GroupMemoryBarrierWithGroupSync();
@@ -269,7 +302,7 @@ groupshared uint gros;
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   if (rang == 0u) gros = 0u; GroupMemoryBarrierWithGroupSync();
   int3 c = int3(fil); int i = c.x, j = c.y, k = c.z;
-  if (i < p_n && j < p_n && k < p_nz) { float v = max(abs(champ(0,k,j,i)), abs(champ(0,k,j,i+1)))*serre(i) + max(abs(champ(1,k,j,i)), abs(champ(1,k,j+1,i)))*serre(j) + max(abs(champ(2,k,j,i)), abs(champ(2,k+1,j,i)));
+  if (i < p_n && j < p_n && k < p_nz) { float v = max(abs(champ(0,k,j,i)), abs(champ(0,k,j,i+1)))*serre(i) + max(abs(champ(1,k,j,i)), abs(champ(1,k,j+1,i)))*serre(j) + max(abs(champ(2,k,j,i)), abs(champ(2,k+1,j,i)))/epais(k);
     InterlockedMax(gros, v < 1e4 ? asuint(v) : 0x7f800000u); }                      // un calcul qui diverge rend l'infini
   GroupMemoryBarrierWithGroupSync(); if (rang == 0u) InterlockedMax(b_vmax[0], gros);
 }
@@ -281,13 +314,14 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   COLONNE; int t = T(), N = p_n*p_n, k = sol(j, i), o = k*N + l; float a = .5*(champ(0,k,j,i) + champ(0,k,j,i+1)), b = .5*(champ(1,k,j,i) + champ(1,k,j+1,i));
 #if MER
-  float V = sqrt(a*a + b*b + 4.), C = 1.3e-3*V*r(0)*p_echelle, qs = .98*qsat(p_Tmer, pr(0) + r(0)*G*.5*p_dx);
-  b_surf[l] = C*CP*(p_Tmer - (b_s[3*t+o] + b_eau[t+o] + p_t00)*ex(0) - G/CP*.5*p_dx); b_surf[N+l] = C*(qs - b_s[4*t+o] + b_eau[o]);
+  float dp = p_creux > 0. ? clamp(r(0)*(b_phi[o] - b_phi[0])*p_creux, -.3*pr(0), .3*pr(0)) : 0., E = pow(1. + dp/pr(0), .2857);      // sous la basse pression du cyclone l'air se detend et refroidit, et la mer b_s'evapore davantage : plus il est p_creux, plus elle le nourrit
+  a += p_repere.x; b += p_repere.y; float V = sqrt(a*a + b*b + 4.), C = 1.3e-3*V*r(0)*p_echelle, qs = .98*qsat(p_Tmer, pr(0) + r(0)*G*.5*p_dx + dp);
+  b_surf[l] = C*CP*(p_Tmer - (b_s[3*t+o] + b_eau[t+o] + p_t00)*ex(0)*E - G/CP*.5*p_dx); b_surf[N+l] = C*(qs - b_s[4*t+o] + b_eau[o]);
 #else
-  float x = 0.; for (int q = k; q < p_nz; q++) x += b_eau[q*N + l]*r(q);
+  float x = 0.; for (int q = k; q < p_nz; q++) x += b_eau[q*N + l]*rd(q);
   float tau = 150.*x*p_dx, passe = 1./(1. + .11*tau), couvert = 1. - exp(-.5*tau), Ta = (b_s[3*t+o] + b_eau[t+o] + p_t00)*ex(k) + G/CP*.5*p_dx, qa = b_s[4*t+o] - b_eau[o], T_ = b_surf[3*N+l];
   float V = sqrt(a*a + b*b + (T_ > Ta ? 2.2 : .6)), C = T_ > Ta ? .006 : .003, H = 1.2*CP*C*V*(T_-Ta), E = 1.2*C*V*(qsat(T_, pr(k)) - qa);
-  if (E > 0.) E *= b_surf[2*N+l]; else E = max(E, -.02*qa*r(k)*p_dx/p_dt);
+  if (E > 0.) E *= b_surf[2*N+l]; else E = max(E, -.02*qa*rd(k)*p_dx/p_dt);
   float net = (b_surf[6*N+l] + p_diffus)*.8*passe - 80. + 65.*couvert - 4.5*(T_-Ta);
   b_surf[3*N+l] = T_ + p_dt/b_surf[5*N+l]*(net - H - LV*E - 6.*(T_ - b_surf[4*N+l])); b_surf[l] = H + 4.5*(T_-Ta); b_surf[N+l] = E;
 #endif
@@ -302,8 +336,9 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   COLONNE; int t = T(), o = sol(j, i)*p_n*p_n + l; float u = b_s[o] + p_repere.x, v = b_s[t+o] + p_repere.y;
 #if MER
   float V = sqrt(u*u + v*v), f = 1./(1. + p_dt*p_echelle*1e-3*min(.8 + .065*V, 1.9)*V/p_dx);
+  if (p_creux > 0.) b_s[3*t+o] += .5*V*V*(1. - f*f)/(CP*ex(0));      // ce que le frottement prend au vent rechauffe l'air (Bister et Emanuel 1998)
 #else
-  float V = sqrt(u*u + v*v) + .3, f = 1./(1. + p_dt*(b_surf[2*p_n*p_n+l] == 1. ? .0015 : .02)*V/p_dx);
+  float V = sqrt(u*u + v*v) + .3, f = 1./(1. + p_dt*(b_surf[2*p_n*p_n+l] == 1. ? .0015 : p_frein)*V/p_dx);
 #endif
   b_s[o] = u*f - p_repere.x; b_s[t+o] = v*f - p_repere.y;
 }
@@ -326,8 +361,47 @@ FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
   COLONNE; int t = T(), bande = p_n/12, e = min(i, p_n-1-i); if (p_quatre > 0) e = min(e, min(j, p_n-1-j)); if (e >= bande) return;
   float x = (float(e) + .5)/float(bande), a = min(p_dt/90.*(1. - x*x), 1.), gagne = 0.;
   for (int k = 0; k < p_nz; k++) { int o = k*p_n*p_n + l; float cible[7] = {u0(k), v0(k), 0., th0(k), q0(k), 0., 0.};
-    for (int f = 0; f < 7; f++) { float d = a*(cible[f] - b_s[f*t+o]); b_s[f*t+o] += d; if (f > 3) gagne += d*r(k)*p_dx; } }
+    for (int f = 0; f < 7; f++) { float d = a*(cible[f] - b_s[f*t+o]); b_s[f*t+o] += d; if (f > 3) gagne += d*rd(k)*p_dx; } }
   b_compte[2*p_n*p_n + l] += gagne;
+}
+
+#elif NOYAU == ZONES                                        // bac a sable : ce qu'on a pose dans l'air. b_avant : 10 valeurs par zone, sorte (0 temperature, 1 humidite, 2 pression), x, y, demi-axes, cosinus et sinus de l'orientation, p_force, epaisseur (p_m), libre
+ 
+#define FILS [numthreads(8, 8, 4)]
+
+// shortcut: mailles egales seulement, comme dans la scene du bac a sable ; passer par largeurs() si on veut des zones dans une scene etiree
+float zone(int a, float2 p, out float2 pente) {                 // 1 au centre, 0 dehors, et sa variation par metre
+  float L = float(p_n)*p_dx; float2 d = p - float2(b_avant[a+1], b_avant[a+2]); d -= L*floor(d/L + .5); float c = b_avant[a+5], s_ = b_avant[a+6]; float2 q = float2(d.x*c + d.y*s_, d.y*c - d.x*s_)/float2(b_avant[a+3], b_avant[a+4]);
+  float e = exp(-1.5*dot(q, q)); q *= -3.*e/float2(b_avant[a+3], b_avant[a+4]); pente = float2(q.x*c - q.y*s_, q.x*s_ + q.y*c); return e;
+}
+FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
+  CELLULE; int H = sol(j, i), t = T(); if (k < H) return; float2 p = (float2(i, j) + .5 - .5*float(p_n))*p_dx, g, r_; float z = (float(k - H) + .5)*p_dx, vite = min(p_dt/300., 1.);
+  for (int m_ = 0; m_ < p_combien; m_++) {
+    int a = 10*m_; float p_force = b_avant[a+7], h = b_avant[a+8], x = z/h, haut = exp(-x*x);
+    if (b_avant[a] < .5) { float but = th0(k) + p_force*zone(a, p, g)*haut, d = but - b_s[3*t+o]; if (d*p_force > 0.) b_s[3*t+o] += vite*d; }                                                        // l'air de la zone est mene vers sa temperature, jamais retenu b_s'il la depasse deja
+    else if (b_avant[a] < 1.5) { float but = max(q0(k) + .01*p_force*zone(a, p, g)*haut*qsat((th0(k) + p_t00)*ex(k), pr(k)), 0.), d = but - b_s[4*t+o]; if (d*p_force > 0.) b_s[4*t+o] += vite*d; }
+    // La pression b_s'equilibre d'elle-meme en altitude ; pres du sol elle pousse l'air. Une poussee egale sur toute la hauteur ne ferait rien : c'est sa baisse avec l'altitude qui met l'air en route
+    else { float P = 100.*p_force*haut*p_dt/r(k); zone(a, p - float2(.5*p_dx, 0.), g); zone(a, p - float2(0., .5*p_dx), r_); if (k >= max(H, sol(j, tour(i-1)))) b_s[o] -= P*g.x; if (k >= max(H, sol(tour(j-1), i))) b_s[t+o] -= P*r_.y; }
+  }
+}
+
+#elif NOYAU == MODELE                                       // bac a sable : le sol qu'on a faconne. b_avant, par maille du sol : b_eau libre ou terre, soleil en plus ou en moins selon la pente (W/m2), temperature en profondeur (K)
+
+#define FILS [numthreads(8, 8, 1)]
+
+FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
+  COLONNE; int N = p_n*p_n; bool lac = b_avant[l] > .5; float fond = b_avant[2*N+l];
+  if (lac != (b_surf[2*N+l] >= 1.)) b_surf[3*N+l] = fond; else if (!lac) b_surf[3*N+l] += fond - b_surf[4*N+l]; else b_surf[3*N+l] = fond;
+  b_surf[2*N+l] = lac ? 1. : .3; b_surf[4*N+l] = fond; b_surf[5*N+l] = lac ? 1e9 : 1.3e5; b_surf[6*N+l] = b_avant[N+l];
+}
+
+#elif NOYAU == SAISON                                       // l'air change de saison : partout p_saute.x degres de plus, a humidite relative egale (p_saute.y : rapport des vapeurs), et l'air de reference avec lui
+
+#define FILS [numthreads(8, 8, 4)]
+
+FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
+  CELLULE; int t = T(), A = p_nz + 2; b_s[3*t+o] += p_saute.x; b_s[4*t+o] = b_eau[o] + (b_s[4*t+o] - b_eau[o])*p_saute.y; if (k == 0) { b_surf[3*p_n*p_n+o] += p_saute.x; b_surf[4*p_n*p_n+o] += p_saute.x; }      // le sol suit
+  if (i + j == 0) { float q = b_prof[10*A + k+1]; b_prof[9*A + k+1] += p_saute.x; b_prof[10*A + k+1] = q*p_saute.y; b_prof[2*A + k+1] = (b_prof[9*A + k+1] + p_t00)*(1. + .61*q*p_saute.y); }
 }
 
 #elif NOYAU == GLISSE                                       // le domaine avance de p_pas mailles sur la planete : l'air qui sort d'un cote rentre de l'autre
@@ -355,6 +429,22 @@ PROFIL(du, 11) PROFIL(dv, 12) PROFIL(dth, 13) PROFIL(dq, 14)
 #define FILS [numthreads(8, 8, 4)]
 
 FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) { CELLULE; int t = T(); if (k < sol(j,i)) return; b_s[o] += du(k); b_s[t+o] += dv(k); b_s[3*t+o] += dth(k); b_s[4*t+o] *= dq(k); }
+
+#elif NOYAU == BRASSE                                       // turbulence horizontale d'un cyclone (Smagorinsky) : sans elle le mur se resserre jusqu'a la taille des mailles et bouche l'oeil. Longueur de melange de 1 km, b_avant reduction (Bryan et Rotunno 2009)
+// p_couleur 0 : viscosite, dans b_rhs ; 1 : melange, de b_s vers b_sortie ; 2 : recopie
+
+#define FILS [numthreads(8, 8, 4)]
+
+float large(int f, int k, int j, int i) { return .5*(champ(f,k,j,i) + (f == 0 ? champ(0,k,j,i+1) : champ(1,k,j+1,i))); }
+FILS void Calcule(uint3 fil : SV_DispatchThreadID, uint rang : SV_GroupIndex) {
+  CELLULE; int t = T(); float gx = serre(i), gy = serre(j);
+  if (p_couleur == 0) {
+    float ux = (champ(0,k,j,i+1) - champ(0,k,j,i))*gx, vy = (champ(1,k,j+1,i) - champ(1,k,j,i))*gy, d = .5*((large(0,k,j+1,i) - large(0,k,j-1,i))*gy + (large(1,k,j,i+1) - large(1,k,j,i-1))*gx), l = 1000./p_echelle, m_ = max(gx, gy);
+    b_rhs[o] = min(l*l*sqrt(2.*(ux*ux + vy*vy) + d*d)/p_dx, .12*p_dx*p_dx/(m_*m_*p_dt)); return;
+  }
+  int E = I(k,j,tour(i+1)), O = I(k,j,tour(i-1)), N_ = I(k,tour(j+1),i), S_ = I(k,tour(j-1),i); float4 q = p_couleur == 2 ? float4(0., 0., 0., 0.) : .5*p_dt/(p_dx*p_dx)*float4(gx*serref(i+1)*(b_rhs[o] + b_rhs[E]), gx*serref(i)*(b_rhs[o] + b_rhs[O]), gy*serref(j+1)*(b_rhs[o] + b_rhs[N_]), gy*serref(j)*(b_rhs[o] + b_rhs[S_]));
+  for (int f = 0; f < 7; f++) { float c_ = b_s[f*t+o]; b_sortie[f*t+o] = p_couleur == 2 ? c_ : c_ + dot(q, float4(b_s[f*t+E], b_s[f*t+O], b_s[f*t+N_], b_s[f*t+S_]) - c_); }
+}
 
 #elif NOYAU == DECALE                                       // on change de point de vue pour suivre l'orage
 

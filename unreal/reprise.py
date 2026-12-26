@@ -5,12 +5,12 @@ import os, re, sys, time
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/"; sys.path[:0] = [R + "unreal", R]
 import numpy as np
 import apercu, exporte
-from catalogue import SIMULEES,DESSINEES
+from catalogue import SIMULEES
 from PIL import Image
 W,H=640,360
-src=open(R+"unreal/Nuages/Shaders/Vue.usf").read().replace('#include "/Engine/Public/Platform.ush"',"").replace('#include "/Plugin/Nuages/Rendu.ush"',open(R+"unreal/Nuages/Shaders/Rendu.ush").read().replace("#pragma once",""))
+src=re.sub(r'#include "/(\w+)/.*?(\w+\.ush)"',lambda m:"" if m[1]=="Engine" else open(R+"unreal/Nuages/Shaders/"+m[2],encoding="utf-8").read().replace("#pragma once",""),open(R+"unreal/Nuages/Shaders/Vue.usf",encoding="utf-8").read())
 def prog(c,k):
-    s=f"#define PASSE {k}\n"+src; T=(["Im","Gl","Br"],["Neuf","NeufLoin","Vieux"])[k]
+    s=f"#define PASSE {k}\n"+src; T=(["Im","Gl","Br","Fi"],["Neuf","NeufLoin","Vieux"])[k]
     for i,n in enumerate(T): s=re.sub(rf"(Texture[23]D(?:<float4>)? {n});",rf"\1 : register(t{i});",s)
     s=s.replace("SamplerState Lisse;","SamplerState Lisse : register(s5);").replace("RWTexture2D<float4> Sortie;","RWTexture2D<float4> Sortie : register(u0);").replace("RWTexture2D<float4> SortieLoin;","RWTexture2D<float4> SortieLoin : register(u1);")
     g=apercu.glsl(s,"Dessine"); 
@@ -20,15 +20,15 @@ def prog(c,k):
 def pose(P,**v):
     p,n=P
     for k,x in v.items():
-        if k in n: p[n[k]]=x
+        if k in n and k!="Relief": p[n[k]]=x      # Relief, dans Vue.usf, est le sol du bac a sable
 class Reprise:
     def __init__(s,cle):
-        s.r=apercu.Rendu(cle,exporte.vue((SIMULEES.get(cle) or DESSINEES[cle])[-1],1.)); c=s.c=s.r.c; s.A,s.B=prog(c,0),prog(c,1); s.f=0; s.v=None
+        s.r=apercu.Rendu(cle,exporte.vue(SIMULEES[cle][-1],1.)); c=s.c=s.r.c; s.A,s.B=prog(c,0),prog(c,1); s.f=0; s.v=None
         te=lambda w,h: c.texture((w,h),4,dtype="f2"); s.neuf,s.nl=te(W//2,H//2),te(W//2,H//2); s.col=[te(W,H),te(W,H)]; s.loin=te(W,H)
         for t in s.col: t.repeat_x=t.repeat_y=False
     def image(s,oeil,cap,site,champ=70,**k):
         q=s.r.v; a=np.radians([cap,site]); av=np.array([np.cos(a[0])*np.cos(a[1]),np.sin(a[0])*np.cos(a[1]),np.sin(a[1])]); dr=np.array([-np.sin(a[0]),np.cos(a[0]),0]); ha=np.cross(av,dr); tx=np.tan(np.radians(champ/2)); cam=dict(Oeil=tuple(oeil),Avant=tuple(av),Droite=tuple(dr),Haut=tuple(ha),Champ=(tx,tx*H/W)); de=((0,0),(1,1),(1,0),(0,1))[s.f%4]
-        w=1-abs(2*(s.r.t/apercu.RELAIS%1)-1); v={**q,**k}; v=dict(v,Forme=(v["Base"],v["Tuiles"],v["Epaisseur"]),Aspect=(v["Relief"],v["Opacite"],v["Flou"]),TrombeBas=(*v["Trombe"][:2],v["Tourbillon"][0]),TrombeHaut=(*v["Trombe"][2:],v["Tourbillon"][1]),Relais=1-w,Ecran=(W,H),Decal=de,**cam)
+        v={**q,**k}; v=dict(v,Forme=(v["Base"],v["Tuiles"],v["Epaisseur"]),Aspect=(v["Relief"],v["Opacite"],v["Flou"]),Ecran=(W,H),Decal=de,**cam)
         pose(s.A,**v); [t.use(i) for i,t in enumerate(s.r.tex)]; s.neuf.bind_to_image(0,read=False,write=True); s.nl.bind_to_image(1,read=False,write=True); s.A[0].run((W//2+7)//8,(H//2+7)//8); s.c.memory_barrier(); s.c.finish()
         pose(s.B,**v,Reprend=int(s.v is not None)); s.v and pose(s.B,**{("Vieil" if n!="Champ" else "Vieux")+n:x for n,x in s.v.items()}); s.neuf.use(0); s.nl.use(1); s.col[0].use(2); s.col[1].bind_to_image(0,read=False,write=True); s.loin.bind_to_image(1,read=False,write=True); s.B[0].run((W+7)//8,(H+7)//8); s.c.memory_barrier(); s.c.finish()
         s.col.reverse(); s.v=cam; s.f+=1; return np.frombuffer(s.col[0].read(),np.float16).reshape(H,W,4).astype(float)

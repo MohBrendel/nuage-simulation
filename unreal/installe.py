@@ -23,7 +23,8 @@ def inscrit(texte, dossier):
 
 
 def sm5(texte):
-    """DefaultEngine.ini, en niveau graphique SM5 sous Linux : SM6 exige les « mesh shaders », absents des cartes RX 5000."""
+    """DefaultEngine.ini, en niveau graphique SM5 sous Linux : SM6 exige les « mesh shaders », absents des cartes RX 5000. Exposition en EV100, l'unite dans laquelle Nuages.cpp fixe son minimum."""
+    cle = "r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange"; texte = ini(texte, "[/Script/Engine.RendererSettings]", cle + "=", [cle + "=True"])
     return ini(texte, "[/Script/LinuxTargetPlatform.LinuxTargetSettings]", "TargetedRHIs=", ["-TargetedRHIs=SF_VULKAN_SM6", "+TargetedRHIs=SF_VULKAN_SM5"])
 
 
@@ -70,7 +71,7 @@ def jeu(projet, ue):
     lance("Compilation du jeu (10 a 30 minutes la premiere fois)", f"{ue}/Engine/Build/BatchFiles/RunUAT.sh", "BuildCookRun", f"-project={projet}", "-noP4", "-utf8output", "-platform=Linux", "-clientconfig=Development", "-build", "-cook", "-map=/Game/Nuages/Ciel", "-stage", "-pak", "-archive", f"-archivedirectory={sortie}")
     lanceur = sorted(glob.glob(f"{sortie}/Linux*/*.sh")); contenu = glob.glob(f"{sortie}/Linux*/*/Content")
     if not lanceur or not contenu: sys.exit(f"Le jeu compile est introuvable dans {sortie}. Envoie-moi les 40 dernieres lignes ci-dessus.")
-    shutil.copytree(f"{ICI}/Nuages/Donnees", os.path.join(contenu[0], "NuagesDonnees"), dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.wav"))
+    shutil.copytree(f"{ICI}/Nuages/Donnees", os.path.join(contenu[0], "NuagesDonnees"), dirs_exist_ok=True)
     print(f"\n== Jeu pret. Pour le relancer sans rien recompiler :\n\"{lanceur[0]}\"", flush=True)
     subprocess.Popen([lanceur[0]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
@@ -87,7 +88,7 @@ def main():
     if subprocess.run(["pgrep", "-x", "UnrealEditor"], capture_output=True).returncode == 0: sys.exit("Unreal est ouvert : enregistre, ferme-le, puis relance.")
 
     change(projet, lambda a: inscrit(a, ICI), "Plugin inscrit"); change(os.path.join(os.path.dirname(projet), "Config/DefaultEngine.ini"), sm5, "Niveau graphique SM5")
-    print("\n== Scenes (la carte graphique forme les nuages d'avance : quelques minutes, une seule fois)", flush=True); import exporte; exporte.exporte_tout()
+    print("\n== Scenes (la carte graphique forme les nuages d'avance : quelques minutes, une seule fois)", flush=True); import bruitages, exporte; bruitages.sons(); exporte.exporte_tout()
     lance("Compilation du plugin (quelques minutes la premiere fois)", f"{ue}/Engine/Build/BatchFiles/Linux/Build.sh", os.path.basename(cibles[0])[:-len(".Target.cs")], "Linux", "Development", f"-project={projet}", "-waitmutex")
     carte = os.path.join(os.path.dirname(projet), "Content/Nuages/Ciel.umap")
     # La carte est refaite quand scene.py a change ; l'ancienne est gardee dans Saved
@@ -107,7 +108,7 @@ if __name__ == "__main__":
     if "--test" in sys.argv:
         a = inscrit('{"FileVersion": 3, "Modules": [{"Name": "Nuage"}], "Plugins": [{"Name": "ModelingToolsEditorMode", "Enabled": true}]}', "/x"); assert inscrit(a, "/x") == a and '"Name": "Nuage"' in a and a.count("Enabled") == 4
         for x in ("", "[A]\nb=1\n", "[/Script/LinuxTargetPlatform.LinuxTargetSettings]\n+TargetedRHIs=SF_VULKAN_SM6\nc=2\n[/Script/WindowsTargetPlatform.WindowsTargetSettings]\n+TargetedRHIs=PCD3D_SM6\n"):
-            b = sm5(x); assert sm5(b) == b and b.count("+TargetedRHIs=SF_VULKAN_SM5") == 1 and "+TargetedRHIs=SF_VULKAN_SM6" not in b and all(l in b for l in x.splitlines() if "VULKAN" not in l)
+            b = sm5(x); assert sm5(b) == b and b.count("+TargetedRHIs=SF_VULKAN_SM5") == b.count("ExtendDefaultLuminanceRange=True") == 1 and "+TargetedRHIs=SF_VULKAN_SM6" not in b and all(l in b for l in x.splitlines() if "VULKAN" not in l)
         for x in ("", "[/Script/EngineSettings.GameMapsSettings]\nGameDefaultMap=/Engine/Maps/X\nEditorStartupMap=/Game/Y\n"): b = accueil(x); assert accueil(b) == b and b.count("GameDefaultMap=") == b.count("r.PSOPrecaching=0") == 1 and ("EditorStartupMap=/Game/Y" in b) == ("Editor" in x)
         print("Tout est bon.")
     else: main()

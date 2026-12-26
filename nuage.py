@@ -19,6 +19,7 @@ import carte
 REGLAGES = dict(
     HUMIDITE_SOL      = 60,    # %     plus humide = base du nuage plus basse
     HUMIDITE_ALTITUDE = 50,    # %     air sec = bords grignotes, nuage plus petit
+    ASSECHE           = 0,     # 1 : l'air s'asseche peu a peu jusqu'a la tropopause, ou il n'a plus que HUMIDITE_ALTITUDE (Weisman et Klemp 1982). 0 : HUMIDITE_ALTITUDE des 1500 m
     TEMPERATURE_SOL   = 25,    # degC
     CHALEUR_SOL       = 400,   # W/m2  au centre de la zone chaude (soleil fort : 300 a 500)
     EVAPORATION_SOL   = 200,   # W/m2  humidite apportee par le sol
@@ -28,7 +29,8 @@ REGLAGES = dict(
     CHAINE            = 0,     # 1 : chaine de montagnes en travers du vent, au lieu d'un massif isole
     VENT              = 0,     # m/s   vent venu d'ailleurs (de gauche a droite) au-dessus de 1000 m. A 0, tout le vent nait de la convection
     CISAILLEMENT      = 0,     # m/s   ecart de vent entre le sol et 6 km. Au-dela de 20, un orage peut se mettre a tourner
-    VENT_TOURNE       = 0,     # 0 a 1 : le vent change aussi de direction dans les 2 premiers km. 1 = favorable aux tornades
+    VENT_TOURNE       = 0,     # 0 a 1,5 : le vent change aussi de direction pres du sol. 1 : supercellule
+    TOURNANT          = 2000,  # m     hauteur sur laquelle le vent tourne. Pres du sol (800), l'air qui entre dans l'orage tourne deja : c'est ce qui separe les orages a tornade des autres (Coffer et Parker 2017)
     MER               = None,  # degC  temperature de la mer. None : terre ferme. 26 et plus nourrit un cyclone
     PERTURBATION      = 0,     # m/s   large tourbillon deja present au depart. Un cyclone ne nait pas de rien, une tornade non plus
     TOURBILLON        = 100,   # km    rayon de ce tourbillon, avant reduction. 100 pour un cyclone, 2 sous un orage qui tourne
@@ -47,7 +49,14 @@ REGLAGES = dict(
     RESOLUTION        = 96,    # cellules par cote. multiple de 16 : 64 = brouillon, 96 = normal, 192 = fin
     LARGEUR           = 6400,  # m
     ETIRE             = 0,     #       mailles plus larges vers les bords, pour Unreal seulement : 0 toutes egales, 4 quatre fois plus larges au bord
+    ETIRE_Z           = 0,     #       couches plus epaisses vers le haut, pour Unreal seulement : 0 toutes egales, 3 dix fois plus epaisses au plafond
+    CREUX             = 0,     #       1 : la baisse de pression du vent compte dans la condensation (entonnoir des tornades). Carte graphique seulement
+    FREIN             = .02,   #       coefficient de frottement au sol. Carte graphique seulement
     HAUTEUR           = 6000,  # m
+    SONDAGE           = None,  #       air de depart, pour Unreal seulement : liste de (altitude m, temperature potentielle K, eau totale g/kg, vent m/s). Le premier point est le plancher du domaine
+    RAYONNEMENT       = (0, 0),# W/m2  perdus par le sommet des nuages, gagnes par leur base. Carte graphique seulement
+    SOULEVEMENT       = 0,     # m/s   lente montee de toute la couche (front, depression) : elle refroidit l'air. Avec SONDAGE seulement
+    RAPPEL            = 0,     # h     duree en laquelle l'air des environs renouvelle la couche. 0 : jamais. Carte graphique seulement
     CARTE             = 1,     # 1 : calcul sur la carte graphique si elle le permet, sinon processeur. 0 : toujours le processeur
     GRAINE            = 1,     # change la forme du nuage, pas la meteo
 )
@@ -84,7 +93,7 @@ FP = ctypes.POINTER(ctypes.c_float)
 
 
 def options():
-    """Reglages donnes sur la ligne de commande : --reglages '{"VENT": 5}'. C'est ce qu'utilise panneau.py."""
+    """Reglages donnes sur la ligne de commande : --reglages '{"VENT": 5}'. """
     return json.loads(sys.argv[sys.argv.index("--reglages") + 1]) if "--reglages" in sys.argv else {}
 
 
@@ -137,7 +146,7 @@ def position_soleil(heure, latitude, jour):
 
 def vent_de_base(c, z):
     """Vent a chaque altitude, vu depuis l'orage qui se deplace (sinon il sortirait du domaine), et vitesse de ce point de vue. Cisaillement en quart de cercle de Toy 2012."""
-    a = c.CISAILLEMENT / 31; bas = np.minimum(z, 2000) * np.pi / 4000
+    a = c.CISAILLEMENT / 31; bas = np.minimum(z, c.TOURNANT) * np.pi / 2 / c.TOURNANT
     u = a * (-8 * np.cos(bas) + 22 * np.clip((z - 2000) / 4000, 0, 1)); v = a * 8 * np.sin(bas) * c.VENT_TOURNE; F = np.zeros(2, np.float32)
     if a and c.MER is None and not c.RELIEF:                                                                 # l'orage suit le vent moyen, un peu a droite du cisaillement (Bunkers 2000)
         m = z < 6000; mu, mv = u[m].mean(), v[m].mean(); du, dv = np.interp(6000, z, u) - u[0], np.interp(6000, z, v) - v[0]; l = np.hypot(du, dv); F[:] = mu + 7.5 * min(a, 1) * dv / l, mv - 7.5 * min(a, 1) * du / l; u -= F[0]; v -= F[1]
@@ -165,33 +174,38 @@ def simule(bavard=True, **modifs):
     lib = charge_c()
     n = c.RESOLUTION; mailles = carte.largeurs(n, c.ETIRE); d = c.LARGEUR / mailles.sum(); x = (np.cumsum(mailles) - .5 * mailles) * d - c.LARGEUR / 2      # d : au centre, et a la verticale
     if n % 16: sys.exit("RESOLUTION doit etre un multiple de 16.")
-    nz = 4 * round(c.HAUTEUR / d / 4)
+    nz = 4 * round(c.HAUTEUR / d / (np.sinh(c.ETIRE_Z) / c.ETIRE_Z if c.ETIRE_Z else 1) / 4); dz = carte.couches(nz, c.ETIRE_Z) * d
     f32 = lambda a: np.ascontiguousarray(a, np.float32)
     dedans = (slice(H, -H),) * 3
-    z = (np.arange(nz) + .5) * d
+    z = np.cumsum(dz) - .5 * dz
 
     # Atmosphere de depart : couche melangee de 1 km, puis air stable et plus sec
     t00 = c.TEMPERATURE_SOL + 273.15
     th0 = t00 + c.STABILITE * 1e-3 * np.maximum(z - c.COUCHE_BRASSEE, 0) + .015 * np.maximum(z - c.TROPOPAUSE, 0)
     th0 += c.INVERSION * np.clip((z - 1000) / 500, 0, 1)
-    ex = 1 - np.cumsum(G * d / (CP * th0)) + .5 * G * d / (CP * th0)
+    ex = 1 - np.cumsum(G * dz / (CP * th0)) + .5 * G * dz / (CP * th0)
     p, T = P0 * ex**(CP / RD), th0 * ex
     q_sol = c.HUMIDITE_SOL / 100 * qsat(t00, P0)
     f = np.clip((z - c.COUCHE_BRASSEE) / 500, 0, 1)
     liq = np.clip((T - 238.15) / 30, 0, 1); eg = 611.21 * np.exp(22.587 * (T - 273.15) / (T + .7))     # sature plus tot sur la glace
     q_max = liq * qsat(T, p) + (1 - liq) * np.minimum(.622 * eg / (p - .378 * eg), qsat(T, p))
-    q0 = np.minimum((1 - f) * q_sol + f * np.minimum(q_sol, c.HUMIDITE_ALTITUDE / 100 * qsat(T, p)),
+    haut = 1 - (1 - c.HUMIDITE_ALTITUDE / 100) * (np.minimum(z / c.TROPOPAUSE, 1)**1.25 if c.ASSECHE else 1)
+    q0 = np.minimum((1 - f) * q_sol + f * np.minimum(q_sol, haut * qsat(T, p)),
                     np.where(T < 268, .8, .95) * q_max)
+    if c.SONDAGE:                                                                           # la temperature transportee est celle d'avant condensation : c'est elle que donnent les etudes
+        a = np.array(c.SONDAGE, float); t00 = a[0, 1]; th0, q0, u_ = (np.interp(z + a[0, 0], a[:, 0], a[:, m]) for m in (1, 2, 3)); q0 *= 1e-3
+        ex = (1 - 2.25577e-5 * a[0, 0])**(5.2559 * RD / CP) - np.cumsum(G * dz / (CP * th0)) + .5 * G * dz / (CP * th0); p, T = P0 * ex**(CP / RD), th0 * ex
     rho = p / (RD * T)
     rhof = np.concatenate([[rho[0]], .5 * (rho[1:] + rho[:-1]), [rho[-1]]])
     exf, pf, rf, rff, tv0 = map(f32, (ex, p, rho, rhof, th0 * (1 + .61 * q0)))
 
     u, v, w, th, q, qr, qg, ql, dth = (np.zeros((nz + 2*H, n + 2*H, n + 2*H), np.float32) for _ in range(9))
     alea = np.random.default_rng(c.GRAINE)
-    u0, v0, F = vent_de_base(c, z); lieu = None; u[dedans], v[dedans] = u0[:, None, None], v0[:, None, None]
+    u0, v0, F = vent_de_base(c, z); lieu = None; u0 = f32(u_) if c.SONDAGE else u0; u[dedans], v[dedans] = u0[:, None, None], v0[:, None, None]
     th[dedans] = (th0 - t00)[:, None, None]
     q[dedans] = q0[:, None, None]
-    if c.CHALEUR_SOL:
+    if c.SONDAGE: th[dedans] += .1 * alea.uniform(-1, 1, (nz, n, n))
+    elif c.CHALEUR_SOL:
         th[dedans] += .1 * alea.uniform(-1, 1, (nz, n, n)) * (z < 800)[:, None, None]
 
     X, Y = np.meshgrid(x, x)
@@ -201,7 +215,7 @@ def simule(bavard=True, **modifs):
         rayon = c.TOURBILLON * 1e3 / c.ECHELLE
         haut = np.cos(np.pi / 2 * np.clip(z / 13000, 0, 1)) if c.MER is not None else np.interp(z, [0, 3000, 10000], [.4, 1, 0])      # sous un orage, la rotation est plus forte a 3 km qu'au sol
         for a, champ, signe in ((Y, u, -1), (X, v, 1)):
-            e = np.hypot(X - (d / 2 if champ is u else 0), Y - (d / 2 if champ is v else 0)) / rayon
+            e = np.hypot(X - (mailles * d / 2 if champ is u else 0), Y - (mailles[:, None] * d / 2 if champ is v else 0)) / rayon
             champ[dedans] += (signe * c.PERTURBATION * a / rayon * np.exp(.5 * (1 - e**2)) * haut[:, None, None]).astype(np.float32)
         th[dedans] += .3 * alea.uniform(-1, 1, (nz, n, n)).astype(np.float32) * (z < 1500)[:, None, None]
     coriolis = 2 * 7.292e-5 * np.sin(np.radians(c.LATITUDE)) * c.ECHELLE if c.MER is not None else 0.
@@ -220,7 +234,7 @@ def simule(bavard=True, **modifs):
         eau_libre = relief[np.ix_(i, i)] < 0; mouille = f32(np.where(eau_libre, 1, np.clip(.45 - .9 * (norme - 1) * 4, .12, .45)))
         capacite = f32(np.where(eau_libre, 1e9, 1.3e5)); Ts = f32(np.full((n, n), t00 - .5) + np.where(eau_libre, 2.5, 0) - .0065 * np.maximum(sol * d, 0) * ~eau_libre)
         profond = Ts.copy(); montee_x, montee_y = (f32(a / np.maximum(np.hypot(*pente), 1e-6)) for a in pente); versant = np.hypot(*pente) > .12
-        petit = np.ascontiguousarray(relief[::m // 256, ::m // 256], np.float32); lum = charge_c("lumiere"); ombre = np.empty_like(petit); brises, quand = [], -1e9; vers_petit = i * 256 // m
+        petit = np.ascontiguousarray(relief[::m // 256, ::m // 256], np.float32); ombre = np.empty_like(petit); brises, quand = [], -1e9; vers_petit = i * 256 // m
     tempete = c.CISAILLEMENT or c.PERTURBATION or c.MER is not None; plaine = np.full((n, n), .15, np.float32)
     psol = sol.ctypes.data_as(ctypes.POINTER(ctypes.c_int)); lib.fuite.restype = ctypes.c_float
 
@@ -234,8 +248,9 @@ def simule(bavard=True, **modifs):
 
     # L'air perd par rayonnement ce que le sol lui apporte (chaleur + evaporation) : sans cela, pas d'equilibre
     # possible. Refroidissement reparti sur toute la masse d'air, quelques degres par jour.
-    bilan = 1.7 / 86400 if jour else tache.mean() * (c.CHALEUR_SOL + c.EVAPORATION_SOL) / (rho.sum() * d * CP)          # K/s
+    bilan = 1.7 / 86400 if jour else tache.mean() * (c.CHALEUR_SOL + c.EVAPORATION_SOL) / ((rho * dz).sum() * CP)          # K/s
     if c.MER is not None: bilan = 1.7 / 86400 * c.ECHELLE * np.clip((c.TROPOPAUSE - z) / 2000, 0, 1)          # l'air des tropiques rayonne vers l'espace
+    if c.SONDAGE: bilan = c.SOULEVEMENT * G / CP
     froid = f32(bilan / ex)
 
     # Pression : Fourier a l'horizontale, systeme tridiagonal a la verticale
@@ -268,18 +283,18 @@ def simule(bavard=True, **modifs):
         for m, a in enumerate(etat): lib.bords(*dims, *ptr(a), m == 2)
 
     condense = lambda e: lib.condense(*dims, *ptr(e[3], e[4], ql, dth, pf, exf), cf(t00))
-    eponge = f32(np.clip((np.arange(nz) * d / c.HAUTEUR - .8) / .2, 0, 1) / 60)      # amortit les ondes sous le plafond
+    eponge = f32(np.clip(((np.cumsum(dz) - dz) / c.HAUTEUR - .8) / .2, 0, 1) / 60)      # amortit les ondes sous le plafond
 
-    projette(etat)
+    if not c.ETIRE: projette(etat)      # sinon la carte s'en charge au premier pas, avec ses mailles inegales
     eau = lambda: float((rho[:, None, None] * sum(a[dedans].astype(np.float64) for a in etat[4:])).sum() * d**3)
     ctx = carte.contexte() if c.CARTE else None
     if ctx and (c.CARTE == 2 or not any(m in ctx.info["GL_RENDERER"] for m in ("llvmpipe", "softpipe"))):         # une carte simulee par le processeur serait plus lente que nuage.c
         nul = np.zeros((n, n), np.float32)
         gpu = carte.Carte(ctx, etat, (rf, rff, tv0, exf, pf, froid, eponge, u0, v0, th0 - t00, q0), (chaleur, vapeur, mouille, Ts, profond, capacite, nul) if jour else (chaleur, vapeur, plaine, nul, nul, nul + 1, nul), sol, nz, n, H,
-                          mer=c.MER is not None, etire=c.ETIRE, dx=d, t00=t00, force=c.PLUIE, seuil=c.SEUIL_PLUIE * 1e-3, echelle=c.ECHELLE, Tmer=0. if c.MER is None else c.MER + 273.15, diffus=0.)
+                          mer=c.MER is not None, etire=c.ETIRE, etire_z=c.ETIRE_Z, pression=c.CREUX, frein=c.FREIN, rayon=tuple(map(float, c.RAYONNEMENT)), rappel=1 / (3600 * c.RAPPEL) if c.RAPPEL else 0., chauffe=1., dx=d, t00=t00, force=c.PLUIE, seuil=c.SEUIL_PLUIE * 1e-3, echelle=c.ECHELLE, Tmer=0. if c.MER is None else c.MER + 273.15, diffus=0.)
         if bavard: print("Calcul sur la carte graphique :", ctx.info["GL_RENDERER"], flush=True)
     else: gpu = None
-    if c.ETIRE: sys.exit("ETIRE ne sert que pour Unreal : unreal/exporte.py.")
+    if c.ETIRE or c.SONDAGE: sys.exit("ETIRE et SONDAGE ne servent que pour Unreal : unreal/exporte.py.")
     eau0, apport, tombe, neuf = eau(), 0., 0., 0.; lib.renouvelle.restype = ctypes.c_double
     charge, charge_avant = ctypes.c_double(0), 0.
     # Champs gardes pour la visite : nuage, pluie et glace (moitie de resolution), vent (quart)
@@ -341,7 +356,7 @@ def simule(bavard=True, **modifs):
             if t - quand >= 300:                                                        # soleil et ombres des montagnes, toutes les 5 minutes
                 quand = t; haut, _, s = position_soleil(c.HEURE + t / 3600, c.LATITUDE, c.JOUR); direct = np.zeros((n, n), np.float32); diffus = 0.
                 if haut > 0:
-                    lum.ombre_relief(ctypes.c_int(256), cf(4 * c.LARGEUR / 256), *ptr(petit, f32(s), ombre))
+                    lib.ombre_relief(ctypes.c_int(256), cf(4 * c.LARGEUR / 256), *ptr(petit, f32(s), ombre))
                     masse_air = 1 / (s[2] + .15 * (haut + 3.885)**-1.253); fort = 1361 * .7**(masse_air**.678)
                     direct = f32(fort * np.maximum(s[2] - s[0] * pente[0] - s[1] * pente[1], 0) * ombre[np.ix_(vers_petit, vers_petit)]); diffus = .12 * 1361 * s[2] + 5
                 if gpu: gpu.surf.write(direct, 24 * n * n); [gpu.regle(q_, {"diffus": diffus}) for q_ in gpu.p.values()]

@@ -8,7 +8,13 @@ vdb/
 rendu/
 .venv/
 planete.npz
+terre.npz
 unreal/Nuages/Donnees/
 unreal/Nuages/Binaries/
 unreal/Nuages/Intermediate/
 unreal/apercu/
+unreal/mes_scenes/
+terre/out/
+terre/planete
+terre/terre
+terre/poles

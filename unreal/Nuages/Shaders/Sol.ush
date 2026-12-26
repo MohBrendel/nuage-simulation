@@ -1,18 +1,69 @@
 // Le sol vu d'en haut, en attendant le monde procedural : champs, haies, bois ; ou la mer. rgb : couleur, a : rugosite. p en metres, pixel : taille d'un pixel au sol
+// saison : x altitude (m) au-dessus de laquelle la neige tient, y couleurs d'automne, z herbe et arbres d'hiver, w sol mouille par la pluie
 #pragma once
 float2 SolHasard(float2 c) { float3 q = frac(float3(c.xyx)*float3(.1031, .1030, .0973)); q += dot(q, q.yzx + 33.33); return frac((q.xx + q.yz)*q.zy); }
 float3 SolBruit(Texture3D Br, SamplerState BrS, float2 p, float z) { return Texture3DSampleLevel(Br, BrS, (frac(float3(p, z))*96. + .5)/97., 0).rgb; }
 
-float4 SolCouleur(Texture3D Br, SamplerState BrS, float2 p, float pixel, float mer, float temps) {
+// Les petites echelles, celles qu'on voit de pres ; au loin elles se fondent dans la teinte moyenne (SolBruit vaut .5 en moyenne) et dans la rugosite
+float SolCime(Texture3D Br, SamplerState BrS, float2 p) { return Texture3DSampleLevel(Br, BrS, (frac(float3(p/62., .37))*96. + .5)/97., 0).a; }      // des houppiers d'une dizaine de metres, ronds, separes par des creux
+float SolBois(float a, float b, float c) { return smoothstep(.52, .545, a*.45 + b*.4 + c*.15); }
+float SolCreux(Texture3D Br, SamplerState BrS, float2 p, float pixel) { return lerp(.5, SolBruit(Br, BrS, p/38., .35).r*.6 + SolBruit(Br, BrS, p/9., .7).g*.4, smoothstep(12., 3., pixel)); }
+float SolFlaque(float creux, float mouille, float foret) { return smoothstep(.70 - .10*mouille, .74 - .10*mouille, creux)*smoothstep(.25, .7, mouille)*(1. - foret); }
+// Les vagues : douze trains, de la houle a la ride de 60 cm. Variance totale des pentes selon le vent (Cox et Munk 1954, mesuree sur les reflets du soleil), a parts egales par octave comme dans une mer formee ; chacun avance a sa vitesse, sqrt(g/k). x, y : la pente de celles qu'on distingue ; z : la variance des autres, qui devient de la rugosite ; w : a quel point on est sur les cretes des plus grandes, de .14 a 1
+// shortcut: le meme vent partout, celui que la camera sent, et toujours le meme cap ; lire ceux du calcul en chaque point quand il y aura un ocean
+float4 SolVagues(Texture3D Br, SamplerState BrS, float2 p, float pixel, float temps, float vent) {
+  float v = .003 + .00512*vent, grande = clamp(.8*vent*vent, 14., 260.), part = .8*v/12., ride = smoothstep(.30, .08, pixel); float2 g = 0.; float reste = .2*v*(1. - ride*ride) + 2e-4, crete = 0.;
+  float2 q = p - 1024.*floor(p/1024.); float3 n = .5;                                // le motif se referme sur 1024 m : ainsi la phase reste exacte loin de l'origine, et les groupes, eux, ne se repetent pas
+  for (int i = 0; i < 12; i++) {
+    float l = grande*pow(.6/grande, float(i)/11.), voit = smoothstep(.45*l, .15*l, pixel); if (i%4 == 0 && voit > 0.) n = SolBruit(Br, BrS, p/(l*11.) + float(i)*.37, .2 + temps*.004); reste += part*(1. - voit*voit); if (voit <= 0.) { if (i < 5) crete += .0932; continue; }
+    float cap = .34 + (frac(float(i)*.618 + .31) - .5)*(.8 + .17*float(i)); float2 k = round(1024./l*float2(cos(cap), sin(cap)))*6.28318/1024.; float f = length(k), m = i%3 == 0 ? n.x : i%3 == 1 ? n.y : n.z, w = dot(k, q) - sqrt(9.81*f)*temps + 3.*(n.y - n.z) + 2.4*float(i), h = exp(sin(w) - 1.);
+    if (i < 5) crete += .2*lerp(.466, h, voit); g += k/f*voit*sqrt(part)*3.05*max(1. + 2.6*(m - .5), 0.)*cos(w)*h;        // cretes pointues, creux larges ; 3.05 rend a cette forme un ecart-type de 1
+  }
+  if (ride > 0.) g += ride*sqrt(.1*v)*6.*(SolBruit(Br, BrS, p/3.7 + temps*float2(-.21, -.08), .85 + temps*.11).br - .5);
+  return float4(g, reste, crete);
+}
+// Ce que l'eau renvoie. La carte Re garde, pour chaque pixel de l'ecran, le nuage vu dans un miroir parfait pose au sol (Vue.usf, passe 3) ; une vague inclinee renvoie celui d'un pixel voisin. d : regard, n : pente vue, v : variance des vagues trop petites pour etre vues.
+// rgb : lumiere du nuage, a : part du ciel qu'il cache. F : part reflechie (Fresnel, indice 1,33). De loin on ne voit que les faces tournees vers soi
+float4 SolReflet(Texture2D Re, SamplerState ReS, float3 d, float3 n, float v, float3 avant, float3 droite, float3 haut, float2 champ, out float F) {
+  float2 vers = d.xy/max(length(d.xy), 1e-4); float s = sqrt(v); n = normalize(n - float3(vers*s*.7*(1. - abs(d.z)), 0.)); F = .02 + .98*pow(1. - saturate(-dot(d, n)), 5.); float4 c = 0.;
+  for (int i = 0; i < 9; i++) { float x = (float(i) - 4.)/4.; float2 e = vers*x + float2(-vers.y, vers.x)*sin(x*7.); float3 r = reflect(d, normalize(n + float3(e*s, 0.))); r.z = -max(r.z, .01); float2 q = float2(dot(r, droite), -dot(r, haut))/max(dot(r, avant), .05)/champ; c += Re.SampleLevel(ReS, clamp(q, -.985, .985)*.5 + .5, 0)/9.; }
+  return c;
+}
+// La pente du sol en un point, pour l'eclairage : cimes, touffes et mottes, ou vagues
+float2 SolPente(Texture3D Br, SamplerState BrS, float2 p, float pixel, float mer, float temps, float4 saison, float houle) {
+  if (mer > .5) return SolVagues(Br, BrS, p, pixel, temps, houle).xy; float cime = smoothstep(5., 1.8, pixel), motte = smoothstep(.45, .12, pixel), brin = smoothstep(.08, .02, pixel); if (cime <= 0.) return 0.;
+  float foret = SolBois(SolBruit(Br, BrS, p/31000., .1).g, SolBruit(Br, BrS, p/7300., .6).b, SolBruit(Br, BrS, p/900., .3).g); float2 g = 0.;
+  if (foret > 0.) { float e = max(.7, pixel), h = SolCime(Br, BrS, p); g += foret*cime*4.*(float2(SolCime(Br, BrS, p + float2(e, 0.)), SolCime(Br, BrS, p + float2(0., e))) - h)/e; }
+  if (motte > 0.) g += motte*.30*(SolBruit(Br, BrS, p/11.3, .22).rg - .5); if (brin > 0.) g += brin*.75*(SolBruit(Br, BrS, p/1.7, .64).gb - .5);
+  float creux = SolCreux(Br, BrS, p, pixel); return g*(1. - .98*SolFlaque(creux, saison.w, foret))*(1. - .7*smoothstep(150., -350., saison.x + 500.*(creux - .5)));      // une flaque est plate, la neige arrondit tout
+}
+
+// La pluie fonce la terre et laisse des flaques dans les creux ; la neige couvre tout, un peu moins les bois
+float4 SolTemps(Texture3D Br, SamplerState BrS, float4 c, float2 p, float pixel, float foret, float4 saison) {
+  float creux = SolCreux(Br, BrS, p, pixel), flaque = SolFlaque(creux, saison.w, foret);
+  c = lerp(c, float4(c.rgb*.55, .55), saison.w); c = lerp(c, float4(.018, .020, .022, .06), flaque); float n = smoothstep(150., -350., saison.x + 500.*(creux - .5)); return lerp(c, float4(float3(.79, .81, .83)*(.94 + .12*creux), .8), n*(1. - .62*foret)*(1. - .10*smoothstep(.02, .10, c.r)));      // les labours percent un peu
+}
+
+float4 SolCouleur(Texture3D Br, SamplerState BrS, float2 p, float pixel, float mer, float temps, float4 saison, float houle) {      // houle : vent sur la mer, m/s
   float3 a = SolBruit(Br, BrS, p/31000., .1), b = SolBruit(Br, BrS, p/7300., .6), c = SolBruit(Br, BrS, p/900., .3);
   if (mer > .5) {                                                                    // la mer : profonde, avec des plaques lissees par le vent et de l'ecume rare
-    float3 v = SolBruit(Br, BrS, p/230. + temps*.004, .4); float plaque = smoothstep(.35, .65, b.r*.6 + c.g*.4), ecume = .5*smoothstep(.66, .80, v.r*.55 + b.b*.45)*smoothstep(40., 8., pixel);
-    return float4(lerp(float3(.006, .022, .040), float3(.010, .034, .052), plaque) + .35*ecume, lerp(.16, .30, plaque) + .3*ecume);
+    float plaque = smoothstep(.30, .70, b.r*.6 + c.g*.4); float4 v = SolVagues(Br, BrS, p, pixel, temps, houle); float2 w = float2(.943*p.x + .333*p.y, .943*p.y - .333*p.x);
+    // Part de mer couverte d'ecume, Monahan et Muircheartaigh 1980 : presque rien a 7 m/s, presque tout a 40. Elle nait sur les cretes et file dans le lit du vent ; le seuil est celui qui en blanchit juste cette part (moyenne .483, ecart-type .088)
+    float blanche = clamp(3.84e-6*pow(houle, 3.41), 1e-5, .97), seuil = .483 + .049*log((1. - blanche)/blanche), brise = .5*v.w + .25*(SolBruit(Br, BrS, w/float2(130., 34.) + temps*.01, .7).g + SolBruit(Br, BrS, p/7. - temps*.05, .3).r), ecume = 1.5*lerp(.6*blanche, smoothstep(seuil - .03, seuil + .08, brise), smoothstep(34., 8., pixel));
+    return float4(lerp(float3(.008, .034, .048), float3(.014, .050, .060), plaque) + .35*ecume, pow(v.z*lerp(.75, 1.25, plaque), .25) + .3*ecume);      // rugosite d'Unreal : la racine d'alpha, et alpha^2 est la variance des pentes
   }
   float2 q = p + 260.*(b.rg - .5); float tour = .5*floor(a.r*9.); q = float2(cos(tour)*q.x - sin(tour)*q.y, sin(tour)*q.x + cos(tour)*q.y); float2 g = q/float2(430., 260.), ici = 0.; float d1 = 9., d2 = 9.;
   for (int k = 0; k < 9; k++) { float2 n = floor(g) + float2(k%3 - 1, k/3 - 1), h = SolHasard(n), e = abs(n + .15 + .7*h - g); float d = max(e.x, e.y); if (d < d1) { d2 = d1; d1 = d; ici = n; } else d2 = min(d2, d); }      // parcelles a peu pres rectangulaires
   float2 h = SolHasard(ici + 17.); float3 champ = h.x < .42 ? lerp(float3(.055, .085, .022), float3(.085, .110, .030), h.y) : h.x < .66 ? lerp(float3(.17, .135, .060), float3(.21, .175, .085), h.y) : h.x < .82 ? lerp(float3(.085, .058, .036), float3(.115, .082, .052), h.y) : float3(.045, .075, .020);
   float sens = h.y > .5 ? q.x : q.y; champ *= 1. + .10*sin(sens*.52)*smoothstep(4., 1.5, pixel) + .35*(c.r - .5);
-  float haie = smoothstep(.035, .012, d2 - d1)*step(.35, frac(h.x*7.3))*smoothstep(60., 14., pixel); float3 bois = float3(.020, .034, .012)*(.7 + 1.1*SolBruit(Br, BrS, p/75., .8).g*smoothstep(20., 5., pixel) + .3*(1. - smoothstep(5., 20., pixel)));
-  float foret = smoothstep(.52, .545, a.g*.45 + b.b*.4 + c.g*.15); return float4(lerp(lerp(champ, bois, haie*.85), bois, foret), .92);
+  champ = lerp(champ, lerp(champ, float3(.115, .100, .060), .6), saison.z); champ = lerp(champ, float3(.150, .120, .050), .35*saison.y);
+  float haie = smoothstep(.035, .012, d2 - d1)*step(.35, frac(h.x*7.3))*smoothstep(60., 14., pixel); float3 bois = float3(.020, .034, .012)*lerp(1.1, .35 + 1.25*SolCime(Br, BrS, p), smoothstep(9., 3., pixel));
+  float3 teinte = lerp(.5, SolBruit(Br, BrS, p/130., .2)*.6 + SolBruit(Br, BrS, p/47., .9)*.4, smoothstep(30., 8., pixel)); bois = lerp(bois, lerp(float3(.085, .036, .012), float3(.115, .078, .018), smoothstep(.35, .65, teinte.g))*(.6 + .9*teinte.b), saison.y*(.25 + .65*smoothstep(.35, .65, teinte.r))); bois = lerp(bois, float3(.050, .040, .030)*(.6 + .9*teinte.b), .75*saison.z);      // des arbres restent verts
+  float foret = SolBois(a.g, b.b, c.g); float3 C = lerp(lerp(champ, bois, haie*.85), bois, foret); float grain = .40*smoothstep(.45, .12, pixel)*(SolBruit(Br, BrS, p/11.3, .22).b - .5) + .9*smoothstep(.08, .02, pixel)*(SolBruit(Br, BrS, p/1.7, .64).r - .5);
+  C *= max(1. + grain, .3); C = lerp(C, float3(.110, .085, .055), .35*saturate(-3.*grain)*(1. - foret)); return SolTemps(Br, BrS, float4(C, .92 - .15*saturate(grain)), p, pixel, foret, saison);      // entre les touffes on voit la terre
+}
+
+// Provisoire, en attendant les vraies textures : de la roche sur les pentes, de la neige au-dessus de neige_ (m). z en metres, plat : 1 a l'horizontale
+float4 SolRelief(float4 c, float z, float plat, float neige_) {
+  float roche = max(smoothstep(.90, .74, plat), smoothstep(1300., 2100., z)*.8)*step(1., z), neige = smoothstep(neige_ - 300., neige_ + 400., z)*smoothstep(.55, .8, plat); c = lerp(c, float4(.13, .115, .10, .9), roche); return lerp(c, float4(.80, .82, .86, .75), neige);
 }

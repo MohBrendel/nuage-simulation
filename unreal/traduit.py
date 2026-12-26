@@ -10,7 +10,7 @@ import carte
 
 SORTIE = os.path.join(ICI, "Nuages/Shaders/Nuage.usf")
 TAMPONS = "s avant sortie eau prof phi rhs niv surf compte vmax".split()
-NOYAUX = carte.NOYAUX + ["MONTRE", "BRUIT", "SONDE", "COUVRE", "SUIT", "DEPLACE", "MELANGE", "POSE", "AXE"]    # ceux-la, propres a Unreal, sont dans Montre.ush
+NOYAUX = carte.NOYAUX + ["MONTRE", "BRUIT", "SONDE", "COUVRE", "SUIT", "DEPLACE", "MELANGE", "AXE", "FIN", "RECOLLE", "PEAU", "MESURE", "RAFFINE"]    # ceux-la, propres a Unreal, sont dans Montre.ush
 
 
 def traduit():
@@ -20,7 +20,7 @@ def traduit():
     t = re.sub(r"uniform \w+ [^;]+;", "", t)
     # Unreal ne distingue pas m de M dans les noms de reglages : la grille grossiere devient gros_m
     noms = {n: "p_" + ("gros_" + n.lower() if n.isupper() else n) for _, n in reglages} | {n: "b_" + n for n in TAMPONS if n != "vmax"} | {"vmax": "b_vmax[0]"}
-    types = {"vec2": "float2", "ivec2": "int2", "ivec3": "int3", "gl_GlobalInvocationID": "fil", "gl_LocalInvocationIndex": "rang", "barrier": "GroupMemoryBarrierWithGroupSync",
+    types = {"vec2": "float2", "vec4": "float4", "ivec2": "int2", "ivec3": "int3", "gl_GlobalInvocationID": "fil", "gl_LocalInvocationIndex": "rang", "barrier": "GroupMemoryBarrierWithGroupSync",
              "atomicMax": "InterlockedMax", "floatBitsToUint": "asuint", "shared": "groupshared", "const": "static const"}
     t = t.replace("vec2(0)", "vec2(0., 0.)").replace("#ifdef MER", "#if MER")
     t = re.sub(r"#define TAILLE.*\n", "", t); t = re.sub(r"TAILLE(\([^)]*\)); ?", r"\n#define FILS [numthreads\1]\n", t)
@@ -38,8 +38,8 @@ def verifie():
     import subprocess, tempfile
     assert open(SORTIE, encoding="utf-8").read() == traduit(), "Nuage.usf n'est plus a jour : relance traduit.py"
     assert not re.search(r"^(static const|groupshared) [^;(]*,", traduit(), re.M), "Unreal ne garde que le premier nom d'une declaration globale multiple"
-    cpp = open(os.path.join(ICI, "Nuages/Source/Nuages/Nuages.cpp"), encoding="utf-8").read(); assert ", ".join(NOYAUX) in cpp, "la liste des noyaux de Nuages.cpp a change"
-    from exporte import FLOTTANTS; assert re.search(r"struct FNuageScene\s*\{\s*float ([^;]+);", cpp)[1].lower().replace("\n", " ").replace("\t", "").split(", ") == [k.lower() for k in FLOTTANTS], "les reglages de scene de Nuages.cpp ne sont plus ceux de exporte.py"
+    cpp = open(os.path.join(ICI, "Nuages/Source/Nuages/Simu.h"), encoding="utf-8").read(); assert ", ".join(NOYAUX) in cpp, "la liste des noyaux de Simu.h a change"
+    from exporte import FLOTTANTS; assert re.search(r"struct FNuageScene\s*\{\s*float ([^;]+);", cpp)[1].lower().replace("\n", " ").replace("\t", "").split(", ") == [k.lower() for k in FLOTTANTS], "les reglages de scene de Simu.h ne sont plus ceux de exporte.py"
     source = traduit().replace('#include "/Engine/Public/Platform.ush"', "")
     for i, n in enumerate(TAMPONS): source = source.replace(f"> b_{n};", f"> b_{n} : register(u{i});")
     source = source.replace('#include "/Plugin/Nuages/Montre.ush"', open(os.path.join(ICI, "Nuages/Shaders/Montre.ush"), encoding="utf-8").read())

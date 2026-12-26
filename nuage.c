@@ -298,8 +298,15 @@ float vitesse(int nx,int ny,int nz,const float*u,const float*v,const float*w){
   return m;
 }
 
-// Chute d'un type de precipitation pendant dt. Renvoie ce qui touche le sol. c, e : vitesse = c*(masse par m3)^e
-static double chute(int nx,int ny,int nz,float dx,float dt,float*restrict a,const float*r,const int*relief,float c,float e){
+// Vitesse de chute (m/s) de m kg/m3 de pluie, ou de glace : des flocons (Lin et al. 1983, un metre par seconde) la ou elle est rare et l'air sous zero, du gresil au coeur des averses, de vrais grelons a 12 m/s la ou elle est tres dense, et dans l'air doux ou les petits ont deja fondu
+static inline float doux(float a,float b,float x){ x=fminf(fmaxf((x-a)/(b-a),0),1); return x*x*(3-2*x); }
+static inline float tombe(int glace,float m,float T){
+  if(!glace) return 14.16f*powf(m,.1364f);
+  float n=(1-doux(5e-4f,2e-3f,m))*(1-doux(273.15f,275.15f,T)), v=10*powf(m,.125f), a=2e-3f-1.6e-3f*doux(273.15f,278.15f,T); v+=doux(a,2.5f*a,m)*(12-v); return n>0?v+n*(1.83f*powf(m,.0625f)-v):v;
+}
+
+// Chute d'un type de precipitation pendant dt. Renvoie ce qui touche le sol
+static double chute(int nx,int ny,int nz,float dx,float dt,float*restrict a,const float*r,const int*relief,int glace,const float*th,const float*dth,const float*ex,float t00){
   TAILLES; double sol=0; int sous=(int)(12*dt/dx)+1; float h=dt/(sous*dx);
   #pragma omp parallel for reduction(+:sol)
   for(int j=0;j<ny;j++) for(int s=0;s<sous;s++){
@@ -307,8 +314,8 @@ static double chute(int nx,int ny,int nz,float dx,float dt,float*restrict a,cons
     for(int k=0;k<nz;k++) for(int i=0;i<nx;i++){
       long o=I(k,j,i); float haut=0;
       if(k<relief[j*nx+i]) continue;
-      if(k==relief[j*nx+i]){ float m=r[k]*a[o]; bas[i]=m>0?m*fminf(c*powf(m,e)*sqrtf(r[0]/r[k]),12):0; sol+=bas[i]*dt/sous; }
-      if(k<nz-1){ float m=r[k+1]*a[o+Z]; if(m>1e-9f) haut=m*fminf(c*powf(m,e)*sqrtf(r[0]/r[k+1]),12); }
+      if(k==relief[j*nx+i]){ float m=r[k]*a[o]; bas[i]=m>0?m*fminf(tombe(glace,m,(th[o]+t00+dth[o])*ex[k])*sqrtf(r[0]/r[k]),12):0; sol+=bas[i]*dt/sous; }
+      if(k<nz-1){ float m=r[k+1]*a[o+Z]; if(m>1e-9f) haut=m*fminf(tombe(glace,m,(th[o+Z]+t00+dth[o+Z])*ex[k+1])*sqrtf(r[0]/r[k+1]),12); }
       a[o]+=h*(haut-bas[i])/r[k]; bas[i]=haut;
     }
   }
@@ -349,7 +356,7 @@ double pluie(int nx,int ny,int nz,float dx,float dt,float*restrict th,float*rest
     qr[o]=R; q[o]+=dq; th[o]+=(-LV*dq+LF*(g-qg[o]))/(CP*ex[k])-dt*froid[k]; qg[o]=g;
   }
   *charge+=Q*dx*dx;
-  return chute(nx,ny,nz,dx,dt,qr,r,relief,14.16f,.1364f)+chute(nx,ny,nz,dx,dt,qg,r,relief,10.f,.125f);
+  return chute(nx,ny,nz,dx,dt,qr,r,relief,0,th,dth,ex,t00)+chute(nx,ny,nz,dx,dt,qg,r,relief,1,th,dth,ex,t00);
 }
 
 // Humidite relative (0 a 1) de l'air : c'est elle qui fait gonfler les poussieres et epaissit la brume
@@ -369,5 +376,20 @@ void garde(int nx,int ny,int nz,int m,float f,const float*a,unsigned short*restr
     unsigned short*o=s+((long)k*Y2+j)*X2; int i=0;
     for(;i+8<=X2;i+=8) _mm_storeu_si128((__m128i*)(o+i),_mm256_cvtps_ph(_mm256_loadu_ps(t+i),0));
     for(;i<X2;i++) o[i]=_cvtss_sh(t[i],0);
+  }
+}
+
+// Soleil sur le relief : 1 eclaire, 0 dans l'ombre d'une montagne, avec une penombre. Carte n x n qui se repete, maille m.
+void ombre_relief(int n,float m,const float*h,const float*s,float*restrict e){
+  float l=sqrtf(s[0]*s[0]+s[1]*s[1])+1e-6f, dx=s[0]/l, dy=s[1]/l, pente=s[2]/l, haut=0; const int M=n-1;
+  for(long i=0;i<(long)n*n;i++) haut=fmaxf(haut,h[i]);
+  #pragma omp parallel for schedule(dynamic,16)
+  for(int j=0;j<n;j++) for(int i=0;i<n;i++){
+    float z=fmaxf(h[(long)j*n+i],0)+2, r=1;
+    for(float t=1.5f;t<900&&r>0;t*=1.04f,t+=.6f){
+      float y=z+t*m*pente; if(y>haut) break;
+      int X=(int)floorf(i+t*dx+.5f)&M, Y=(int)floorf(j+t*dy+.5f)&M; r=fminf(r,.5f+(y-h[(long)Y*n+X])/(t*m*.03f+4));
+    }
+    e[(long)j*n+i]=fmaxf(r,0);
   }
 }
