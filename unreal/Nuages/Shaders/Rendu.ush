@@ -65,7 +65,7 @@ float NuageDomes(N_TEX, FNuageVue v, float3 p, float pixel) {
   NuageHumeur = Texture3DSampleLevel(Gl, GlS, float3(u.xy, u.z + .66667), 0); NuageLimite = min(NuageLimite, NuageHumeur.x);
   if (w < .99) a = NuageGrain(N_ARG, v, p - Texture3DSampleLevel(Gl, GlS, u, 0).xyz, pixel); sa = NuageSillon;
   sb = sa; if (w > .01) b = NuageGrain(N_ARG, v, p - autre.xyz, pixel); sb = NuageSillon; NuageSillon = lerp(sa, sb, w);
-  return (a*(1. - w) + b*w)/sqrt(w*w + (1. - w)*(1. - w)) + NuageStries(Br, BrS, p, 1000.*NuageHumeur.w, NuageHumeur.y*min(420., .6*v.Epaisseur), pixel);
+  return (a*(1. - w) + b*w)/sqrt(w*w + (1. - w)*(1. - w)) + NuageStries(Br, BrS, p, 1000.*NuageHumeur.w, NuageHumeur.y*min(340., .6*v.Epaisseur), pixel);
 }
 float NuagePhase(float c, float g) { return (1. - g*g)/(12.566*pow(1. + g*g - 2.*g*c, 1.5)); }
 // Gouttes de 20 microns : theorie de Mie approchee par Jendersie et d'Eon (SIGGRAPH 2023). Le pic de diffraction, elargi par les rebonds vers l'avant, borde le nuage d'argent a contre-jour

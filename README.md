@@ -124,6 +124,8 @@ La texture du nuage dépend de l'air, jamais de la scène (`humeur` dans `Montre
 - la part de glace, qui adoucit les bords ;
 - cette altitude d'origine.
 
+La supercellule existe en trois airs de départ : classique, sèche (peu de pluie, base haute) et noyée (pluie partout, dessous bleu-vert). Seuls l'humidité, la stabilité et le vent changent.
+
 Avec les mêmes réglages, un lenticulaire sort lisse et feuilleté, une tour d'orage en chou-fleur. Il reste des réglages d'aspect par scène pour les couches minces (`vapeur`, `relief`, `bourgeons` dans `catalogue.py`).
 
 Sous un orage épais, l'eau retient le rouge et laisse passer le bleu-vert (`NuageEau`, absorption mesurée par Pope et Fry en 1997) : la teinte vient seule, là où le nuage est assez épais. L'air et le sol à l'ombre s'assombrissent aussi (`NuageOmbre`, `NuageVoute`).
