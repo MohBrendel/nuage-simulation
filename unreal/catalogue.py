@@ -40,9 +40,9 @@ SIMULEES = {   # cle : (titre, phrase, preréglage de nuage.py, reglages, vue)
     "tornade": ("Tornade", "Le tourbillon se resserre, la pression chute et le nuage descend", "tornade",      # mailles de 20 m au coeur. Le tourbillon se noue d'abord sur des mailles de 30 m (ebauche) : a 20 m des le depart, la trompe tarde. Air humide : base basse. Frottement de Roberts et Xue 2017
                 dict(RESOLUTION=144, ETIRE=6, ETIRE_Z=3, CREUX=1, FREIN=.01, CISAILLEMENT=10, CHALEUR_SOL=40, EVAPORATION_SOL=100, HUMIDITE_SOL=83),
                 dict(formation=12, ebauche=10.5, vitesse=1.5, suivi=1000, camera=(-1500, -500, 70), regard=(18, 12), soleil=(18, 150), bourgeons=.7)),
-    "cyclone": ("Cyclone", "Vu de haut, des orages s'assemblent et s'enroulent sur une mer chaude", "cyclone",      # reduit quatre fois, pas dix : l'oeil doit etre plus gros qu'un orage. Mailles serrees au centre. Il part d'une large tempete ; la mer fait le reste
-                dict(LARGEUR=240000, RESOLUTION=160, ETIRE=6, ETIRE_Z=1.5, HAUTEUR=21000, ECHELLE=4, PERTURBATION=35, TOURBILLON=130, HUMIDITE_ALTITUDE=75, CREUX=1),
-                dict(vapeur=0.3, formation=330, vitesse=40, camera=(-46000, 0, 30000), regard=(0, -24), soleil=(34, 130), bourgeons=2.2, relief=.8)),
+    "cyclone": ("Cyclone", "Vu de haut, des orages s'assemblent et s'enroulent sur une mer chaude", "cyclone",      # reduit deux fois, pas dix : l'oeil doit etre bien plus gros qu'un orage. Mailles serrees au centre. Il part d'une large tempete ; la mer fait le reste
+                dict(LARGEUR=400000, RESOLUTION=192, ETIRE=7, ETIRE_Z=1.5, HAUTEUR=21000, ECHELLE=2, PERTURBATION=35, TOURBILLON=120, HUMIDITE_ALTITUDE=75, CREUX=1),
+                dict(vapeur=0.3, formation=360, vitesse=40, camera=(-75000, 0, 40000), regard=(0, -24), soleil=(34, 130), bourgeons=2.2, relief=.7)),
     "bac": ("Bac à sable", "Pose de la chaleur, de l'humidité, des dépressions, des montagnes et des lacs", None,      # terre : le sol a sa propre temperature, menee par le soleil. suivi 0 : le domaine ne bouge pas, le relief non plus
             dict(LARGEUR=20480, RESOLUTION=160, HAUTEUR=10240, RAYON_CHAUD=1e7, CHALEUR_SOL=60, EVAPORATION_SOL=40, TEMPERATURE_SOL=24, HUMIDITE_SOL=62, HUMIDITE_ALTITUDE=50, STABILITE=4.3, VENT=3, VENT_TOURNE=0, FREIN=.01),
             dict(formation=0, vapeur=.15, terre=1, suivi=0, vitesse=20, camera=(-9500, -7000, 2600), regard=(38, -6), soleil=(45, 130), bourgeons=.45)),

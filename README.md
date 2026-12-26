@@ -16,7 +16,7 @@ Ils ne sont pas dessinés d'avance : change les conditions et ils n'apparaissent
 
 - **Cyclone** : au départ, une large tempête sans œil, sur une mer à 30 °C. Le reste vient du calcul : l'air monte en anneau, le cœur se réchauffe de 10 °C, la pression chute, l'air redescend au centre et ouvre l'œil, les bandes de pluie s'enroulent. Sur une mer à 22 °C, il reste presque deux fois plus faible.
   Trois effets le nourrissent ou le limitent : la mer s'évapore davantage sous la basse pression ; le frottement réchauffe l'air (Bister et Emanuel 1998) ; la turbulence horizontale empêche le mur de se refermer sur l'œil (`BRASSE` dans `nuage.comp`, d'après Bryan et Rotunno 2009).
-  Il est **réduit quatre fois** (`ECHELLE`) : distances et durées divisées par 4, rotation de la Terre et échanges avec la mer multipliés d'autant (méthode DARE, Kuang 2005). Un œil de 10 km en vaut donc 40. 
+  Il est **réduit deux fois** (`ECHELLE`) : distances et durées divisées par 2, rotation de la Terre et échanges avec la mer multipliés d'autant (méthode DARE, Kuang 2005). Son mur tourne à 16 km du centre, ce qui en vaut 32 dans la réalité. 
   L'œil dérive : le domaine le suit, pour que les mailles fines restent dessus. Au-dessus de 10 à 13 km, les bourgeons laissent place à un voile de glace que le vent étire. `python3 nuage.py cyclone` garde l'ancienne version, réduite dix fois et sans œil.
 - **Tornade** : on regarde de près sous un orage qui tourne. L'air instable et cette rotation large (12 m/s à 1,5 km) sont donnés, le resserrement ne l'est pas.
   Hors d'Unreal, l'entonnoir est plus fin que la grille : sa place et sa largeur sont tirées du tourbillon simulé, là où la pression baisse assez pour que l'air se condense.
@@ -113,6 +113,8 @@ Le projet passe en niveau graphique SM5 sous Linux, car SM6 exige une carte plus
 
 Le rendu est le nôtre (`Nuages/Shaders/Rendu.ush`), d'après *Nubis Cubed* (Schneider, SIGGRAPH 2023) : grands pas dans le vide, petits pas près de la surface, lumière calculée d'avance dans la grille.
 À chaque image, un pixel de nuage sur quatre est recalculé et les autres suivent la caméra (`Vue.usf`). Les orages ont des mailles fines au centre et quatre fois plus larges aux bords (`ETIRE` dans `catalogue.py`) ; le domaine les suit.
+
+Pour aller plus vite, le pas de temps est le plus long qui reste stable (1,6 maille parcourue, essayé sur cinq scènes), et les rayons traversent l'air clair d'un bond grâce à une carte de distances rangée dans l'image du nuage (`NuageVide`).
 
 La surface des nuages simulés est calculée deux fois plus finement que leur cœur : dans une mince peau, et autour des poches, chaleur et eau suivent le vent sur des mailles deux fois plus petites, puis sont recalées sur la grille (`FIN`, `RECOLLE` et `PEAU` dans `Montre.ush`). Le vent, lui, reste celui de la grille. Le cyclone n'a pas de peau. `python3 unreal/apercu.py --test` vérifie que l'eau s'y conserve.
 

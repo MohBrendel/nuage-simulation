@@ -17,11 +17,15 @@ float3 NuageUV(FNuageVue v, float3 p, float m) {              // m : 1 pour l'im
 float NuageLarge(FNuageVue v, float3 p) {
   if (v.EtireZ <= 0.) return 1.; float x = 2.*sinh(.5*v.Etire)*max(abs(p.x), abs(p.y))/v.Taille.x, h = sinh(v.EtireZ)*max(p.z - v.Base, 0.)/v.Taille.z; return sqrt(1. + max(x*x, h*h));
 }
-// r : epaisseur vers le soleil, g : opacite de la pluie, b : part de ciel visible, a : couverture ; .5 a la surface
+// r : epaisseur vers le soleil, g : opacite de la pluie, b : part de ciel visible, a : couverture, .5 a la surface ; sous .0009, distance sans rien (NuageVide)
 float4 NuageImage(N_TEX, FNuageVue v, float3 p) { 
-  float4 q = Texture3DSampleLevel(Im, ImS, NuageUV(v, p - v.Derive, 1.), 0); if (v.Tuiles < 2.) { float2 e = .5 - abs(p.xy)/v.Taille.xy; q.ga *= v.Taille.x > 1e5 ? smoothstep(1., .7, length(p.xy)/(.5*v.Taille.x)) : smoothstep(0., .05, min(e.x, e.y)); }      // un orage ne doit pas etre coupe net au bord
+  float4 q = Texture3DSampleLevel(Im, ImS, NuageUV(v, p - v.Derive, 1.), 0); if (v.Tuiles < 2. && q.a > .001) { float2 e = .5 - abs(p.xy)/v.Taille.xy; q.ga *= v.Taille.x > 1e5 ? smoothstep(1., .7, length(p.xy)/(.5*v.Taille.x)) : smoothstep(0., .05, min(e.x, e.y)); }      // un orage ne doit pas etre coupe net au bord
   if (v.Fin > 0. && q.a > .001 && q.a < .999) { q.a = .5 + .42*(Texture3DSampleLevel(Fi, FiS, NuageUV(v, p - v.Derive, .5), 0).r - .5) + .9*(min(q.a - .28, 0.) + max(q.a - .72, 0.)); if (v.Tuiles < 2.) { float2 e = .5 - abs(p.xy)/v.Taille.xy; q.a *= v.Taille.x > 1e5 ? smoothstep(1., .7, length(p.xy)/(.5*v.Taille.x)) : smoothstep(0., .05, min(e.x, e.y)); } }      // la peau, la ou elle existe. Elle passe du vide au plein en une maille a peine, la couverture en quatre : ainsi melangees, elles mesurent a peu pres la distance a la surface, et les bourgeons gardent leur vraie hauteur, meme vers le dehors
   return q;
+}
+// Metres sans nuage ni pluie autour de ce point : vingt-quatre mailles au plus. Sur une grille etiree, les mailles retrecissent vers le centre : prudence
+float NuageVide(FNuageVue v, float3 p, float a) {
+  float m = v.Taille.x/v.Mailles.x; if (v.Etire > 0.) { float s = 2.*sinh(.5*v.Etire), x = s*max(abs(p.x), abs(p.y))/v.Taille.x; m *= v.Etire/s*max(.6*sqrt(1. + x*x), 1.); } return 24.*(1. - saturate(a/.0009))*m;
 }
 float NuageBruit(Texture3D Br, SamplerState BrS, float3 o) { return Texture3DSampleLevel(Br, BrS, (frac(o)*96. + .5)/97., 0).a - .6; }
 // Chou-fleur : sept generations de bourgeons, chacune posee sur la precedente et effacee au fond de ses sillons, comme les nuages de cinema (Cumulo, Tessendorf). De 1,4 km a 10 m, en metres, a multiplier par Bourgeons ; les deux dernieres ne se voient que de pres. pixel : taille d'un pixel a cette distance, sous laquelle un bourgeon ne ferait que scintiller
@@ -156,6 +160,7 @@ float4 NuageRend(N_TEX, FNuageVue v, float3 oeil, float3 d, float t1, out float 
       if (dense < .01) e *= .12 + 1.5*smoothstep(.3, .75, Texture3DSampleLevel(Br, BrS, (frac((p - v.Derive)*float3(1./14000., 1./1700., 1./2600.))*96. + .5)/97., 0).r*.65 + .35*Texture3DSampleLevel(Br, BrS, (frac((p - v.Derive)*float3(1./3300., 1./310., 1./700.))*96. + .5)/97., 0).g)*(v.Relief > 0. ? 1. : .45);      // glace fine : des fibres peignees par le vent
       pas = max(pas, min(.35/max(e, .5*voile*v.Opacite), .12*v.Epaisseur + .012*t*(1. - .7*voile))); if (v.Tuiles > 1.) e *= smoothstep(1., .55, length(p.xy)/(.5*v.Taille.x*v.Tuiles));      // une couche se dissout au loin
     }
+    if (q.a < .0009) { float vide = NuageVide(v, p, q.a); pas = max(pas, p.z < 9000. ? min(vide, 500. + .04*t) : vide); }      // plus bas, l'air garde des pas assez courts pour les rayons de soleil
     pas = min(pas, fond - t);
     // Rayons : dans l'air brumeux, le soleil passe entre les nuages et leur ombre se voit
     if (!nuage && p.z < 9000.) {

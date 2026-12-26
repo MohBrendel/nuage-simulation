@@ -384,7 +384,7 @@ struct FNuageSimu
 			}
 			if (Modele) Applique(G);
 			// Vmax date de quelques images : marge de 20 % sous la limite de stabilite
-			NouveauPas(FMath::Min(.8f * Dx / FMath::Max(Vmax, 1e-6f), 20.f));
+			NouveauPas(FMath::Min(1.6f * Dx / FMath::Max(Vmax, 1e-6f), 20.f));
 		}
 		const double Duree = Heures.Apres - Heures.Avant, Part = bVite || Duree <= 0. ? 1. : 1.2 * (Horloge - Heures.Avant) / Duree + .05;
 		// Sous 20 images par seconde, le nuage ralentit plutot que l'image : on calcule moins a chaque fois, mais au moins un quarantieme de pas

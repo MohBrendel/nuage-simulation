@@ -181,8 +181,8 @@ void ANuages::Va(int32 Ou)
 	const FVector Vers = Ou == 3 ? De * -1. : (FVector(C.X, C.Y, Ou == 2 ? P.Z + 900. : Ou == 4 ? Dessus : Ou == 6 ? 30000. : Mi) - P).GetSafeNormal(); FRotator A = Vers.Rotation(); A.Pitch = FMath::Clamp(A.Pitch, -80., 80.);
 	if (Simu->Mer)                                                    // un cyclone : au bord de l'oeil, sous le mur, au fond de l'oeil, a la verticale, puis de loin
 	{
-		static const double Ecarts[7] = { 0., 13e3, 11e3, 0., 0., 6e4, 1.5e5 }, Hauts[7] = { 0., 19e3, 250., 1200., 7e4, 6e3, 9e4 }, Vises[7] = { 0., 6e3, 1500., 7e3, 0., 9e3, 0. };
-		const FVector Q = FVector(C.X, C.Y, Hauts[Ou]) + De * Ecarts[Ou], D = FVector(C.X, C.Y, Vises[Ou]) + (Ou == 3 ? De * -8e3 : FVector::ZeroVector) - Q; FRotator B = D.Rotation(); B.Pitch = FMath::Clamp(B.Pitch, -89., 80.); Joueur->SetActorLocation(Q * 100.); Tete->SetControlRotation(B); return;
+		static const double Ecarts[7] = { 0., 17e3, 21e3, 0., 0., 9e4, 2.4e5 }, Hauts[7] = { 0., 18e3, 250., 1200., 1.2e5, 6e3, 1.4e5 }, Vises[7] = { 0., 6e3, 1500., 7e3, 0., 9e3, 0. };
+		const FVector Q = FVector(C.X, C.Y, Hauts[Ou]) + De * Ecarts[Ou], D = FVector(C.X, C.Y, Vises[Ou]) + (Ou == 3 ? De * -15e3 : FVector::ZeroVector) - Q; FRotator B = D.Rotation(); B.Pitch = FMath::Clamp(B.Pitch, -89., 80.); Joueur->SetActorLocation(Q * 100.); Tete->SetControlRotation(B); return;
 	}
 	Joueur->SetActorLocation(P * 100.); Tete->SetControlRotation(A);
 }

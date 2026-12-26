@@ -81,6 +81,7 @@ groupshared uint g_bas;
 groupshared uint g_haut;
 #elif NOYAU == FIN || NOYAU == MONTRE
 groupshared uint g_bord;
+groupshared uint g_loin;
 bool uni(int3 groupe, uint rang) {                          // vrai : rien que du plein, ou rien que du vide, a la ronde
   if (rang == 0u) g_bord = 0u; GroupMemoryBarrierWithGroupSync();
   if (rang < 27u) { int a = int(rang), b = bloc(groupe + int3(a%3, a/3%3, a/9) - 1); InterlockedOr(g_bord, (b_rhs[b+1] > .001 ? 1u : 0u) | (b_rhs[b] < .999 ? 2u : 0u)); }
@@ -93,7 +94,9 @@ float dense(float k) { return k < p_vue.z ? p_vue.y : .0147; }      // les deux 
 #if NOYAU == COUVRE                                         // chaque maille est-elle dans le nuage ? 0 a 1, rangee dans rhs, libre entre deux pas
 [numthreads(4, 4, 4)] void Calcule(uint3 fil : SV_DispatchThreadID, uint3 groupe : SV_GroupID, uint rang : SV_GroupIndex) {
   if (rang == 0u) { g_bas = 0xffffffffu; g_haut = 0u; } GroupMemoryBarrierWithGroupSync();
-  int3 c = int3(fil); if (all(c.xy < p_n) && c.z < p_nz) { int o = I(c.z, c.y, c.x); float2 q = opaque(o, c.z); float x = c.z == p_nz-1 ? 0. : saturate(q.x/(seuil(c.z)*(1. - .6*q.y))); b_rhs[o] = x; InterlockedMin(g_bas, asuint(x)); InterlockedMax(g_haut, asuint(x)); }
+  int3 c = int3(fil); if (all(c.xy < p_n) && c.z < p_nz) { int o = I(c.z, c.y, c.x); float2 q = opaque(o, c.z); float x = c.z == p_nz-1 ? 0. : saturate(q.x/(seuil(c.z)*(1. - .6*q.y))); b_rhs[o] = x; InterlockedMin(g_bas, asuint(x));
+    // sans nuage mais pas vide : la pluie, et la poussiere que le vent leve au ras du sol. Trop peu pour la peau, assez pour que les rayons s'y arretent
+    if (r(c.z)*(b_s[5*T()+o] + b_s[6*T()+o]) > 2e-6 || (p_frein > 0. && p_Tmer <= 0. && hauteur(float(c.z))*p_dx < 600.)) x = max(x, .0005); InterlockedMax(g_haut, asuint(x)); }
   GroupMemoryBarrierWithGroupSync(); if (rang == 0u) { int b = bloc(int3(groupe)); b_rhs[b] = asfloat(g_bas); b_rhs[b+1] = asfloat(g_haut); }
 }
 #elif NOYAU == FIN                                          // transport dans la peau. s : le nouvel etat, avant : l'ancienne peau, sortie : la nouvelle, rhs : couverture. p_couleur : 1 au depart, tout vient de la grille
@@ -205,7 +208,12 @@ float couvre(float3 f) {                                    // couverture en un 
   int o = 4*((int(fil.z)*97 + int(fil.y))*97 + int(fil.x)); if (all(fil < 97u)) image[fil] = float4(b_s[o], b_s[o+1], b_s[o+2], b_s[o+3]);
 #else
   // r : epaisseur du nuage vers le soleil, en log2(1 + x) ; g : opacite de la pluie ; b : part de ciel visible ; a : couverture adoucie sur deux mailles, qui dit a quelle distance est la surface
-  bool vide = uni(int3(groupe), rang); int3 c = int3(fil); if (any(c.xy >= p_n) || c.z >= p_nz) return;
+  bool vide = uni(int3(groupe), rang); int3 c = int3(fil);
+  // Dans l'air clair, a dit plutot jusqu'ou il n'y a rien : les rayons le traversent d'un bond (carte de distances de Deakin et Knackstedt 2019), en blocs de quatre mailles
+  if (rang == 0u) g_loin = 8u; GroupMemoryBarrierWithGroupSync();
+  if (vide && b_rhs[bloc(int3(groupe))] < .001) for (int l = int(rang); l < 3375; l += 64) { int3 d = int3(l%15, l/15%15, l/225) - 7; if (b_rhs[bloc(int3(groupe) + d + int3(p_n, p_n, 0)) + 1] > .0001) InterlockedMin(g_loin, uint(max(abs(d.x), max(abs(d.y), abs(d.z))))); }
+  GroupMemoryBarrierWithGroupSync();
+  if (any(c.xy >= p_n) || c.z >= p_nz) return;
   int o = I(c.z, c.y, c.x), t = T(); float2 q = opaque(o, c.z); float gel = saturate((283. - (b_s[3*t+o] + p_t00 + b_eau[t+o])*ex(c.z))/10.), S = vide ? b_rhs[o] : 0.;
   if (!vide) for (int e = 1; e < 3; e++) for (int a = 0; a < 27; a++) { int3 d = int3(a%3, a/3%3, a/9) - 1; S += b_rhs[I(clamp(c.z + e*d.z, 0, p_nz-1), tour(c.y + e*d.y), tour(c.x + e*d.x))]/float(2 << (3 + abs(d.x) + abs(d.y) + abs(d.z))); }
   float tau = 0., dessus = 0., long_ = .8*p_dx, x = 0., ici = hauteur(float(c.z)), saut = p_etire_z > 0. ? 60./p_dx : 1.; for (int n = 0; n < 12; n++) { float3 loin = p_soleil*(x + .5*long_)/p_dx; float vers = couche(ici + loin.z); tau += .06*dense(vers)*long_*couvre(float3(maille(place(float2(c.xy)) + loin.xy), vers)); x += long_; long_ *= p_etire_z > 0. || p_vue.z < float(p_nz) ? 1.45 : 1.32; }      // plusieurs etages : l'ombre vient de plus loin
@@ -214,7 +222,7 @@ float couvre(float3 f) {                                    // couverture en un 
   tau *= 1. + .25*min(dessus, 8.);
   // Au-dela de 20 m/s au ras du sol, le vent arrache la poussiere ; les ascendances la portent plus haut. Rangee en negatif, a la place de la pluie
   float2 ras = float2(champ(0,0,c.y,c.x), champ(1,0,c.y,c.x)) + p_repere; float arrache = p_frein > 0. && p_Tmer <= 0. && (b_s[3*t+I(0,c.y,c.x)] + p_t00)*ex(0) > 274. ? saturate((length(ras) - 20.)/35.) : 0., poussiere = arrache <= 0. ? 0. : .012*arrache*arrache*exp(-ici*p_dx/(50. + 14.*max(champ(2,c.z,c.y,c.x), 0.)));
-  image[fil] = float4(log2(1. + tau), (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(c.z)*b_s[5*t+o], 1e-9), 1.1364), .81)) - poussiere, exp(-.42*dessus), S);
+  image[fil] = float4(log2(1. + tau), (1. - gel)*(1.2e-4*pow(51000.*pow(max(r(c.z)*b_s[5*t+o], 1e-9), 1.1364), .81)) - poussiere, exp(-.42*dessus), S > .5 || !vide ? max(S, .0009) : .0009*(1. - max(float(g_loin) - 2., 0.)/6.));      // deux blocs de marge : le nuage avance entre deux etats
 #endif
 }
 #endif
