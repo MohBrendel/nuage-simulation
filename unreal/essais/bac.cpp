@@ -2,7 +2,7 @@
 #define protected public
 #include "plugin.h"
 template<class T>void ec(FILE*f,const char*n,const T&v){int k=v.Num();fprintf(f,"%-8s",n);fwrite(&k,4,1,f);fwrite(v.GetData(),4,k,f);}
-int main(int c,char**v){ANuages a;a.Depart="bac";UTextureRenderTargetVolume x,y,z;UMaterialInterface m;a.Image=&x;a.Glisse=&y;a.Bruit=&z;a.Matiere=&m;UTextureRenderTarget2D n1,n2;a.Nue=&n1;a.NueLoin=&n2;a.MatiereOmbre=&m;a.MatiereNuit=&m;a.BeginPlay();
+int main(int c,char**v){ANuages a;a.Depart="bac";UTextureRenderTargetVolume x,y,z;UMaterialInterface m;a.Image=&x;a.Glisse=&y;a.Bruit=&z;a.Matiere=&m;UTextureRenderTarget2D n1,n2,n3;a.Nue=&n1;a.NueLoin=&n2;a.Reflet=&n3;a.MatiereOmbre=&m;a.MatiereNuit=&m;a.BeginPlay();
  for(int i=0;i<4;i++){a.Tick(1/60.f);gMonde->t+=.2;printf("IMAGE %d\n",i);}
  if(c>2)a.VentCap=atof(v[2]);if(c>3)a.VentForce=atof(v[3]);
  a.bBacChange=true;gMonde->t+=1;a.EnvoieBac();auto M=a.Simu->Modele;assert(M);FILE*f=fopen(v[1],"wb");ec(f,"zones",M->Zones);ec(f,"haut",M->Haut);ec(f,"sol",M->Sol);ec(f,"relief",M->Relief);ec(f,"marques",M->Marques);TArray<float>q{(float)M->ReliefN,M->ReliefMax,(float)M->Vent.X,(float)M->Vent.Y,(float)a.HautSoleil,(float)a.CapSoleil,a.Demi};ec(f,"divers",q);fclose(f);

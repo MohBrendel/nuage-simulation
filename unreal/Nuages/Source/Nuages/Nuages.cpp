@@ -124,7 +124,7 @@ void ANuages::ChangeScene(const FString& Cle)
 {
 	const bool bSuivait = Simu && Simu->Scene.Heure > 0.f; Arrete(); Depart = Cle;
 	TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> S = MakeShared<FNuageSimu, ESPMode::ThreadSafe>();
-	if (!Image || !Glisse || !Bruit || !Nue || !NueLoin || !Matiere || !S->Charge(NuagesDonnees(), Cle))
+	if (!Image || !Glisse || !Bruit || !Nue || !NueLoin || !Reflet || !Matiere || !S->Charge(NuagesDonnees(), Cle))
 	{
 		UE_LOG(LogNuages, Error, TEXT("Scene incomplete ou illisible : %s. Lance : python3 unreal/exporte.py"), *Cle);
 		if (GEngine) GEngine->AddOnScreenDebugMessage(1, 30.f, FColor::Red, FString::Printf(TEXT("Scène illisible : %s"), *Cle));
@@ -236,8 +236,8 @@ void ANuages::Vise()
 	const FIntPoint Ecran(FMath::RoundToInt32(Taille.X * Nettete / 2.) * 2, FMath::RoundToInt32(Taille.Y * Nettete / 2.) * 2);
 	if (Ecran != Regard.Ecran || !Regard.Vers)
 	{
-		Nue->InitCustomFormat(Ecran.X, Ecran.Y, PF_FloatRGBA, true); NueLoin->InitCustomFormat(Ecran.X, Ecran.Y, PF_FloatRGBA, true);
-		Regard.Ecran = Ecran; Regard.Vers = Nue->GameThread_GetRenderTargetResource(); Regard.VersLoin = NueLoin->GameThread_GetRenderTargetResource();
+		Nue->InitCustomFormat(Ecran.X, Ecran.Y, PF_FloatRGBA, true); NueLoin->InitCustomFormat(Ecran.X, Ecran.Y, PF_FloatRGBA, true); Reflet->InitCustomFormat(Ecran.X / 4, Ecran.Y / 4, PF_FloatRGBA, true);
+		Regard.Ecran = Ecran; Regard.Vers = Nue->GameThread_GetRenderTargetResource(); Regard.VersLoin = NueLoin->GameThread_GetRenderTargetResource(); Regard.VersReflet = Reflet->GameThread_GetRenderTargetResource();
 	}
 	if (PanneauScience)
 	{
@@ -253,7 +253,8 @@ void ANuages::Vise()
 	const float Large = FMath::Tan(FMath::DegreesToRadians(Camera->GetFOVAngle() * .5f)); Regard.Champ = FVector2f(Large, Large * Ecran.Y / Ecran.X);
 	if (Qui && Qui->ViewportClient && Qui->GetProjectionData(Qui->ViewportClient->Viewport, Vraie)) Regard.Champ = FVector2f(float(1. / Vraie.ProjectionMatrix.M[0][0]), float(1. / Vraie.ProjectionMatrix.M[1][1]));
 	Regard.Science.Champ = Regard.Champ; Regard.Champ *= 1.05f;      // une petite marge autour de l'ecran
-	auto Donne = [this](const TCHAR* Nom, const FVector3f& V) { Vue->SetVectorParameterValue(Nom, FLinearColor(V.X, V.Y, V.Z)); };
+	auto Donne = [this](const TCHAR* Nom, const FVector3f& V) { for (UMaterialInstanceDynamic* M : { Vue.Get(), VueSol.Get() }) if (M) M->SetVectorParameterValue(Nom, FLinearColor(V.X, V.Y, V.Z)); };
+	Regard.bEau = Simu->Mer || Mouille > .25f || (bTerre && Bac.ContainsByPredicate([](const FNuageObjet& B) { return B.Sorte == 4; }));
 	Donne(TEXT("Avant"), Regard.Avant); Donne(TEXT("Droite"), Regard.Droite); Donne(TEXT("Haut"), Regard.Haut); Donne(TEXT("Champ"), FVector3f(Regard.Champ.X, Regard.Champ.Y, 0.f));
 }
 

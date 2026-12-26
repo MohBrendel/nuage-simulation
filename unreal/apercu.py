@@ -150,8 +150,14 @@ def verifie():
         dans = a[:g.nz // 2 * 2:2, :-1:2, :-1:2, 3] > .5; return [float(np.median(gl[g.nz // 2 * 2:, :m, :m, k][dans])) for k in (0, 1)]
     onde, tour = humeur("lenticulaire", 25, 96), humeur("averse", 13, 96); print(f"bourgeons et stries : lenticulaire {onde[0]:.0f} m et {onde[1]:.2f}, congestus {tour[0]:.0f} m et {tour[1]:.2f}"); assert onde[0] < 100 and tour[0] > 200 and tour[0] > 5 * onde[0] and onde[1] > .5 > tour[1]
     # Les vues dessinees par le plugin se compilent
-    for f, passes in (("Vue", 2), ("Science", 3), ("Pluie", 2)):
+    for f, passes in (("Vue", 4), ("Science", 3), ("Pluie", 2)):
         lit = lambda f: open(f"{ICI}/Nuages/Shaders/{f}", encoding="utf-8").read(); s = re.sub(r'#include "/(\w+)/.*?(\w+\.ush)"', lambda m: "" if m[1] == "Engine" else lit(m[2]).replace("#pragma once", ""), lit(f + ".usf")); [glsl(f"#define PASSE {k}\n" + s, "Dessine") for k in range(passes)]
+    # La mer : ses pentes ont la variance de Cox et Munk, et l'ecume couvre la part mesuree par Monahan
+    s = "#define Texture3DSampleLevel(T, S, u, l) T.SampleLevel(S, u, l)\nTexture3D Br : register(t2); SamplerState BrS : register(s2); RWTexture2D<float4> Sortie : register(u0); float V;\n" + lit("Sol.ush").replace("#pragma once", "") + "[numthreads(8, 8, 1)] void Dessine(uint3 id : SV_DispatchThreadID) { float2 p = float2(id.xy)*float2(7.31, 5.17); Sortie[id.xy] = float4(SolVagues(Br, BrS, p, .001, 9., V).xyz, SolCouleur(Br, BrS, p, .001, 1., 9., 0., V).r); }"
+    p = g.ctx.compute_shader(re.sub(r"(layout\([^)]*\) )?uniform sampler3D", "layout(binding = 2) uniform sampler3D", glsl(s, "Dessine"))); t = g.ctx.texture3d((97,) * 3, 4, np.fromfile(exporte.DONNEES + "/bruit.raw", np.float32).astype(np.float16).tobytes(), dtype="f2"); t.use(2); o = g.ctx.texture((512, 512), 4, dtype="f4")
+    for V in (3., 10., 26.):
+        p[next(k for k in p if k.split(".")[-1] == "V")] = V; o.bind_to_image(0, read=False, write=True); p.run(64, 64); q = np.frombuffer(o.read(), np.float32).reshape(-1, 4); mer, blanc = (q[:, :2] ** 2).sum(1).mean() + q[0, 2], (q[:, 3] > .28).mean()
+        print(f"mer, vent {V:.0f} m/s : variance des pentes {mer:.4f} au lieu de {.003 + .00512 * V:.4f}, ecume {100 * blanc:.1f} % au lieu de {100 * min(3.84e-6 * V ** 3.41, 1):.1f}"); assert .75 < mer / (.003 + .00512 * V) < 1.3 and abs(blanc - 3.84e-6 * V ** 3.41) < .08
     print("Tout est bon.")
 
 

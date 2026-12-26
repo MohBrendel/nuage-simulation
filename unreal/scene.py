@@ -32,6 +32,9 @@ return r;
 """
 OMBRE = VUE + "return NuageOmbre(Im, ImSampler, Im, ImSampler, Im, ImSampler, Im, ImSampler, v, WP/100.);"
 VOUTE = VUE + "return NuageVoute(Im, ImSampler, Im, ImSampler, Im, ImSampler, Im, ImSampler, v, WP/100.);"
+REGARD = dict(Avant=(1, 0, 0), Droite=(0, 1, 0), Haut=(0, 0, 1), Champ=(1, 1, 0))
+EAU = """float eau = Mer > .5 ? 1. : smoothstep(.30, .12, Teinte.a); if (eau <= 0.) return float4(0., 0., 0., Penombre);      // hors de la mer, seules les flaques sont aussi lisses
+float F; float4 c = SolReflet(Reflet, RefletSampler, normalize(WP - Oeil), Pente, pow(Teinte.a, 4.), Avant.xyz, Droite.xyz, Haut.xyz, Champ.xy, F); return float4((F + Teinte.rgb)*c.rgb*eau, lerp(Penombre, 1. - c.a, eau));"""
 NUIT = "return NuitCiel(Br, BrSampler, normalize(WP - Oeil), normalize(Lune), Nuit, float4(NappeOu.xyz, NappeRayon), float4(NappeTeinte.xyz, NappeEpais));"
 FORME = dict(Taille=(24000., 24000., 12000.), Mailles=(128, 128, 64), Derive=(0, 0, 0), Forme=(0, 1, 900), Aspect=(1, .15, 0), Soleil=(-.424, .734, .53))
 
@@ -60,14 +63,14 @@ def cree_materiau():
     images = {}
     for nom in ("Image", "Glisse", "Bruit"):
         images[nom] = t = actif("T_" + nom, unreal.TextureRenderTargetVolume, unreal.TextureRenderTargetVolumeFactoryNew()); regle(t, size_x=4, size_y=4, size_z=4, hdr=True); actifs.save_loaded_asset(t)
-    for nom in ("Nue", "NueLoin"): images[nom] = t = actif("T_" + nom, unreal.TextureRenderTarget2D, unreal.TextureRenderTargetFactoryNew()); regle(t, size_x=4, size_y=4, render_target_format=unreal.TextureRenderTargetFormat.RTF_RGBA16F); actifs.save_loaded_asset(t)
+    for nom in ("Nue", "NueLoin", "Reflet"): images[nom] = t = actif("T_" + nom, unreal.TextureRenderTarget2D, unreal.TextureRenderTargetFactoryNew()); regle(t, size_x=4, size_y=4, render_target_format=unreal.TextureRenderTargetFormat.RTF_RGBA16F); actifs.save_loaded_asset(t)
     m = actif("M_Rendu", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(m)
     for k, v in dict(blend_mode=unreal.BlendMode.BLEND_ALPHA_COMPOSITE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True, disable_depth_test=True).items(): m.set_editor_property(k, v)
     regle(m, use_translucency_vertex_fog=False)                    # l'air entre nous et le nuage est compte dans Rendu.ush
     noeud = lambda classe, y, x=-800: dessin.create_material_expression(m, classe, x, y)
     e = {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Fond": noeud(unreal.MaterialExpressionSceneDepth, 160), "Prof": noeud(unreal.MaterialExpressionPixelDepth, 240),
          "Nue": image(noeud, images["Nue"], 720), "NueLoin": image(noeud, images["NueLoin"], 800), "Etire": nombre(noeud, "Etire", 910, 0.), "EtireZ": nombre(noeud, "EtireZ", 915, 0.)}
-    for i, (nom, v) in enumerate({**FORME, "Avant": (1, 0, 0), "Droite": (0, 1, 0), "Haut": (0, 0, 1), "Champ": (1, 1, 0)}.items()): e[nom] = couleur(noeud, nom, 960 + 200 * i, v)
+    for i, (nom, v) in enumerate({**FORME, **REGARD}.items()): e[nom] = couleur(noeud, nom, 960 + 200 * i, v)
     c = calcule(noeud, RENDU, unreal.CustomMaterialOutputType.CMOT_FLOAT4, 300, e, ["/Plugin/Nuages/Rendu.ush"])
     for canaux, propriete, y in (("rgb", unreal.MaterialProperty.MP_EMISSIVE_COLOR, 250), ("a", unreal.MaterialProperty.MP_OPACITY, 400)):
         x = noeud(unreal.MaterialExpressionComponentMask, y, -200); [x.set_editor_property(k, k in canaux) for k in "rgba"]
@@ -100,18 +103,22 @@ def cree_eclair():
 
 def cree_sol(images):
     m = actif("M_Sol", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(m); noeud = lambda classe, y, x=-800: dessin.create_material_expression(m, classe, x, y)
-    code = "float d = length(WP - Oeil)/100., pixel = d*.0011/max(abs(WP.z - Oeil.z)/100./max(d, 1.), .15); float4 saison = float4(Neige, Automne, Hiver, Mouille*exp(-d/4000.)); "
+    code = "float d = length(WP - Oeil)/100., pixel = d*.0011/max(abs(WP.z - Oeil.z)/100./max(d, 1.), Mer > .5 ? .04 : .15); float4 saison = float4(Neige, Automne, Hiver, Mouille*exp(-d/4000.)); "
     entrees = {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Br": image(noeud, images["Bruit"], 160), "Mer": nombre(noeud, "Mer", 320, 0.), "Temps": nombre(noeud, "Temps", 400, 0.), "Neige": nombre(noeud, "Neige", 480, 9999.), "Automne": nombre(noeud, "Automne", 560, 0.), "Hiver": nombre(noeud, "Hiver", 640, 0.), "Mouille": nombre(noeud, "Mouille", 720, 0.), "Houle": nombre(noeud, "Houle", 800, 7.), "Pas": couleur(noeud, "Pas", 850)}
     c = calcule(noeud, code + "return SolCouleur(Br, BrSampler, WP.xy/100. - Pas.xy, pixel, Mer, Temps, saison, Houle);", unreal.CustomMaterialOutputType.CMOT_FLOAT4, 200, entrees, ["/Plugin/Nuages/Sol.ush"])
     o = calcule(noeud, VOUTE, unreal.CustomMaterialOutputType.CMOT_FLOAT1, 900, {"WP": entrees["WP"], "Im": image(noeud, images["Image"], 900), "Etire": nombre(noeud, "Etire", 1000, 0.), "EtireZ": nombre(noeud, "EtireZ", 1050, 0.), **{nom: couleur(noeud, nom, 1100 + 200 * i, v) for i, (nom, v) in enumerate(FORME.items())}}, ["/Plugin/Nuages/Rendu.ush"])
-    if not dessin.connect_material_property(o, "", unreal.MaterialProperty.MP_AMBIENT_OCCLUSION): raise RuntimeError("penombre non branchee")
-    regle(m, tangent_space_normal=False)      # la pente est donnee dans les axes du monde
-    n = calcule(noeud, code + "return normalize(float3(-SolPente(Br, BrSampler, WP.xy/100. - Pas.xy, pixel, Mer, Temps, saison, Houle), 1.));", unreal.CustomMaterialOutputType.CMOT_FLOAT3, 500, entrees, ["/Plugin/Nuages/Sol.ush"])
+    regle(m, tangent_space_normal=False)      # la pente est donnee dans les axes du monde. Une vague ne renvoie jamais le dessous de l'horizon, qui est noir : la suivante la cache
+    n = calcule(noeud, code + "float3 n = normalize(float3(-SolPente(Br, BrSampler, WP.xy/100. - Pas.xy, pixel, Mer, Temps, saison, Houle), 1.)), v = normalize(Oeil - WP), r = reflect(-v, n); if (Mer > .5 && v.z > 0. && r.z < .03) { r.z = .03; n = normalize(normalize(r) + v); } return n;", unreal.CustomMaterialOutputType.CMOT_FLOAT3, 500, entrees, ["/Plugin/Nuages/Sol.ush"])
     f0 = noeud(unreal.MaterialExpressionLinearInterpolate, 420, -200); f0.set_editor_property("const_a", .5); f0.set_editor_property("const_b", .255)      # l'eau reflete deux fois moins de face que la terre
     if not (dessin.connect_material_property(n, "", unreal.MaterialProperty.MP_NORMAL) and dessin.connect_material_expressions(entrees["Mer"], "", f0, "Alpha") and dessin.connect_material_property(f0, "", unreal.MaterialProperty.MP_SPECULAR)): raise RuntimeError("relief du sol non branche")
     for canaux, propriete, y in (("rgb", unreal.MaterialProperty.MP_BASE_COLOR, 150), ("a", unreal.MaterialProperty.MP_ROUGHNESS, 300)):
         x = noeud(unreal.MaterialExpressionComponentMask, y, -200); [x.set_editor_property(k, k in canaux) for k in "rgba"]
         if not (dessin.connect_material_expressions(c, "", x, "") and dessin.connect_material_property(x, "", propriete)): raise RuntimeError("sol non branche")
+    # L'eau : le ciel et le soleil viennent d'Unreal, les nuages de notre reflet. Ils cachent la part de ciel qu'Unreal croit voir (occlusion), et un peu de leur lumiere ressort de l'eau
+    e = calcule(noeud, EAU, unreal.CustomMaterialOutputType.CMOT_FLOAT4, 1600, {"WP": entrees["WP"], "Oeil": entrees["Oeil"], "Mer": entrees["Mer"], "Teinte": c, "Pente": n, "Penombre": o, "Reflet": image(noeud, images["Reflet"], 1600), **{nom: couleur(noeud, nom, 1700 + 200 * i, v) for i, (nom, v) in enumerate(REGARD.items())}}, ["/Plugin/Nuages/Sol.ush"])
+    for canaux, propriete, y in (("rgb", unreal.MaterialProperty.MP_EMISSIVE_COLOR, 1500), ("a", unreal.MaterialProperty.MP_AMBIENT_OCCLUSION, 1650)):
+        x = noeud(unreal.MaterialExpressionComponentMask, y, -200); [x.set_editor_property(k, k in canaux) for k in "rgba"]
+        if not (dessin.connect_material_expressions(e, "", x, "") and dessin.connect_material_property(x, "", propriete)): raise RuntimeError("reflet de l'eau non branche")
     dessin.recompile_material(m); actifs.save_loaded_asset(m); return m
 
 
@@ -120,7 +127,7 @@ def cree_carte(matiere, ombre, nuit, images):
     if actifs.does_asset_exist(carte): niveaux.load_level(carte); [acteurs.destroy_actor(a) for a in acteurs.get_all_level_actors()]
     else: niveaux.new_level(carte)
     pose = lambda classe, x=0., y=0., z=0., **r: acteurs.spawn_actor_from_class(classe, unreal.Vector(x, y, z), unreal.Rotator(**r))
-    n = pose(unreal.Nuages); n.set_editor_property("matiere", matiere); n.set_editor_property("matiere_ombre", ombre); n.set_editor_property("matiere_nuit", nuit); [n.set_editor_property(k, actifs.load_asset(f"/Engine/BasicShapes/{m}")) for k, m in (("cube", "Cube"), ("cylindre", "Cylinder"), ("sphere", "Sphere"))]; n.set_editor_property("image", images["Image"]); n.set_editor_property("glisse", images["Glisse"]); n.set_editor_property("bruit", images["Bruit"]); n.set_editor_property("nue", images["Nue"]); n.set_editor_property("nue_loin", images["NueLoin"])
+    n = pose(unreal.Nuages); n.set_editor_property("matiere", matiere); n.set_editor_property("matiere_ombre", ombre); n.set_editor_property("matiere_nuit", nuit); [n.set_editor_property(k, actifs.load_asset(f"/Engine/BasicShapes/{m}")) for k, m in (("cube", "Cube"), ("cylindre", "Cylinder"), ("sphere", "Sphere"))]; n.set_editor_property("image", images["Image"]); n.set_editor_property("glisse", images["Glisse"]); n.set_editor_property("bruit", images["Bruit"]); n.set_editor_property("nue", images["Nue"]); n.set_editor_property("nue_loin", images["NueLoin"]); n.set_editor_property("reflet", images["Reflet"])
     n.set_editor_property("matiere_eclair", cree_eclair())
     # Le ciel : l'air, l'ozone et la brume de la Terre, calcules par Unreal ; aucun nuage d'Unreal. Le menu tourne le soleil et la lune
     for nom, eclat, teinte, rang in (("Soleil", 10., (255, 255, 255), 0), ("Lune", .06, (205, 218, 255), 1)):

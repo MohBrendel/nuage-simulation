@@ -99,6 +99,8 @@ struct FNuageRegard
 	bool bMarques = false;                              // montrer au sol ce qu'on a pose
 	FTextureResource* Vers = nullptr;
 	FTextureResource* VersLoin = nullptr;
+	FTextureResource* VersReflet = nullptr;
+	bool bEau = false;                                  // la mer, un lac ou des flaques : il faut le reflet des nuages
 	FNuageScience Science;
 };
 
@@ -237,6 +239,10 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UTextureRenderTarget2D> NueLoin;
+
+	/** Les nuages dans le miroir de l'eau, quatre fois plus petite. */
+	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
+	TObjectPtr<UTextureRenderTarget2D> Reflet;
 
 	UPROPERTY(EditAnywhere, Category = "Nuages|Rendu")
 	TObjectPtr<UMaterialInterface> Matiere;

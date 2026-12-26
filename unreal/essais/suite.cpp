@@ -5,7 +5,7 @@
 static void ici(const char*n){printf("ETAPE %s\n",n);fflush(stdout);}
 static bool pres(double a,double b,double e=1.){if(std::abs(a-b)<=e)return true;fprintf(stderr,"%g au lieu de %g\n",a,b);return false;}
 int main(){
- ANuages a;a.Depart="bac";UTextureRenderTargetVolume x,y,z;UMaterialInterface m;a.Image=&x;a.Glisse=&y;a.Bruit=&z;a.Matiere=&m;UTextureRenderTarget2D n1,n2;a.Nue=&n1;a.NueLoin=&n2;a.MatiereOmbre=&m;a.MatiereNuit=&m;a.MatiereEclair=&m;a.BeginPlay();
+ ANuages a;a.Depart="bac";UTextureRenderTargetVolume x,y,z;UMaterialInterface m;a.Image=&x;a.Glisse=&y;a.Bruit=&z;a.Matiere=&m;UTextureRenderTarget2D n1,n2,n3;a.Nue=&n1;a.NueLoin=&n2;a.Reflet=&n3;a.MatiereOmbre=&m;a.MatiereNuit=&m;a.MatiereEclair=&m;a.BeginPlay();
  auto tourne=[&](int n){for(int i=0;i<n;i++){a.Tick(.04f);gMonde->t+=.2;}};
  ici("scene");tourne(40);assert(a.Finesses.Contains(150));const double h=a.Horloge,H=a.Simu->Lis().Apres;const int N=a.Simu->N;const FVector2f rep=a.Simu->Base.p_repere;assert(H>0);
  ici("affine");a.Affine(150);assert(a.Simu->N==N*3/2&&a.Finesse==150&&a.Simu->Lis().Apres>=H);a.Tick(.04f);assert(!a.Simu->Vieux&&a.Horloge>=h&&a.Simu->ReliefN==200&&a.Simu->Base.p_repere.X==rep.X);
