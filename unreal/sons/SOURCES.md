@@ -11,4 +11,4 @@ Tous sous licence CC0 1.0 (domaine public). Merci à leurs auteurs.
 | `sources/grele.wav` | Rain and hail fall on ground - Close Up | khenshom | https://freesound.org/s/503280/ |
 
 Copies récupérées, déjà coupées, dans les dépôts GitHub `antoniovazquezaraujo/LeTrain` et `onezoftserv/90miles`, et `frankhildebrandt/browsercraft` pour la grêle (extrait d'un aperçu MP3), dont les listes de crédits donnent ces licences.
-`bruitages.py` les prépare. `Son.h` découpe les trois tonnerres et les pose le long de l'éclair ; rien n'y est synthétisé. Le vent et la neige soufflée sont calculés en direct par `Son.h`.
+`bruitages.py` les prépare. `Son.h` calcule le claquement (une onde de choc tous les cinq mètres du canal, entendue à son heure et de son côté) ; ces enregistrements, sourds au-dessus de 2 kHz, donnent le corps et le roulement. Le vent et la neige soufflée sont calculés en direct par `Son.h`.

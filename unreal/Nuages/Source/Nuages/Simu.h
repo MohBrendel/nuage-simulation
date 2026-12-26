@@ -339,7 +339,7 @@ struct FNuageSimu
 	double Hauteur() const { const double E = Scene.Etire_Z; return (E > 0. ? FMath::Sinh(E) / E : 1.) * Nz * Dx; }
 	int32 TrouveZ(double Metres) const { const double X = Metres / (Nz * Dx), E = Scene.Etire_Z, Z = X * E; return FMath::Max(FMath::FloorToInt32((E > 0. ? FMath::Loge(Z + FMath::Sqrt(Z * Z + 1.)) / E : X) * Nz), 0); }
 	double Altitude(double K) const { const double X = K / Nz, E = Scene.Etire_Z; return Scene.Base + (E > 0. ? FMath::Sinh(E * X) / E : X) * Nz * Dx; }
-	double Relais(double Dt) const { return FMath::Max(Mer ? 600. : Scene.Etire_Z > 0.f ? 8. : 25., 8. * Dt); }      // s : les bourgeons suivent l'air, puis repartent avant d'etre trop etires ; bien plus vite dans une tornade, bien moins dans un cyclone : c'est en s'etirant dix minutes qu'ils dessinent ses spirales. Jamais moins de huit pas : voir relais() dans Montre.ush
+	double Relais(double Dt) const { return FMath::Max(Mer ? 240. : Scene.Etire_Z > 0.f ? 8. : 25., 8. * Dt); }      // s : les bourgeons suivent l'air, puis repartent avant d'etre trop etires ; bien plus vite dans une tornade, bien moins dans un cyclone, ou c'est en s'etirant quatre minutes qu'ils dessinent ses spirales ; a dix minutes, vus de pres, ils cassaient en eclats. Jamais moins de huit pas : voir relais() dans Montre.ush
 
 	/** Meme nuage, autres mailles : l'etat, l'heure et les reglages d'une simulation en cours, au moment ou celle-ci prend la suite. */
 	void Reprend(TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> V) { Heures = V->Lis(); Scene.Formation = V->Scene.Formation; Vieux = V; }
