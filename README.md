@@ -28,7 +28,14 @@ Ils ne sont pas dessinés d'avance : change les conditions et ils n'apparaissent
 python3 monde.py             # deux heures au-dessus d'une terre chaude
 python3 monde.py 12 45       # ailleurs : latitude, longitude
 python3 planete.py           # la météo de toute la planète, dans rendu/planete.png
-python3 planete.py 5 terre.bin   # la même chose, cinq jours, sur la planète du générateur de Terre (son out/terre.bin), en taille réelle
+```
+
+Sur une planète née de ses plaques (dossier `terre/`), en taille réelle :
+
+```bash
+bash terre/compile.sh                       # une seule fois
+cd terre && ./planete 8 && ./terre ; cd ..  # 300 millions d'années de plaques, puis côtes, chaînes et fleuves à 10 km (3 à 5 minutes). Un autre nombre donne une autre planète
+python3 planete.py 5 terre/out/terre.bin    # cinq jours de météo dessus, dans rendu/planete.png
 ```
 
 - **La planète** est une vraie sphère, sans pôle ni couture. L'air et l'eau y passent d'une maille à l'autre sans perte : pluie, évaporation, sol, rivières, mer.
@@ -38,7 +45,7 @@ python3 planete.py 5 terre.bin   # la même chose, cinq jours, sur la planète d
 - **Les saisons** tournent avec la date : l'axe est incliné de 23,44°, et le premier jour est le 21 juin. `SAISON` peut figer une date.
 - **Les courants marins** naissent des vents calculés (`Mer`). Les grands tourbillons des océans suivent Stommel (1948), la dérive de surface et l'eau froide qui remonte suivent Codron (2012). Ils déplacent la chaleur sans en créer ni en perdre. Limites : fond plat, pas de sel, pas de courant profond.
 - **Les nuages** de la planète ont trois étages (`etages`, bas, moyens, hauts) et leur eau (`eaux`). Ils renvoient le soleil et retiennent la chaleur ; `espace` compte ce que la planète prend au soleil et rend à l'espace.
-- Le relief est provisoire. Pour mettre le tien, il suffit d'une fonction `altitude` qui rend toujours la même hauteur au même endroit.
+- Sans fichier `terre.bin`, le relief est provisoire. Pour mettre le tien, il suffit d'une fonction `altitude` qui rend toujours la même hauteur au même endroit.
 
 ## En ligne de commande
 
@@ -178,5 +185,7 @@ python3 carte.py             # la carte graphique trouve-t-elle le meme resultat
 - `simd.h` : calcul vectoriel AVX2 ou AVX-512 (processeur de 2015 ou plus récent)
 - `carte.py`, `nuage.comp` : la même simulation sur la carte graphique (OpenGL 4.3), utilisée d'office si elle est là ; `CARTE = 0` garde le processeur
 - `planete.py`, `planete.c` : la planète ; `monde.py` : le domaine fin qui suit le joueur
+- `terre/` : le générateur de planète. `planete.cpp` (plaques), `terre.cpp` (relief, climat, fleuves), `poles.cpp` (calottes et banquise, facultatif, long) ; `carte_terre.py` et `carte.py` (après `poles`) dessinent les cartes, `mesure.py` compare à la vraie Terre (paquets opencv-python-headless, et pour la comparaison pvlib, h5py, global-land-mask).
+  C'est la version du 26 décembre, 1 h 57. Il y manque encore les sédiments, les points chauds, les vieilles chaînes et les anciennes calottes. Les étages plus fins (une plaque, un massif) restent dans le dépôt `simulateur-planete`. Ne pas compiler avec `-ffast-math` : l'érosion déplace alors les montagnes.
 - `unreal/` : plugin Unreal ; `traduit.py` tire ses shaders de `nuage.comp`, `exporte.py` prépare les départs, `bruitages.py` les sons, `scene.py` crée la carte
 
