@@ -54,7 +54,7 @@ struct FNuageEclair
 	FVector Lieu = FVector::ZeroVector, Bout = FVector::ZeroVector;      // deux extremites du canal dans le nuage
 	double Debut = -100.;
 	float Force = 1.f;      // 1 : 30 000 amperes, un coup ordinaire
-	FLinearColor Couleur = FLinearColor::White, Froid = FLinearColor::White, Bas = FLinearColor::White;      // canal brulant, puis canal qui refroidit ; Bas : celle des branches, si le phenomene a sa couleur a lui
+	FLinearColor Couleur = FLinearColor::White, Froid = FLinearColor::White;      // canal brulant, puis canal qui refroidit
 	int32 Genre = 0;                                    // NuagesFoudre::EGenre
 	float Montee = 0.f, Tenue = 0.f, Rayon = 0.f, Epais = 0.f;      // voir FPhenomene dans Foudre.h
 	bool bPropre = false;
@@ -199,6 +199,10 @@ public:
 	/** Vitesse de deplacement du joueur, en m/s, donnee par la scene. Maj la multiplie par 6. */
 	float VitesseVol = 120.f;
 
+	/** Le vent calcule emporte la camera et la secoue. */
+	UPROPERTY(EditAnywhere, Category = "Nuages")
+	bool bEmporte = false;
+
 	/** Volume du vent, de la pluie, de la grele et du tonnerre. 0 = muet. */
 	UPROPERTY(EditAnywhere, Category = "Nuages", meta = (ClampMin = "0", ClampMax = "2"))
 	float Son = 1.f;
@@ -299,7 +303,8 @@ private:
 	void Arrete();
 	void Installe();
 	void Tourne(float Duree, double Meteo);
-	void Goutte(float Duree, const FVector& Oeil, const FVector4f& Sonde, const FVector3f& Tombe, const FVector2f& Cap);
+	void Goutte(float Duree, const FVector& Oeil, const FVector4f& Sonde, const FVector3f& Tombe, const FVector3f& Cap);
+	FVector Emporte(float Duree, double Pas, const FVector& Air, const FVector& Sol, APawn* Joueur);
 	FString FichierBac() const;
 	FString BacAvant;                                   // le bac a sable d'ou part la scene que l'atelier calcule
 	float EcartBac = 0.f, Mouille = 0.f, SolBlanc = 0.f;      // sol mouille, sol couvert de neige ou de grelons
@@ -326,10 +331,12 @@ private:
 	int32 Poses[3] = {};                                // bouts de canal deja montres
 	TSharedPtr<FNuageClaque, ESPMode::ThreadSafe> Claque;
 	void AllumeSon();
-	void Ecoute(const FVector& Oeil, const FVector4f& Sonde, const FVector3f& Tombe, const float* Autour, const FVector2f& Cap);
+	void Ecoute(const FVector& Oeil, const FVector4f& Sonde, const FVector3f& Tombe, const float* Autour, const FVector3f& Cap);
 
 	TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> Simu;
 	double Horloge = 0., ChargeVue = 0.;
+	FVector Elan = FVector::ZeroVector, VentSenti = FVector::ZeroVector, Porte = FVector::ZeroVector, PorteVu = FVector::ZeroVector;      // camera emportee : sa vitesse et le vent qu'elle sent (m/s) ; chemin fait ainsi a cette image, et celui deja vu (m)
+	FRotator Secousse = FRotator::ZeroRotator; float Bouffee = 0.f;
 	FVector Trajet = FVector::ZeroVector;      // chemin de l'observateur pose au sol, dans le repere qui suit l'orage (m)
 	float Reserve = 0.f;
 	FNuageEclair Eclair, Prochain;      // Prochain : celui que Prepare calcule
@@ -349,5 +356,6 @@ TSharedRef<SWidget> NuagesMenu(ANuages* Nuages);
 
 /** L'image des coupes et sa legende, dans Menu.cpp ; et la couleur d'une valeur, de 0 a 1. */
 FLinearColor NuagesTeinteVent(float X);
+FVector NuagesPousse(FVector Va, const FVector& Air, const FVector& Sol, bool bPose, double Pas);
 TSharedRef<SWidget> NuagesScience(ANuages* Nuages, UTextureRenderTarget2D* Toile);
 FLinearColor NuagesTeinte(float X);

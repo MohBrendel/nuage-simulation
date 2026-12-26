@@ -33,9 +33,9 @@ void ANuages::Frappe(const FVector& Oeil, FVector2D Foyer, int32 Genre)
 	const FVector Vise(FMath::FRandRange(-5000.f, 5000.f), FMath::FRandRange(-5000.f, 5000.f), FMath::FRandRange(-1200.f, 2000.f)); const bool bTombe = Genre >= SOL && Genre <= CIEL_BLEU;
 	Prochain = FNuageEclair(); Prochain.Genre = Genre; Prochain.Bout = (bTombe ? FVector(Origine.X + Vise.X * .3, Origine.Y + Vise.Y * .3, Bas) : Origine + Vise) * 100.; Prochain.Lieu = Origine * 100.; Prochain.Force = FMath::Pow(Courant / 30.f, .8f);
 
-	// Couleur : un courant faible donne un blanc dore, un courant fort un bleu violet, celui de l'azote ionise. L'air mange ensuite le bleu : un orage lointain est orange
+	// Couleur : un courant faible donne un blanc dore, un courant fort chauffe et ionise l'azote autour du canal, dont la couleur depend de la pression. L'air mange ensuite le bleu : un orage lointain est orange
 	const float Chaud = FMath::Clamp(FMath::Loge(Courant / 8.f) / FMath::Loge(150.f / 8.f), 0.f, 1.f), Km = (Origine - Oeil / 100.).Size() / 1000.;
-	const FLinearColor Teinte = Chaud < .4f ? FMath::Lerp(FLinearColor(1.f, .74f, .56f), FLinearColor(.80f, .72f, 1.f), Chaud / .4f) : FMath::Lerp(FLinearColor(.80f, .72f, 1.f), FLinearColor(.38f, .42f, 1.f), (Chaud - .4f) / .6f);
+	const FLinearColor Teinte = Chaud < .4f ? FMath::Lerp(FLinearColor(1.f, .74f, .56f), FLinearColor(.80f, .72f, 1.f), Chaud / .4f) : FMath::Lerp(FLinearColor(.80f, .72f, 1.f), Peinture(Azote(float(Origine.Z))), .8f * (Chaud - .4f) / .6f);
 	const FLinearColor Air_(FMath::Exp(-.016f * Km), FMath::Exp(-.024f * Km), FMath::Exp(-.043f * Km)); Prochain.Couleur = Teinte * Air_; Prochain.Froid = FLinearColor(1.f, .34f, .30f) * Air_;
 	// Au-dessus d'un gros eclair positif, la nuit, le haut de l'atmosphere s'allume parfois
 	if (bPositif && HautSoleil < -8.f && Courant > 60.f && FMath::FRand() < .6f) Suite = Courant > 150.f ? ELFE : FMath::FRand() < .25f ? HALO : FARFADET;
@@ -65,7 +65,8 @@ void ANuages::Foudre(bool bVite)
 	if (Prepare.IsValid() && Prepare.IsReady())
 	{
 		Claque = Prepare.Get(); Prepare.Reset(); const FPhenomene& P = Claque->P; Eclair = Prochain; Eclair.Debut = Ici; Eclair.Montee = P.Montee; Eclair.Tenue = P.Tenue; Eclair.Rayon = P.Rayon; Eclair.Epais = P.Epais; Eclair.bPropre = P.bPropre; Eclair.Force = P.bPropre ? P.Force : Eclair.Force * P.Force;
-		if (P.bPropre) { Eclair.Couleur = Eclair.Froid = Peinture(P.Haut); Eclair.Bas = Peinture(P.Bas); }
+		if (P.bPropre) Eclair.Couleur = Eclair.Froid = Peinture(P.Couleur);
+		for (UMaterialInstanceDynamic* V : VueEclair) if (V) V->SetScalarParameterValue(TEXT("Azote"), P.bAzote ? 1.f : 0.f);
 		float Quand = 0.f; for (int32 I = P.Coups > 0 ? P.Coups : FMath::RandRange(2, 5); I > 0; --I) { Eclair.Coups.Add(FVector2f(Quand, Eclair.Coups.Num() ? FMath::FRandRange(.45f, .9f) : 1.f)); Quand += FMath::FRandRange(.04f, .11f); }
 		for (int32 I = 0; I < 3; ++I) { Canal[I]->ClearInstances(); Poses[I] = 0; }
 		if (!bVite && Moteur && !Claque->Son.empty()) Moteur->Ajoute(MoveTemp(Claque->Son), Claque->Debut);
@@ -88,7 +89,7 @@ void ANuages::Foudre(bool bVite)
 	const FLinearColor Lumiere = Teinte * (bBoule || bHaut ? 0.f : 120.f * Eclat);
 	Regard.EclairBout = FVector3f(B.X, B.Y, B.Z); Regard.EclairLieu = FVector3f(M.X, M.Y, M.Z); Regard.EclairCouleur = FVector3f(Lumiere.R, Lumiere.G, Lumiere.B);
 	const float Forces[3] = { 400.f * Eclat, 130.f * Autres, 38.f * Autres };
-	for (int32 I = 0; I < 3; ++I) { if (VueEclair[I]) VueEclair[I]->SetVectorParameterValue(TEXT("Couleur"), (Eclair.bPropre && I > 0 ? Eclair.Bas : Teinte) * Forces[I]); Canal[I]->SetWorldLocation(Marche); Canal[I]->SetVisibility(Forces[I] > 0.f && Regard.bNuage); }
+	for (int32 I = 0; I < 3; ++I) { if (VueEclair[I]) VueEclair[I]->SetVectorParameterValue(TEXT("Couleur"), Teinte * Forces[I]); Canal[I]->SetWorldLocation(Marche); Canal[I]->SetVisibility(Forces[I] > 0.f && Regard.bNuage); }
 	Lueur->SetWorldLocation(bBoule ? Eclair.Lieu + Marche : FVector(Eclair.Lieu.X, Eclair.Lieu.Y, Eclair.Lieu.Z * .5)); Lueur->SetLightColor(Teinte); Lueur->SetIntensity(bHaut ? 0.f : (bBoule ? 3e3f : 4e7f) * Eclat);
 	if (VueNuit)                                                      // halo et elfe : une nappe d'air qui s'allume a 85 km, dessinee par Ciel.ush
 	{
@@ -114,7 +115,7 @@ void ANuages::AllumeSon()
 }
 
 /** Dit au moteur ce qu'il fait autour de la camera : le vent calcule, de chaque cote, jamais celui de nos deplacements. */
-void ANuages::Ecoute(const FVector& Oeil, const FVector4f& Sonde, const FVector3f& Tombe, const float* Autour, const FVector2f& Cap)
+void ANuages::Ecoute(const FVector& Oeil, const FVector4f& Sonde, const FVector3f& Tombe, const float* Autour, const FVector3f& Cap)
 {
 	if (!Moteur || !Simu) return;
 	const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0); float Eau = 0.f; const float Bas = bTerre ? Terrain(Oeil.X / 100., Oeil.Y / 100., Eau) : 0.f, Haut = FMath::Max(float(Oeil.Z / 100.) - Bas, 0.f), Sol = 1.f / (1.f + FMath::Square(Haut / 250.f));      // on entend la pluie depuis le sol

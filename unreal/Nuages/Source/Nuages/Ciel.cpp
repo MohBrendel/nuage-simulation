@@ -79,11 +79,34 @@ void ANuages::Tourne(float Duree, double Meteo)
 	if (VueSol) { VueSol->SetScalarParameterValue(TEXT("Neige"), Regard.Sol.X); VueSol->SetScalarParameterValue(TEXT("Automne"), Regard.Sol.Y); VueSol->SetScalarParameterValue(TEXT("Hiver"), Regard.Sol.Z); VueSol->SetScalarParameterValue(TEXT("Mouille"), Mouille); VueSol->SetScalarParameterValue(TEXT("Houle"), FMath::Clamp(VentIci, 7.f, 45.f)); }
 }
 
-/** Ce que Pluie.usf doit savoir de la camera et du vent, et le sol qui se mouille puis seche. La pluie tombe toujours en temps reel, meme si le nuage est accelere. */
-void ANuages::Goutte(float Duree, const FVector& Oeil, const FVector4f& Sonde, const FVector3f& Tombe, const FVector2f& Cap)
+/** Un corps que le vent pousse, d'equilibre neutre comme un drone : trainee en carre de la vitesse de l'air, reglee sur 40 m/s de chute libre. Il part doucement dans une brise et violemment dans une tornade. Va, Air, Sol : m/s ; bPose : il touche le sol, qui le retient de 4 m/s2, donc jusqu'a 90 km/h de vent. */
+FVector NuagesPousse(FVector Va, const FVector& Air, const FVector& Sol, bool bPose, double Pas)
 {
-	const double Ici = GetWorld()->GetTimeSeconds(); const FVector Pas = (Oeil - OeilAvant) / 100.; OeilAvant = Oeil;
-	Regard.Bouge = Duree > 0.f && Pas.Size() < 3000. * Duree ? FVector3f(Pas.X / Duree, Pas.Y / Duree, Pas.Z / Duree) : FVector3f::ZeroVector;      // au-dela, on a change de scene
+	const FVector Reste = Air - Va; const double K = 9.81 / 1600. * Reste.Size() * Pas; Va = Va + Reste * (K / (1. + K)); if (!bPose) return Va;
+	const FVector Glisse_(Va.X - Sol.X, Va.Y - Sol.Y, 0.); const FVector Garde = Glisse_ * FMath::Max(1. - 4. * Pas / FMath::Max(Glisse_.Size(), 1e-6), 0.); return FVector(Sol.X + Garde.X, Sol.Y + Garde.Y, FMath::Max(Va.Z, 0.));
+}
+
+/** La camera dans le vent calcule la ou elle est. Les rafales plus petites que les mailles sont ajoutees ici, dans le meme rapport au vent. Rend sa vitesse (m/s) ; Pas : secondes de meteo. */
+FVector ANuages::Emporte(float Duree, double Pas, const FVector& Air, const FVector& Sol, APawn* Joueur)
+{
+	const bool bVent = bEmporte && Pas > 0.; if (!bEmporte) Elan = Sol; FRotator Tremble = FRotator::ZeroRotator;
+	if (bVent)
+	{
+		VentSenti = VentSenti + (Air - VentSenti) * FMath::Min(2.f * Duree, 1.f); const double V = VentSenti.Size(); Bouffee = FMath::Fmod(Bouffee + Duree * FMath::Clamp(float(V) / 25.f, .1f, 2.f), 4096.f);
+		auto Bruit_ = [this](float Vite, float Ou) { return FMath::PerlinNoise1D(Bouffee * Vite + Ou); }; auto Coup = [&](float Ou) { return Bruit_(3.1f, Ou) + .5f * Bruit_(8.7f, Ou + 9.3f); };
+		const FVector Ou = Joueur->GetActorLocation() / 100.; float Eau; const bool bPose = Ou.Z - (bTerre ? Terrain(Ou.X, Ou.Y, Eau) : 0.f) < 4.;
+		Elan = NuagesPousse(Elan, VentSenti + FVector(Bruit_(1.f, 11.7f), Bruit_(1.f, 47.1f), bPose ? 0. : .6 * Bruit_(1.f, 83.9f)) * (.6 * V), Sol, bPose, Pas);
+		const float Force = FMath::Min(float((FMath::Square((VentSenti - Elan).Size()) + .15 * V * V) / 1600.), 1.5f); Tremble = FRotator(3.f * Force * Coup(21.3f), 3.f * Force * Coup(35.9f), 7.f * Force * Coup(62.7f));      // la pression du vent : rien dans une brise, quelques degres dans une tempete
+	}
+	if (AController* C = Joueur->GetController(); C && (bVent || Secousse.Roll != 0.)) { const FRotator A = C->GetControlRotation(); C->SetControlRotation(FRotator(A.Pitch - Secousse.Pitch + Tremble.Pitch, A.Yaw - Secousse.Yaw + Tremble.Yaw, Tremble.Roll)); }
+	Secousse = Tremble; return bVent ? Elan : Sol;
+}
+
+/** Ce que Pluie.usf doit savoir de la camera et du vent, et le sol qui se mouille puis seche. La pluie tombe toujours en temps reel, meme si le nuage est accelere. */
+void ANuages::Goutte(float Duree, const FVector& Oeil, const FVector4f& Sonde, const FVector3f& Tombe, const FVector3f& Cap)
+{
+	const double Ici = GetWorld()->GetTimeSeconds(); const FVector Pas = (Oeil - OeilAvant) / 100. - PorteVu; OeilAvant = Oeil; PorteVu = Porte;
+	const FVector Seul = Duree > 0.f && Pas.Size() < 3000. * Duree ? Pas / Duree + Elan : Elan; Regard.Bouge = FVector3f(Seul.X, Seul.Y, Seul.Z);      // les gouttes tombent en temps reel : Elan est en m/s, meme quand le temps est accelere
 	const float Suit = FMath::Min(Duree, 1.f); Regard.Vent = FVector2f(FMath::Lerp(Regard.Vent.X, Cap.X + Simu->Scene.Vent, Suit), FMath::Lerp(Regard.Vent.Y, Cap.Y, Suit));
 	auto Pres = [](double V) { return FMath::Fmod(V, 36.); }; Chemin = FVector2D(Pres(Chemin.X + Regard.Vent.X * Duree), Pres(Chemin.Y + Regard.Vent.Y * Duree));
 	Regard.Chemin = FVector2f(Chemin.X, Chemin.Y); Regard.OeilPres = FVector3f(Pres(Oeil.X / 100.), Pres(Oeil.Y / 100.), Pres(Oeil.Z / 100.)); Regard.Phase = FMath::Fmod(Ici, 64.);

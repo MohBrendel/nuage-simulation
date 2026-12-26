@@ -92,7 +92,10 @@ def cree_materiau():
 
 def cree_eclair():
     m = actif("M_Eclair", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(m); m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT); regle(m, used_with_instanced_static_meshes=True)
-    dessin.connect_material_property(couleur(lambda classe, y: dessin.create_material_expression(m, classe, -300, y), "Couleur", 0), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR); dessin.recompile_material(m); actifs.save_loaded_asset(m); return m
+    noeud = lambda classe, y, x=-800: dessin.create_material_expression(m, classe, x, y)
+    c = calcule(noeud, "return Couleur.rgb*lerp(1., NuitAzote(WP.z/100.), Azote);", unreal.CustomMaterialOutputType.CMOT_FLOAT3, 0, {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Couleur": couleur(noeud, "Couleur", 150), "Azote": nombre(noeud, "Azote", 350, 0.)}, ["/Plugin/Nuages/Ciel.ush"])
+    if not dessin.connect_material_property(c, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR): raise RuntimeError("couleur des eclairs non branchee")
+    dessin.recompile_material(m); actifs.save_loaded_asset(m); return m
 
 
 def cree_sol(images):

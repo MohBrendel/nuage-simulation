@@ -81,11 +81,21 @@ namespace NuagesFoudre
 
 	struct FCouleur { float R, V, B; };
 
+	/** Lumiere de l'azote qu'une decharge froide excite, selon l'altitude Z (m), donc la pression. Son rouge (premier systeme positif) est lent : dans l'air dense, un choc eteint la molecule avant qu'elle brille. La moitie y echappe vers 53 km, presque rien plus bas.
+	 *  Il reste alors le violet de l'azote neutre et, plus haut, le bleu de l'azote ionise. Hauteur d'echelle de l'air : 7 km. Meme calcul que NuitAzote dans Ciel.ush, pour les canaux qui changent de couleur en montant. */
+	inline FCouleur Azote(float Z)
+	{
+		auto Doux_ = [](float X) { X = std::min(std::max(X, 0.f), 1.f); return X * X * (3.f - 2.f * X); }; const float Bleu = Doux_((Z - 6000.f) / 16000.f), Rouge = std::pow(1.f / (1.f + std::exp((53000.f - Z) / 7000.f)), 1.3f);
+		const float A[3] = { .55f, .30f, 1.f }, B[3] = { .22f, .40f, 1.f }, C[3] = { 1.f, .16f, .14f }; float R[3]; for (int I = 0; I < 3; ++I) { const float X = A[I] + (B[I] - A[I]) * Bleu; R[I] = X + (C[I] - X) * Rouge; }
+		return { R[0], R[1], R[2] };
+	}
+
 	/** Un phenomene pret a jouer. Montee : duree (s) pendant laquelle le canal pousse. Tenue : temps qu'il met a s'eteindre (s) ; 0, celui d'un eclair ordinaire. Coups : 0, au hasard. */
 	struct FPhenomene
 	{
 		std::vector<FBout> Bouts; float Montee = 0.f, Tenue = 0.f, Force = 1.f; int Coups = 0; bool bMuet = false, bPropre = false;
-		FCouleur Haut{ 1.f, 1.f, 1.f }, Bas{ 1.f, 1.f, 1.f };      // si bPropre : sa couleur a lui, en haut (tronc) et en bas (branches), au lieu de celle du courant
+		FCouleur Couleur{ 1.f, 1.f, 1.f };                  // si bPropre : sa couleur a lui, au lieu de celle du courant
+		bool bAzote = false;                                // decharge froide : chaque bout prend la couleur de l'azote a son altitude
 		float Rayon = 0.f, Epais = 0.f;      // halo et elfe : une nappe ronde a 85 km. Epais 0 : disque ; sinon anneau qui s'elargit
 	};
 
@@ -112,7 +122,7 @@ namespace NuagesFoudre
 			Tire(Foyer, { 0.f, 0.f, -Foyer.Z }, true, 9.f, 1200); P.Coups = 1; P.Tenue = .55f; P.Force = 1.2f;
 			for (size_t I = 0; I < P.Bouts.size(); ++I) if (std::sin(P.Bouts[I].Chemin * 260.f) < -.1f) P.Bouts[I].bTronc = false, P.Bouts[I].Eclat = .1f;      // les perles restent allumees, l'entre-deux s'eteint avec les branches
 			break;
-		case BOULE: for (int I = 0; I < 6; ++I) { const FPoint U = H.Boule(); P.Bouts.push_back({ Foyer + U * (-.11f), Foyer + U * .11f, 1.f, 0.f, true }); } P.Coups = 1; P.Tenue = 9.f; P.Force = .25f; P.bMuet = P.bPropre = true; P.Haut = P.Bas = { 1.f, .55f, .20f }; break;      // 30 cm, au ras du sol, une dizaine de secondes
+		case BOULE: for (int I = 0; I < 6; ++I) { const FPoint U = H.Boule(); P.Bouts.push_back({ Foyer + U * (-.11f), Foyer + U * .11f, 1.f, 0.f, true }); } P.Coups = 1; P.Tenue = 9.f; P.Force = .25f; P.bMuet = P.bPropre = true; P.Couleur = { 1.f, .55f, .20f }; break;      // 30 cm, au ras du sol, une dizaine de secondes
 		case FARFADET:                                          // colonnes rouges, filaments violets vers le bas, panache vers le haut
 			for (int N = 4 + int(H.Un() * 5.f); N > 0; --N)
 			{
@@ -124,15 +134,15 @@ namespace NuagesFoudre
 					if (I < 5) Fil(C, { C.X + U.X * 4200.f, C.Y + U.Y * 4200.f, 73000.f + H.Entre(.4f, 1.f) * (Cime - 73000.f) }, 110.f, 12, .8f, true);      // le panache s'evase vers le haut
 				}
 			}
-			P.Haut = { 1.f, .16f, .12f }; P.Bas = { .35f, .28f, 1.f }; P.Coups = 1; P.Tenue = .14f; P.Force = .5f; P.bMuet = P.bPropre = true; break;
-		case HALO: P.Rayon = 34000.f; P.Haut = P.Bas = { 1.f, .20f, .23f }; P.Coups = 1; P.Tenue = .16f; P.Force = .5f; P.bMuet = P.bPropre = true; break;
-		case ELFE: P.Rayon = 200000.f; P.Epais = 16000.f; P.Haut = P.Bas = { 1.f, .16f, .20f }; P.Coups = 1; P.Tenue = .22f; P.Force = .5f; P.bMuet = P.bPropre = true; break;
+			P.bAzote = true; P.Coups = 1; P.Tenue = .14f; P.Force = .5f; P.bMuet = P.bPropre = true; break;
+		case HALO: P.Rayon = 34000.f; P.Couleur = Azote(78000.f); P.Coups = 1; P.Tenue = .16f; P.Force = .5f; P.bMuet = P.bPropre = true; break;
+		case ELFE: P.Rayon = 200000.f; P.Epais = 16000.f; P.Couleur = Azote(88000.f); P.Coups = 1; P.Tenue = .22f; P.Force = .5f; P.bMuet = P.bPropre = true; break;
 		case JET_BLEU: case JET_GEANT:
 		{
 			const bool bGeant = Genre == JET_GEANT; const float Fin = bGeant ? H.Entre(78000.f, 90000.f) : H.Entre(38000.f, 46000.f); const FPoint De{ Foyer.X, Foyer.Y, Dessus };
 			for (int I = bGeant ? 22 : 16; I > 0; --I) { const FPoint U = H.Boule(); const float Z = Dessus + (Fin - Dessus) * H.Entre(.7f, 1.f), L = (bGeant ? .16f : .20f) * (Z - Dessus), Mi = std::min(50000.f, Dessus + .6f * (Z - Dessus)), T = (Mi - Dessus) / (Z - Dessus); const FPoint M{ De.X + U.X * L * T, De.Y + U.Y * L * T, Mi }; Fil(De, M, 70.f, 20, 1.3f, false); Fil(P.Bouts.back().B, { De.X + U.X * L, De.Y + U.Y * L, Z }, 110.f, 20, 1.3f, true); }
 			for (FBout& B : P.Bouts) B.Chemin = (B.B.Z - Dessus) / (Fin - Dessus);
-			P.Haut = bGeant ? FCouleur{ 1.f, .25f, .4f } : FCouleur{ .25f, .38f, 1.f }; P.Bas = { .25f, .38f, 1.f }; P.Coups = 1; P.Montee = .5f; P.Tenue = .45f; P.Force = .4f; P.bMuet = P.bPropre = true; break;
+			P.bAzote = true; P.Coups = 1; P.Montee = .5f; P.Tenue = .45f; P.Force = .4f; P.bMuet = P.bPropre = true; break;
 		}
 		default: break;      // DEDANS et NAPPE : le canal reste cache, seul le nuage s'illumine
 		}

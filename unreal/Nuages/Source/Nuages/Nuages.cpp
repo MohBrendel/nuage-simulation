@@ -136,7 +136,7 @@ void ANuages::ChangeScene(const FString& Cle)
 	HautSoleil = R.Haut; CapSoleil = R.Azimut; Vitesse = Allure = R.Vitesse; bRecule = false; EclairVoulu = Suite = -1; Coeur = FVector3f::ZeroVector; Etage = FVector2f(0.f, 0.f); VitesseVol = FMath::Max(120.f, .04f * FMath::Sqrt(R.Cx * R.Cx + R.Cy * R.Cy)); bPlace = true; Science.Altitude = R.Base + .3f * S->Hauteur(); Science.Position = 0.f;
 	if (R.Heure > 0.f) { bJournee = true; Heure = R.Heure; JourAnnee = 196.f; Latitude = 45.f; DureeJour = 60.f; DureeSaison = 0.f; } else if (bSuivait) bJournee = false;      // une scene qui suit sa journee : le soleil du 16 juillet, a l'heure du nuage
 	RemetAtelier(); bTerre = S->bTerre; if (bTerre) LitBac(); if (UGameViewportClient* Ecran = GetWorld()->GetGameViewport()) Ecran->SetHideCursorDuringCapture(!bTerre);
-	Horloge = ChargeVue = 0.; Trajet = FVector::ZeroVector; Reserve = Mouille = SolBlanc = 0.f; Eclair = FNuageEclair(); Prepare.Reset(); if (Moteur) Moteur->Tait();
+	Horloge = ChargeVue = 0.; Trajet = Porte = PorteVu = VentSenti = FVector::ZeroVector; Elan = S->Scene.Pose > 0.f ? FVector(-S->Scene.Fx, S->Scene.Fy, 0.) : FVector::ZeroVector; Reserve = Mouille = SolBlanc = 0.f; Eclair = FNuageEclair(); Prepare.Reset(); if (Moteur) Moteur->Tait();
 }
 
 /** Continue le meme nuage sur des mailles plus fines ou plus larges. Part : une valeur de Finesses. */
@@ -278,7 +278,11 @@ void ANuages::Tick(float Duree)
 	const double Avant = Horloge; // Si la carte ne suit pas, le temps ralentit juste assez pour arriver au prochain etat quand il sera pret : jamais d'arret puis de saut
 	float Voulue = bRecule ? -Vitesse : Vitesse; if (!bRecule && H.Reste > 0. && Horloge >= H.Avant) Voulue = FMath::Min(Voulue, float((H.Apres - Horloge) / H.Reste));
 	Allure = FMath::Lerp(Allure, Voulue, FMath::Min(Duree * 6.f, 1.f)); Horloge = bVite ? H.Apres : FMath::Clamp(Horloge + Duree * Allure, FMath::Min(H.Debut, H.Apres), H.Apres);
-	if (R.Pose > 0.f && !bVite && Joueur) { const FVector D = FVector(-H.Repere.X, H.Repere.Y, 0.) * (Horloge - Avant); Trajet = Trajet + D; Joueur->SetActorLocation(Joueur->GetActorLocation() + D * 100.); }      // le domaine suit l'orage : qui reste pose au sol y recule d'autant
+	if (!bVite && Joueur)                                             // le domaine suit l'orage : le sol y recule d'autant, et qui reste pose dessus avec lui, sauf si le vent l'emporte
+	{
+		const FVector Sol = R.Pose > 0.f ? FVector(-H.Repere.X, H.Repere.Y, 0.) : FVector::ZeroVector; Trajet = Trajet + Sol * (Horloge - Avant);
+		Porte = Emporte(Duree, Horloge - Avant, FVector(H.Cap.X + R.Vent, H.Cap.Y, H.Cap.Z), Sol, Joueur) * (Horloge - Avant); if (Porte.Size() > 0.) Joueur->SetActorLocation(Joueur->GetActorLocation() + Porte * 100.);
+	}
 	if (Simu->Lointain) { Regard.Glisse.X += (Simu->Lointain->Scene.Fx - H.Repere.X) * float(Horloge - Avant); Regard.Glisse.Y += (H.Repere.Y - Simu->Lointain->Scene.Fy) * float(Horloge - Avant); }
 	Tourne(bRecule ? -Duree : Duree, Horloge - Avant); Regard.Duree = Duree;
 	Vue->SetScalarParameterValue(TEXT("Temps"), FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.));

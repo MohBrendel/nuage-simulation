@@ -70,6 +70,8 @@ La neige ne fait pas de bruit : elle étouffe les aigus du vent et du tonnerre. 
 
 **Points de vue, lumières, vol.** L'onglet « Ciel » t'emmène près du nuage, dessous, dedans, au-dessus, loin ou très loin, et pose six lumières toutes prêtes. La vitesse de vol se règle au menu ou à la molette, jusqu'à 20 km/s ; Maj la multiplie par 6.
 
+**Emporté par le vent** : la case « Emporté et secoué par le vent » du menu lâche la caméra dans le vent calculé là où elle est. Une brise la pousse doucement, une ascendance la soulève, une tornade l'arrache et la fait tourner autour d'elle. Près du sol, elle tient jusqu'à 90 km/h de vent. On peut toujours voler contre lui. La case est décochée au départ.
+
 **Remonter le temps** : garde R appuyé, ou coche « Revenir en arrière ». Le jeu garde les images déjà calculées, dans 1,2 Go de mémoire vidéo : quelques minutes de météo, moins si les mailles sont fines. La vue scientifique, elle, reste au présent.
 
 **La finesse du calcul** passe le même nuage sur des mailles 1,25, 1,5 ou 2 fois plus petites, sans le recommencer (`RAFFINE` dans `Montre.ush`). Deux fois plus fin, c'est huit fois plus de mailles et deux fois plus de pas de temps : si la carte ne suit pas, le nuage ralentit plutôt que l'image, et le menu dit à quelle vitesse. Seules les tailles qui tiennent dans 8 Go sont proposées.
@@ -106,6 +108,7 @@ Elle se pose dans le ciel, ou à part sur la moitié droite de l'écran, où tou
 
 Les éclairs suivent la charge calculée dans le nuage. Leur forme vient du modèle de claquage diélectrique (`Foudre.h`) : la décharge avance là où le champ est le plus fort, avec une part de hasard. Les branches ne brillent qu'au premier coup, les suivants repassent par le tronc.
 Ce modèle donne aussi les formes rares : vers un autre nuage, vers l'air, positif, par ciel bleu, ascendant, araignée, en chapelet, en boule. Au-dessus de l'orage, la nuit : farfadets, halo, elfe, jet bleu, jet géant. Un gros éclair positif déclenche parfois les trois premiers, comme en vrai. L'onglet « Ciel » les lance à la demande.
+Leur couleur est celle de l'azote, donc de la pression de l'air : violette près du sol, bleue au-dessus des nuages, rouge seulement au-delà de 50 km, où l'air est trop rare pour éteindre son rouge. Un farfadet ou un jet géant change donc de couleur sur sa hauteur (`Azote` dans `Foudre.h`). Un coup au sol reste presque blanc au cœur, et tire vers ce violet quand son courant est fort.
 Un farfadet dure 10 ms et un elfe 1 ms : ils sont étirés pour être visibles.
 Leur couleur va du blanc doré (courant faible) au bleu violet (courant fort), rougit quand le canal refroidit, et vire à l'orange au loin, quand l'air a mangé le bleu.
 Le tonnerre (`Son.h`) est fait à partir de cette forme : chaque bout de canal envoie son onde, qui arrive à 340 m/s. Sa pression part de 10 Pa à 1 km (114 dB) et baisse de 20 log10 de la distance ; l'air en prend 1 dB par km. Le volume suit cette pression et se ferme en douceur à 20 km (`Entendu`, `PORTEE`). Chaque tonnerre garde son niveau : plusieurs s'ajoutent, aucun n'en coupe un autre. De loin, les claquements se fondent dans le roulement. La pluie et le vent s'effacent un moment derrière un coup. De vrais enregistrements lui donnent sa matière.
