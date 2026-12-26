@@ -118,6 +118,16 @@ Pour aller plus vite, le pas de temps est le plus long qui reste stable (1,2 mai
 
 La surface des nuages simulés est calculée deux fois plus finement que leur cœur : dans une mince peau, et autour des poches, chaleur et eau suivent le vent sur des mailles deux fois plus petites, puis sont recalées sur la grille (`FIN`, `RECOLLE` et `PEAU` dans `Montre.ush`). Le vent, lui, reste celui de la grille. Le cyclone n'a pas de peau. `python3 unreal/apercu.py --test` vérifie que l'eau s'y conserve.
 
+La texture du nuage dépend de l'air, jamais de la scène (`humeur` dans `Montre.ush`). À chaque endroit, le calcul donne quatre valeurs :
+- la taille des plus gros bourgeons : elle grandit avec les remous et avec la hauteur que l'air a déjà gravie. La base reste donc lisse et le sommet bourgeonne ;
+- la force des stries : des couches d'air soulevées sans être brassées s'empilent en assiettes. Leur dessin suit l'altitude d'où vient l'air, retrouvée grâce à son eau ;
+- la part de glace, qui adoucit les bords ;
+- cette altitude d'origine.
+
+Avec les mêmes réglages, un lenticulaire sort lisse et feuilleté, une tour d'orage en chou-fleur. Il reste des réglages d'aspect par scène pour les couches minces (`vapeur`, `relief`, `bourgeons` dans `catalogue.py`).
+
+Sous un orage épais, l'eau retient le rouge et laisse passer le bleu-vert (`NuageEau`, absorption mesurée par Pope et Fry en 1997) : la teinte vient seule, là où le nuage est assez épais. L'air et le sol à l'ombre s'assombrissent aussi (`NuageOmbre`, `NuageVoute`).
+
 Dans Unreal, la trompe de la tornade n'est pas dessinée : c'est le nuage calculé. Les mailles font 20 m au cœur, en largeur comme en hauteur (`ETIRE`, `ETIRE_Z`), et la condensation tient compte de la baisse de pression du tourbillon (`CREUX`). Elle naît, se tord et disparaît selon le vent et l'humidité, donc sa forme n'est jamais garantie. `python3 unreal/exporte.py --test` vérifie que l'eau se conserve et que la baisse de pression fait descendre le nuage.
 La lumière qui rebondit dans le nuage suit une formule rapide, calée sur un lancer de photons dans nos propres congestus et orages ; les gouttes diffusent d'après la théorie de Mie (Jendersie et d'Eon, SIGGRAPH 2023). L'exposition se règle sur les hautes lumières, sans brûler un nuage en plein soleil.
 Le son du vent est calculé en direct à partir du vent du nuage, jamais de tes déplacements. Huit sources entourent la tête : les rafales passent de l'une à l'autre, le souffle monte, puis les obstacles hurlent et sifflent de plus en plus haut. Une tornade gronde du côté où elle se trouve, jusqu'à quelques kilomètres. Au casque, on entend bien d'où ça vient.

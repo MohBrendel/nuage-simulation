@@ -394,7 +394,7 @@ struct FNuageSimu
 		FSouvenir A{ Vues[1 - Heures.Cible], Chemins[1 - Heures.Cible], Peaux[1 - Heures.Cible], Heures.Avant }, B{ Vues[Heures.Cible], Chemins[Heures.Cible], Peaux[Heures.Cible], Heures.Apres };
 		if (Horloge < Heures.Avant) for (int32 I = Souvenirs.Num() - 2; I >= 0; --I) if (Souvenirs[I].Heure <= Horloge || I == 0) { A = Souvenirs[I]; B = Souvenirs[I + 1]; break; }      // on est revenu en arriere
 		const float Entre = B.Heure > A.Heure ? FMath::Clamp((Horloge - A.Heure) / (B.Heure - A.Heure), 0., 1.) : 1.f;
-		const FRDGTextureRef Nuage = Melange(G, A.Vue, B.Vue, Entre, FIntVector(N, N, Nz), Image), Air = Melange(G, A.Chemin, B.Chemin, Entre, FIntVector(N / 2, N / 2, Nz / 2 * 2), ImageGlisse), Fine = Scene.Fin > 0.f ? Melange(G, A.Peau, B.Peau, Entre, FIntVector(2 * N, 2 * N, 2 * Nz), nullptr) : Nuage;
+		const FRDGTextureRef Nuage = Melange(G, A.Vue, B.Vue, Entre, FIntVector(N, N, Nz), Image), Air = Melange(G, A.Chemin, B.Chemin, Entre, FIntVector(N / 2, N / 2, Nz / 2 * 3), ImageGlisse), Fine = Scene.Fin > 0.f ? Melange(G, A.Peau, B.Peau, Entre, FIntVector(2 * N, 2 * N, 2 * Nz), nullptr) : Nuage;
 		if (R.Vers && R.VersLoin && R.Ecran.X > 1 && R.Ecran.Y > 1) Peint(G, R, Nuage, Air, Fine);
 		if (R.Science.Vers && R.Science.Ecran.X > 1 && R.Science.Ecran.Y > 1 && DerniereLoin) Coupe(G, R); else Mesures[0] = Mesures[1] = nullptr;
 		G.Execute(); Vieux.Reset();
@@ -561,7 +561,7 @@ private:
 	void Montre(FRDGBuilder& G, int32 Laquelle)
 	{
 		Vues[Laquelle] = G.ConvertToExternalTexture(Dessine(G, ENoyau::MONTRE, FIntVector(N, N, Nz), G.RegisterExternalBuffer(Tampons[ETAT])));
-		Chemins[Laquelle] = G.ConvertToExternalTexture(Dessine(G, ENoyau::DEPLACE, FIntVector(N / 2, N / 2, Nz / 2 * 2), G.RegisterExternalBuffer(Tampons[CHEMIN])));
+		Chemins[Laquelle] = G.ConvertToExternalTexture(Dessine(G, ENoyau::DEPLACE, FIntVector(N / 2, N / 2, Nz / 2 * 3), G.RegisterExternalBuffer(Tampons[CHEMIN])));
 		if (Scene.Fin > 0.f) Peaux[Laquelle] = G.ConvertToExternalTexture(Dessine(G, ENoyau::PEAU, FIntVector(2 * N, 2 * N, 2 * Nz), G.RegisterExternalBuffer(Tampons[FINE]), PF_R16F));      // apres MONTRE, qui vient de calculer la couverture
 		if (Mesures[0]) MesureTout(G);
 	}
@@ -610,7 +610,7 @@ private:
 	{
 		FRDGTextureRef T = Vierge(G, Taille, Format);
 		FReglages* P = G.AllocParameters<FReglages>(); *P = Base; P->b_s = G.CreateUAV(Lu);
-		P->b_eau = G.CreateUAV(G.RegisterExternalBuffer(Tampons[EAU])); P->b_prof = G.CreateUAV(G.RegisterExternalBuffer(Tampons[PROF])); P->b_rhs = G.CreateUAV(G.RegisterExternalBuffer(Tampons[RHS]));
+		P->b_eau = G.CreateUAV(G.RegisterExternalBuffer(Tampons[EAU])); P->b_prof = G.CreateUAV(G.RegisterExternalBuffer(Tampons[PROF])); P->b_rhs = G.CreateUAV(G.RegisterExternalBuffer(Tampons[RHS])); P->b_niv = G.CreateUAV(G.RegisterExternalBuffer(Tampons[NIV]));
 		if (Noyau == ENoyau::MONTRE) { FReglages* Avant = G.AllocParameters<FReglages>(); *Avant = *P; Lance(G, ENoyau::COUVRE, Avant, ParQuatre(Taille)); }
 		if (Noyau == ENoyau::DEPLACE) { P->p_a0 = Tour; P->p_h_ = PartTour; }
 		if (Noyau == ENoyau::DEPLACE) P->b_avant = G.CreateUAV(G.RegisterExternalBuffer(Tampons[ETAT]));

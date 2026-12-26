@@ -150,23 +150,22 @@ void ANuages::Affine(int32 Part)
 /** Accorde les images, les materiaux et la boite aux mailles de Simu. */
 void ANuages::Installe()
 {
-	const TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> S = Simu; Image->Init(S->N + 1, S->N + 1, S->Nz, PF_FloatRGBA); Glisse->Init(S->N / 2 + 1, S->N / 2 + 1, S->Nz / 2 * 2, PF_FloatRGBA); Bruit->Init(97, 97, 97, PF_FloatRGBA);
+	const TSharedPtr<FNuageSimu, ESPMode::ThreadSafe> S = Simu; Image->Init(S->N + 1, S->N + 1, S->Nz, PF_FloatRGBA); Glisse->Init(S->N / 2 + 1, S->N / 2 + 1, S->Nz / 2 * 3, PF_FloatRGBA); Bruit->Init(97, 97, 97, PF_FloatRGBA);
 	S->Image = Image->GetResource(); S->ImageGlisse = Glisse->GetResource(); S->ImageBruit = Bruit->GetResource();
 
 	const FNuageScene& R = S->Scene;
 	const float Cote = S->Cote(), Haut = S->Hauteur();
-	auto Pose = [&](UMaterialInterface* M)
+	auto Accorde = [&](UMaterialInstanceDynamic* V)
 	{
-		UMaterialInstanceDynamic* V = UMaterialInstanceDynamic::Create(M, this);
 		V->SetVectorParameterValue(TEXT("Taille"), FLinearColor(Cote, Cote, Haut)); V->SetVectorParameterValue(TEXT("Mailles"), FLinearColor(S->N, S->N, S->Nz));
 		V->SetScalarParameterValue(TEXT("Etire"), R.Etire); V->SetScalarParameterValue(TEXT("EtireZ"), R.Etire_Z); V->SetVectorParameterValue(TEXT("Forme"), FLinearColor(R.Base, R.Tuiles, R.Epaisseur)); V->SetVectorParameterValue(TEXT("Aspect"), FLinearColor(R.Relief, R.Opacite, R.Flou));
 		return V;
 	};
-	Vue = Pose(Matiere); Regard.Bourgeons = Bourgeons * R.Bourgeons; Vue->SetScalarParameterValue(TEXT("Vapeur"), R.Vapeur); VueOmbre = MatiereOmbre ? Pose(MatiereOmbre) : nullptr;
+	Vue = Accorde(UMaterialInstanceDynamic::Create(Matiere, this)); Regard.Bourgeons = Bourgeons * R.Bourgeons; Vue->SetScalarParameterValue(TEXT("Vapeur"), R.Vapeur); VueOmbre = MatiereOmbre ? Accorde(UMaterialInstanceDynamic::Create(MatiereOmbre, this)) : nullptr;
 	Boite->SetStaticMesh(Cube); Boite->SetMaterial(0, Vue);
 	const float Bas = R.Base < 3000.f ? 0.f : R.Base, Dessus = R.Base + Haut;      // comme NuageBas dans Rendu.ush
 	Boite->SetWorldScale3D(FVector(Cote * R.Tuiles, Cote * R.Tuiles, Dessus - Bas)); Boite->SetWorldLocation(FVector(0., 0., (Bas + Dessus) * 50.));      // le cube d'Unreal fait 1 m
-	if (VueSol) VueSol->SetScalarParameterValue(TEXT("Mer"), S->Mer ? 1.f : 0.f);
+	if (VueSol) Accorde(VueSol)->SetScalarParameterValue(TEXT("Mer"), S->Mer ? 1.f : 0.f);
 	Plancher = R.Base; Plafond = Dessus; Demi = .5f * Cote;
 }
 

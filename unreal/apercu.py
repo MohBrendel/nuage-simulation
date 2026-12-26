@@ -58,7 +58,7 @@ class Images:
         g.pression = 0.; [b.bind_to_storage_buffer(i) for i, b in tout]
 
     def montre(self, r):
-        g = self.g; im, gl = (self.c.texture3d(f, 4, dtype="f2") for f in ((g.n, g.n, g.nz), (g.n // 2, g.n // 2, g.nz // 2 * 2))); s = tuple(map(float, vers_soleil(r["haut"], r["azimut"]) * [1, -1, 1])); w = dict(vue=exporte.VOILES(r, g.dx))
+        g = self.g; im, gl = (self.c.texture3d(f, 4, dtype="f2") for f in ((g.n, g.n, g.nz), (g.n // 2, g.n // 2, g.nz // 2 * 3))); s = tuple(map(float, vers_soleil(r["haut"], r["azimut"]) * [1, -1, 1])); w = dict(vue=exporte.VOILES(r, g.dx))
         g.etat.bind_to_storage_buffer(0); self.va("COUVRE", im.size, **w); self.va("MONTRE", im.size, im, soleil=s, **w); self.chemin.bind_to_storage_buffer(0); g.etat.bind_to_storage_buffer(1); self.va("DEPLACE", gl.size, gl, a0=self.tour, h_=self.part)
         borde = lambda a: np.pad(a, ((0, 0), (0, 1), (0, 1), (0, 0)), mode="wrap"); return borde(np.frombuffer(im.read(), np.float16).reshape(g.nz, g.n, g.n, 4)), borde(np.frombuffer(gl.read(), np.float16).reshape(gl.size[2], g.n // 2, g.n // 2, 4)), borde(self.image_peau())
 
@@ -140,6 +140,14 @@ def verifie():
     print(f"mailles {v.n} vers {g.n} : eau {b[0] / a[0] - 1:+.1e}, nuage {b[1] / a[1] - 1:+.0%}, ascendance {a[2]:.1f}, {b[2]:.1f} puis {d[2]:.1f} m/s"); assert abs(b[0] / a[0] - 1) < .01 and abs(b[1] / a[1] - 1) < .25 and .5 < d[2] / a[2] < 2
     for _ in range(25): g.saison(-.2)
     e = bilan(g); print(f"5 degres de moins : eau x {e[0] / d[0]:.3f}, nuage x {e[1] / d[1]:.3f}"); assert abs(e[0] / d[0] / np.exp(-.325) - 1) < .02 and abs(e[1] / d[1] - 1) < .25
+    # Chaque noyau d'image ne lit que les tampons que Dessine() lui donne : Unreal s'arrete net s'il en manque un
+    corps = open(ICI + "/Nuages/Source/Nuages/Simu.h", encoding="utf-8").read().split("FRDGTextureRef Dessine(")[1].split("return T;")[0]; s = traduit.traduit().replace('#include "/Engine/Public/Platform.ush"', "").replace('#include "/Plugin/Nuages/Montre.ush"', open(ICI + "/Nuages/Shaders/Montre.ush", encoding="utf-8").read())
+    for k in ("COUVRE", "MONTRE", "DEPLACE", "BRUIT"): manque = set(re.findall(r"\bb_[a-z]+\b", glsl(f"#define NOYAU {k}\n#define MER 0\n" + s, "Calcule"))) - set(re.findall(r"P->(b_\w+) =", corps)); assert not manque, (k, manque)
+    # La texture suit l'air : dans une onde stable, des stries et pas de bourgeons ; dans une tour, l'inverse
+    def humeur(cle, minutes, n):
+        g, c, F = exporte.depart(cle, type("Vraie", (carte.Carte,), {}), RESOLUTION=n); im = Images(g); r = dict(base=exporte.plancher(c), etire=c["ETIRE"], etire_z=c["ETIRE_Z"], **exporte.vue(SIMULEES[cle][4], g.dx, True)); exporte.forme(cle, g, c, F, 60 * minutes, im.suit); a, gl, _ = im.montre(r); m = g.n // 2
+        dans = a[:g.nz // 2 * 2:2, :-1:2, :-1:2, 3] > .5; return [float(np.median(gl[g.nz // 2 * 2:, :m, :m, k][dans])) for k in (0, 1)]
+    onde, tour = humeur("lenticulaire", 25, 64), humeur("averse", 13, 64); print(f"bourgeons et stries : lenticulaire {onde[0]:.0f} m et {onde[1]:.2f}, congestus {tour[0]:.0f} m et {tour[1]:.2f}"); assert onde[0] < 100 < 3 * 100 < tour[0] and onde[1] > .5 > tour[1]
     # Les vues dessinees par le plugin se compilent
     for f, passes in (("Vue", 2), ("Science", 3), ("Pluie", 2)):
         lit = lambda f: open(f"{ICI}/Nuages/Shaders/{f}", encoding="utf-8").read(); s = re.sub(r'#include "/(\w+)/.*?(\w+\.ush)"', lambda m: "" if m[1] == "Engine" else lit(m[2]).replace("#pragma once", ""), lit(f + ".usf")); [glsl(f"#define PASSE {k}\n" + s, "Dessine") for k in range(passes)]

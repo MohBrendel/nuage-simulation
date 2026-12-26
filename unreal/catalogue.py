@@ -63,7 +63,7 @@ COUCHES = {
                     dict(VOILE, vapeur=.5, camera=(0, 0, 200), relief=.7, opacite=.05, flou=20, bourgeons=.35, formation=35, vent=8)),
     "lenticulaire": ("Altocumulus lenticulaire", "Le vent ondule derrière une montagne ; le nuage reste, l'air le traverse", None,      # RELIEF : la montagne agit sur l'air mais Unreal ne la montre pas encore
                      dict(AIR, LARGEUR=24000, RESOLUTION=160, HAUTEUR=12000, RELIEF=1300, VENT=1, SONDAGE=sondage((0, 288, 55, 9), (2500, 296, 45, 14), (3800, 302.5, 80, 18), (4300, 305, 93, 19), (5200, 308.5, 93, 21), (5700, 311, 45, 22), (9000, 326, 25, 28), (12000, 350, 10, 30))),
-                     dict(vapeur=1, camera=(-5200, -2500, 900), regard=(24, 30), soleil=(9, 130), relief=.12, opacite=.04, flou=60, seuil=.012, formation=50)),
+                     dict(camera=(-5200, -2500, 900), regard=(24, 30), soleil=(9, 130), opacite=.04, flou=60, seuil=.012, formation=50)),
     "altostratus": ("Altostratus", "Un voile gris : le soleil au travers d'un verre dépoli", None,
                     dict(AIR, LARGEUR=12800, RESOLUTION=128, HAUTEUR=4800, SONDAGE=sondage((2500, 304, 55, -4), (3900, 311, 85, 1), (4300, 313, 101, 2), (5200, 317, 102, 6), (5800, 321, 60, 8), (7300, 331, 20, 10)), RAYONNEMENT=(40, 20), SOULEVEMENT=.03, RAPPEL=.7),
                     dict(VOILE, vapeur=1, camera=(0, 0, 200), regard=(200, 20), soleil=(24, 215), relief=.12, opacite=.004, flou=300, seuil=.004, formation=30, vent=8)),

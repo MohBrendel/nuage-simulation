@@ -44,7 +44,7 @@ FVector ANuages::Eclaire(const FVector& Oeil)
 	// L'exposition ne monte jamais au point de bruler un nuage blanc en plein soleil (il renvoie .25 de l'eclairement). 1.2 : la correction de scene.py, moins un tiers de cran
 	const float Blanc = .25f * Direct(3000.f).GetLuminance() + .5f * Voile.GetLuminance();
 	for (TActorIterator<APostProcessVolume> P(GetWorld()); P; ++P) P->Settings.AutoExposureMinBrightness = FMath::Max(FMath::Log2(FMath::Max(Blanc, 1e-4f)) + 1.2f, .6f);
-	for (UMaterialInstanceDynamic* V : { Vue.Get(), VueOmbre.Get() }) if (V) { V->SetVectorParameterValue(TEXT("Soleil"), FLinearColor(Vers.X, Vers.Y, Vers.Z)); V->SetVectorParameterValue(TEXT("Derive"), FLinearColor(Horloge * R.Vent, 0.f, 0.f)); }
+	for (UMaterialInstanceDynamic* V : { Vue.Get(), VueOmbre.Get(), VueSol.Get() }) if (V) { V->SetVectorParameterValue(TEXT("Soleil"), FLinearColor(Vers.X, Vers.Y, Vers.Z)); V->SetVectorParameterValue(TEXT("Derive"), FLinearColor(Horloge * R.Vent, 0.f, 0.f)); }
 	const FLinearColor Bas = Direct(800.f), Dessus = Direct(11000.f); Vue->SetVectorParameterValue(TEXT("CoulSoleil"), Bas); Vue->SetVectorParameterValue(TEXT("CoulCiel"), Voile);
 	Regard.Soleil = FVector3f(Vers.X, Vers.Y, Vers.Z); Regard.Derive = FVector3f(Horloge * R.Vent, 0.f, 0.f); Regard.CoulSoleil = FVector3f(Bas.R, Bas.G, Bas.B); Regard.CoulHaut = FVector3f(Dessus.R, Dessus.G, Dessus.B); Regard.CoulCiel = FVector3f(Voile.R, Voile.G, Voile.B);
 	if (VueNuit) { Voute->SetVisibility(Nuit > 0.f); Voute->SetWorldLocation(Oeil); VueNuit->SetScalarParameterValue(TEXT("Nuit"), Nuit); VueNuit->SetVectorParameterValue(TEXT("Lune"), FLinearColor(Lune.X, Lune.Y, Lune.Z)); }

@@ -31,6 +31,7 @@ if (z > 0. && all(abs(u) < 1.)) { u = u*.5 + .5; r = Texture2DSampleLevel(Nue, N
 return r;
 """
 OMBRE = VUE + "return NuageOmbre(Im, ImSampler, Im, ImSampler, Im, ImSampler, Im, ImSampler, v, WP/100.);"
+VOUTE = VUE + "return NuageVoute(Im, ImSampler, Im, ImSampler, Im, ImSampler, Im, ImSampler, v, WP/100.);"
 NUIT = "return NuitCiel(Br, BrSampler, normalize(WP - Oeil), normalize(Lune), Nuit, float4(NappeOu.xyz, NappeRayon), float4(NappeTeinte.xyz, NappeEpais));"
 FORME = dict(Taille=(24000., 24000., 12000.), Mailles=(128, 128, 64), Derive=(0, 0, 0), Forme=(0, 1, 900), Aspect=(1, .15, 0), Soleil=(-.424, .734, .53))
 
@@ -94,11 +95,13 @@ def cree_eclair():
     dessin.connect_material_property(couleur(lambda classe, y: dessin.create_material_expression(m, classe, -300, y), "Couleur", 0), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR); dessin.recompile_material(m); actifs.save_loaded_asset(m); return m
 
 
-def cree_sol(bruit):
+def cree_sol(images):
     m = actif("M_Sol", unreal.Material, unreal.MaterialFactoryNew()); dessin.delete_all_material_expressions(m); noeud = lambda classe, y, x=-800: dessin.create_material_expression(m, classe, x, y)
     code = "float d = length(WP - Oeil)/100., pixel = d*.0011/max(abs(WP.z - Oeil.z)/100./max(d, 1.), .15); float4 saison = float4(Neige, Automne, Hiver, Mouille*exp(-d/4000.)); "
-    entrees = {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Br": image(noeud, bruit, 160), "Mer": nombre(noeud, "Mer", 320, 0.), "Temps": nombre(noeud, "Temps", 400, 0.), "Neige": nombre(noeud, "Neige", 480, 9999.), "Automne": nombre(noeud, "Automne", 560, 0.), "Hiver": nombre(noeud, "Hiver", 640, 0.), "Mouille": nombre(noeud, "Mouille", 720, 0.), "Houle": nombre(noeud, "Houle", 800, 7.)}
+    entrees = {"WP": noeud(unreal.MaterialExpressionWorldPosition, 0), "Oeil": noeud(unreal.MaterialExpressionCameraPositionWS, 80), "Br": image(noeud, images["Bruit"], 160), "Mer": nombre(noeud, "Mer", 320, 0.), "Temps": nombre(noeud, "Temps", 400, 0.), "Neige": nombre(noeud, "Neige", 480, 9999.), "Automne": nombre(noeud, "Automne", 560, 0.), "Hiver": nombre(noeud, "Hiver", 640, 0.), "Mouille": nombre(noeud, "Mouille", 720, 0.), "Houle": nombre(noeud, "Houle", 800, 7.)}
     c = calcule(noeud, code + "return SolCouleur(Br, BrSampler, WP.xy/100., pixel, Mer, Temps, saison, Houle);", unreal.CustomMaterialOutputType.CMOT_FLOAT4, 200, entrees, ["/Plugin/Nuages/Sol.ush"])
+    o = calcule(noeud, VOUTE, unreal.CustomMaterialOutputType.CMOT_FLOAT1, 900, {"WP": entrees["WP"], "Im": image(noeud, images["Image"], 900), "Etire": nombre(noeud, "Etire", 1000, 0.), "EtireZ": nombre(noeud, "EtireZ", 1050, 0.), **{nom: couleur(noeud, nom, 1100 + 200 * i, v) for i, (nom, v) in enumerate(FORME.items())}}, ["/Plugin/Nuages/Rendu.ush"])
+    if not dessin.connect_material_property(o, "", unreal.MaterialProperty.MP_AMBIENT_OCCLUSION): raise RuntimeError("penombre non branchee")
     regle(m, tangent_space_normal=False)      # la pente est donnee dans les axes du monde
     n = calcule(noeud, code + "return normalize(float3(-SolPente(Br, BrSampler, WP.xy/100., pixel, Mer, Temps, saison, Houle), 1.));", unreal.CustomMaterialOutputType.CMOT_FLOAT3, 500, entrees, ["/Plugin/Nuages/Sol.ush"])
     f0 = noeud(unreal.MaterialExpressionLinearInterpolate, 420, -200); f0.set_editor_property("const_a", .5); f0.set_editor_property("const_b", .255)      # l'eau reflete deux fois moins de face que la terre
@@ -124,7 +127,7 @@ def cree_carte(matiere, ombre, nuit, images):
     p = pose(unreal.PostProcessVolume); regle(p, unbound=True); image_ = p.get_editor_property("settings")
     for k, v in dict(auto_exposure_min_brightness=0., auto_exposure_low_percent=60., auto_exposure_high_percent=97., auto_exposure_bias=1.6, local_exposure_highlight_contrast_scale=.8, local_exposure_shadow_contrast_scale=.85, bloom_intensity=.5, vignette_intensity=.25, dynamic_global_illumination_method=lambda: unreal.DynamicGlobalIlluminationMethod.NONE, reflection_method=lambda: unreal.ReflectionMethod.NONE).items(): regle(image_, **{"override_" + k: True, k: v})      # mesuree sur les hautes lumieres ; Nuages.cpp fixe le minimum selon le soleil. La nuit reste la nuit : l'oeil ne l'eclaircit pas jusqu'au gris. Lumen coute cher et n'eclaire ici qu'un sol nu
     regle(p, settings=image_)
-    sol = pose(unreal.StaticMeshActor); sol.static_mesh_component.set_static_mesh(actifs.load_asset("/Engine/BasicShapes/Plane")); sol.static_mesh_component.set_material(0, cree_sol(images["Bruit"])); regle(sol, tags=["Sol"]); sol.set_actor_scale3d(unreal.Vector(100000, 100000, 1))
+    sol = pose(unreal.StaticMeshActor); sol.static_mesh_component.set_static_mesh(actifs.load_asset("/Engine/BasicShapes/Plane")); sol.static_mesh_component.set_material(0, cree_sol(images)); regle(sol, tags=["Sol"]); sol.set_actor_scale3d(unreal.Vector(100000, 100000, 1))
     pose(unreal.PlayerStart, z=150000.)      # chaque scene place ensuite la camera
     regle(unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world().get_world_settings(), default_game_mode=unreal.NuagesJeu)
     if not niveaux.save_current_level(): raise RuntimeError("carte non enregistree")
